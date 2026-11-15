@@ -191,7 +191,7 @@ Add the following one-liner function to your ~/.profile (works with any POSIX-co
 croc() { [ $# -eq 0 ] && set -- ""; mkdir -p "$HOME/.config/croc"; docker run --rm -it --user "$(id -u):$(id -g)" -v "$(pwd):/c" -v "$HOME/.config/croc:/.config/croc" -w /c -e CROC_SECRET docker.io/schollz/croc "$@"; }
 ```
 
-You can also just paste it in the terminal for current session. On first run Docker will pull the image. `croc` via Docker will only work within the current directory and its subdirectories.
+You can also just paste it in the terminal for the current session. On first run Docker will pull the image. `croc` via Docker will only work within the current directory and its subdirectories.
 
 ### Build from Source
 

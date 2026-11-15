@@ -42,7 +42,7 @@ func (f *DurationFlag) IsRequired() bool {
 	return f.Required
 }
 
-// TakesValue returns true of the flag takes a value, otherwise false
+// TakesValue returns true if the flag takes a value, otherwise false
 func (f *DurationFlag) TakesValue() bool {
 	return true
 }

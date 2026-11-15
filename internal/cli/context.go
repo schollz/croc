@@ -22,7 +22,7 @@ type Context struct {
 	parentContext *Context
 }
 
-// NewContext creates a new context. For use in when invoking an App or Command action.
+// NewContext creates a new context. For use when invoking an App or Command action.
 func NewContext(app *App, set *flag.FlagSet, parentCtx *Context) *Context {
 	c := &Context{App: app, flagSet: set, parentContext: parentCtx}
 	if parentCtx != nil {
@@ -85,7 +85,7 @@ func (c *Context) LocalFlagNames() []string {
 	return names
 }
 
-// FlagNames returns a slice of flag names used by the this context and all of
+// FlagNames returns a slice of flag names used by this context and all of
 // its parent contexts.
 func (c *Context) FlagNames() []string {
 	var names []string

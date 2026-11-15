@@ -39,7 +39,7 @@ func (f *StringFlag) IsRequired() bool {
 	return f.Required
 }
 
-// TakesValue returns true of the flag takes a value, otherwise false
+// TakesValue returns true if the flag takes a value, otherwise false
 func (f *StringFlag) TakesValue() bool {
 	return true
 }

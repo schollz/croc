@@ -57,7 +57,7 @@ var FlagNamePrefixer FlagNamePrefixFunc = prefixedNames
 // details. This is used by the default FlagStringer.
 var FlagEnvHinter FlagEnvHintFunc = withEnvHint
 
-// FlagFileHinter annotates flag help message with the environment variable
+// FlagFileHinter annotates flag help message with the file path
 // details. This is used by the default FlagStringer.
 var FlagFileHinter FlagFileHintFunc = withFileHint
 
@@ -93,7 +93,7 @@ type Flag interface {
 }
 
 // RequiredFlag is an interface that allows us to mark flags as required
-// it allows flags required flags to be backwards compatible with the Flag interface
+// it allows required flags to be backwards compatible with the Flag interface
 type RequiredFlag interface {
 	Flag
 
