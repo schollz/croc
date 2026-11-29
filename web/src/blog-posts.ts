@@ -22,7 +22,8 @@ export type BlogTextLink = {
 };
 
 export type BlogBlock =
-  | { type: "heading"; text: string }
+  | { type: "heading"; text: string; size?: "small" }
+  | { type: "image"; src: string; alt: string; width: number; height: number; caption: string }
   | { type: "paragraph"; text: string; links?: BlogTextLink[] }
   | { type: "list"; items: string[] }
   | { type: "code"; label: string; lines: string[] }
@@ -60,6 +61,7 @@ export type BlogPost = {
   seoTitle: string;
   description: string;
   kind: BlogKind;
+  featuredOnHome?: boolean;
   category: string;
   publishedAt: string;
   modifiedAt: string;
@@ -129,6 +131,7 @@ const fileTransferToolOrder = [
 
 export function blogWordCount(blocks: BlogBlock[]) {
   return blocks.flatMap((block) => {
+    if (block.type === "image") return [block.caption];
     if (block.type === "list") return block.items;
     if (block.type === "code") return block.lines;
     if (block.type === "details") return [block.summary, ...block.lines];
@@ -162,6 +165,183 @@ export function readingMinutes(blocks: BlogBlock[]) {
 }
 
 const drafts: DraftBlogPost[] = [
+  {
+    "slug": "why-croc-is-secure",
+    "number": "12",
+    "title": "Why croc is secure",
+    "category": "Security",
+    "publishedAt": "2026-11-29",
+    "publishedLabel": "November 29, 2026",
+    "author": "schollz",
+    "visual": "handshake",
+    "featuredOnHome": true,
+    "description": "How a short code establishes a strong encryption key and keeps your files private, even from the relay.",
+    "takeaway": "The shared code authenticates a fresh encryption key that stays on the two computers transferring the file.",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "text": "You send a file with croc, get a few words back, and give those words to someone else. They type them in and receive the file. That seems suspiciously easy. How much security can a few ordinary words provide?"
+      },
+      {
+        "type": "paragraph",
+        "text": "The answer comes from what croc does with those words. They let the two computers establish a strong encryption key without sending that key, or the secret used to authenticate the exchange, across the network. The file is encrypted on the sending computer and decrypted on the receiving computer. That is what end-to-end encryption means here. Croc’s documentation describes the code as the starting point for this exchange.",
+        "links": [
+          {
+            "label": "Croc’s documentation",
+            "href": "https://github.com/schollz/croc#usage"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "There are two problems to solve. The computers need to find each other, and they need to establish that they are talking to someone who knows the code. A relay helps with the first problem. It gives computers behind home routers and firewalls somewhere they can both connect. The cryptography handles the second."
+      },
+      {
+        "type": "paragraph",
+        "text": "Think of the relay as someone passing encrypted notes between two people. The relay never gets the key. It can carry the conversation without understanding the file being transferred. Running your own relay is an option, but keeping the file private should not depend on the relay operator being trustworthy."
+      },
+      {
+        "type": "image",
+        "src": "/blog/images/why-croc-is-secure-relay.png",
+        "alt": "Two laptops connect through a relay server and can also communicate directly.",
+        "width": 281,
+        "height": 249,
+        "caption": "The relay helps the computers connect. The encryption key stays on the two computers."
+      },
+      {
+        "type": "heading",
+        "text": "Why a short code works",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "The clever part is called a password-authenticated key exchange, usually shortened to PAKE. Croc uses a protocol called SPAKE2. Both computers combine fresh, private randomness with the shared secret and exchange the resulting mathematical values. When their secrets match, they can arrive at the same strong key. Someone watching those exchanged values cannot feasibly work out that key."
+      },
+      {
+        "type": "paragraph",
+        "text": "This matters because ordinary password encryption has an obvious weakness: someone can copy the encrypted data and try passwords against it on their own computer. They can keep guessing while you sleep, buy groceries, or forget the file ever existed."
+      },
+      {
+        "type": "paragraph",
+        "text": "PAKE is designed to prevent that kind of guessing from a recording of the exchange. Watching the conversation does not give an attacker a convenient way to check every possible code afterward. An attacker actively participating in the protocol gets one password guess per attempt. Further guesses require further interactions. That distinction is what makes a short, temporary code useful. It also explains why predictable custom codes are still a bad idea: online guesses remain possible."
+      },
+      {
+        "type": "paragraph",
+        "text": "The computers also check that they arrived at the same key before sending your files. Each side has to prove it can use the key. A stranger who guessed the wrong code cannot complete that check. For the details of the exchange, read PAKE, step by step.",
+        "links": [
+          {
+            "label": "PAKE, step by step",
+            "href": "/blog/pake-step-by-step"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "text": "Keeping the file private",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "Once that exchange succeeds, croc encrypts the transfer using AES-GCM. The AES part protects the contents. GCM adds an authentication check, which lets the receiver detect changes to an encrypted message. Someone interfering with the connection cannot quietly edit the file and produce a valid authentication tag without the key."
+      },
+      {
+        "type": "paragraph",
+        "text": "That gives the relay fairly limited powers. It can interrupt a transfer or refuse to connect people. It can observe connection information, timing, and how much traffic passes through it. End-to-end encryption protects the contents; it does not make the transfer invisible."
+      },
+      {
+        "type": "paragraph",
+        "text": "The code still needs to stay private. Croc establishes that the other computer knows the secret, so anyone you give that secret to can try to participate. Send it through a conversation you trust, let croc generate a fresh code, and keep croc updated. Encryption also cannot protect a file from someone who already controls the computer where it is opened."
+      },
+      {
+        "type": "paragraph",
+        "text": "For an ordinary transfer, though, the useful result is simple: you can send a file through someone else’s infrastructure while keeping the ability to read it on the two computers involved. The short code makes the introduction. The computers do the much larger cryptographic work themselves."
+      }
+    ]
+  },
+  {
+    slug: "croc-v11-6-release-update",
+    number: "05",
+    title: "croc v11.6 spends less time waiting",
+    category: "Release notes",
+    publishedAt: "2026-11-29",
+    publishedLabel: "November 29, 2026",
+    author: "schollz",
+    visual: "bridge",
+    kind: "update",
+    description: "Faster folder transfers, a smaller browser engine, and new verification words on main.",
+    takeaway: "v11.6 bundles files automatically and runs browser transfers without Go WASM; main adds optional verification words and more code choices.",
+    blocks: [
+      { type: "heading", text: "Faster folder transfers", size: "small" },
+      {
+        type: "paragraph",
+        text: "A folder full of small files can spend more time waiting between files than sending their contents. croc v11.6 groups those files into bundles automatically, so a source tree or photo collection needs fewer round trips. Each file keeps its own name, permissions, and integrity check. Older clients still use individual transfers.",
+      },
+      {
+        type: "paragraph",
+        text: "In a controlled test with 75 ms of network latency, sending 256 small files took about 4–5 seconds instead of 42 seconds. That is roughly **nine times faster** for that workload. The speed comparison has a separate, real-world test: a complete Git clone, including its history, sent from my Mac to Toronto in 4.42 seconds.",
+        links: [
+          {
+            label: "controlled test",
+            href: "https://github.com/schollz/croc/blob/main/src/docs/SMALL_FILE_BUNDLES_BENCHMARKS.md",
+          },
+          {
+            label: "speed comparison",
+            href: "https://getcroc.com/blog/croc-cli-speed-comparison",
+          },
+        ],
+      },
+      { type: "heading", text: "A smaller browser engine", size: "small" },
+      {
+        type: "paragraph",
+        text: "The browser also has less to load. Live files, text, and stored transfers now use native browser APIs instead of Go WebAssembly. The extra runtime assets for live file transfers fell from about **6.5 MB to 76 KB**, measured uncompressed, with lower retained worker memory in local tests. A browser and a terminal still share the same transfer protocol. SSH keeps its separate WebAssembly transport.",
+        links: [
+          {
+            label: "A browser and a terminal",
+            href: "https://getcroc.com/blog/browser-meets-terminal",
+          },
+        ],
+      },
+      { type: "heading", text: "Verification words", size: "small" },
+      {
+        type: "paragraph",
+        text: "Verification words, the new code choices, and the symbolic-link changes below are on main and waiting for the next release.",
+      },
+      {
+        type: "paragraph",
+        text: "You can now ask both people to compare **two verification words** before any files move. Run croc --confirm send photos/ when sending, or croc --confirm when receiving. Either side can request it. In the browser, choose “Confirm with verification words”. Compare both words, in order, over a trusted call or another authenticated channel, then approve on both devices.",
+      },
+      {
+        type: "paragraph",
+        text: "These words come from the fresh PAKE session; they are separate from the code you shared to connect. The comparison gives you a way to check the connection with the intended person before proceeding. Both clients need support, --yes cannot skip approval, and reconnecting asks you to compare again. Stored transfers do not use this check.",
+        links: [
+          {
+            label: "PAKE",
+            href: "https://getcroc.com/blog/pake-step-by-step",
+          },
+        ],
+      },
+      { type: "heading", text: "More code choices", size: "small" },
+      {
+        type: "paragraph",
+        text: "New connection codes draw three words from a larger list of **7,223 English words**. Existing EFF codes remain accepted. If you prefer copying random letters, **croc send --letters photos/** generates three groups of eight lowercase letters. The browser offers the same choice while waiting for a receiver.",
+      },
+      { type: "heading", text: "Folder fixes and updates", size: "small" },
+      {
+        type: "paragraph",
+        text: "Folder transfers also handle symbolic links more carefully. **Relative links such as ../shared/file** are accepted when they stay inside the receive directory. Links to absolute paths are skipped with a warning, and a failure to create a supported link is reported. Git folders include .git by default; Windows folder sends skip NTFS junctions.",
+      },
+      {
+        type: "paragraph",
+        text: "For apps embedding croc, the library adds custom prompt handling and a receive directory option. For standalone installations, use croc update followed by croc-update; the earlier update post covers that workflow. Package-manager installations should use their usual upgrade command.",
+        links: [
+          {
+            label: "earlier update post",
+            href: "https://getcroc.com/blog/croc-v11-5-release-update",
+          },
+        ],
+      },
+    ],
+  },
   {
     slug: "croc-v11-5-release-update",
     number: "04",
@@ -1648,4 +1828,11 @@ export const blogPosts: BlogPost[] = drafts
 
 export function getBlogPost(slug: string) {
   return blogPosts.find((post) => post.slug === slug);
+}
+
+// Featured posts stay on the home page as newer entries arrive.
+export function getHomeBlogPosts(posts: BlogPost[] = blogPosts) {
+  const featured = posts.filter((post) => post.featuredOnHome);
+  const recent = posts.filter((post) => !post.featuredOnHome);
+  return [...featured, ...recent.slice(0, Math.max(0, 3 - featured.length))];
 }

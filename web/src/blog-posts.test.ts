@@ -4,14 +4,17 @@ import {
   blogPosts,
   blogWordCount,
   getBlogPost,
+  getHomeBlogPosts,
   readingMinutes,
 } from "./blog-posts";
 
 describe("blog posts", () => {
-  it("ships eleven notes and four substantial, addressable release updates", () => {
-    expect(blogPosts).toHaveLength(15);
-    expect(new Set(blogPosts.map((post) => post.slug)).size).toBe(15);
+  it("ships twelve notes and five substantial, addressable release updates", () => {
+    expect(blogPosts).toHaveLength(17);
+    expect(new Set(blogPosts.map((post) => post.slug)).size).toBe(17);
     expect(blogPosts.map((post) => post.slug)).toEqual([
+      "why-croc-is-secure",
+      "croc-v11-6-release-update",
       "croc-v11-5-release-update",
       "share-terminal-with-croc-ssh",
       "croc-v11-4-release-update",
@@ -28,13 +31,13 @@ describe("blog posts", () => {
       "how-croc-moves-a-file",
       "why-croc-works-this-way",
     ]);
-    expect(blogPosts.filter((post) => post.kind === "note")).toHaveLength(11);
-    expect(blogPosts.filter((post) => post.kind === "update")).toHaveLength(4);
+    expect(blogPosts.filter((post) => post.kind === "note")).toHaveLength(12);
+    expect(blogPosts.filter((post) => post.kind === "update")).toHaveLength(5);
 
     for (const post of blogPosts) {
       expect(post.slug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
       expect(post.blocks.length).toBeGreaterThan(0);
-      expect(post.blocks.filter((block) => block.type === "heading").length).toBeLessThanOrEqual(3);
+      expect(post.blocks.filter((block) => block.type === "heading" && block.size !== "small").length).toBeLessThanOrEqual(3);
       expect(post.wordCount).toBe(blogWordCount(post.blocks));
       expect(post.readingMinutes).toBe(readingMinutes(post.blocks));
       expect(post.readingMinutes).toBeGreaterThanOrEqual(1);
@@ -55,7 +58,7 @@ describe("blog posts", () => {
         if ((block.type === "paragraph" || block.type === "aside") && block.links) {
           for (const link of block.links) {
             expect(block.text).toContain(link.label);
-            expect(link.href).toMatch(/^https:\/\//);
+            expect(link.href).toMatch(/^(https:\/\/|\/blog\/)/);
           }
         }
       }
@@ -77,6 +80,23 @@ describe("blog posts", () => {
 
   it("does not resolve an unknown article", () => {
     expect(getBlogPost("not-a-real-field-note")).toBeUndefined();
+  });
+
+  it("keeps the security guide on the home page when newer posts arrive", () => {
+    const security = getBlogPost("why-croc-is-secure")!;
+    const newer = [1, 2, 3].map((number) => ({
+      ...security,
+      slug: `newer-post-${number}`,
+      featuredOnHome: false,
+      publishedAt: "2027-01-01",
+    }));
+
+    expect(getHomeBlogPosts([...newer, security]).map((post) => post.slug)).toEqual([
+      security.slug,
+      "newer-post-1",
+      "newer-post-2",
+    ]);
+    expect(getHomeBlogPosts().filter((post) => post.slug === security.slug)).toHaveLength(1);
   });
 
   it("orders both comparison matrices from most filled circles to least", () => {

@@ -14,11 +14,11 @@ describe("Blog", () => {
     ).toBeVisible();
     const posts = within(screen.getByRole("region", { name: "All posts" }));
     const articles = posts.getAllByRole("article");
-    expect(articles).toHaveLength(15);
+    expect(articles).toHaveLength(17);
     expect(posts.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
-      "croc v11.5 can update itself",
+      "Why croc is secure",
     );
-    expect(posts.getAllByRole("heading", { level: 2 })[4]).toHaveTextContent(
+    expect(posts.getAllByRole("heading", { level: 2 })[6]).toHaveTextContent(
       "How fast is croc?",
     );
     for (const article of articles) {
@@ -53,6 +53,20 @@ describe("Blog", () => {
       "content",
       "summary_large_image",
     );
+  });
+
+  it("renders the beginner security guide with a local diagram and deeper walkthrough", () => {
+    render(<Blog slug="why-croc-is-secure" />);
+
+    expect(screen.getByRole("heading", { name: "Why croc is secure" })).toBeVisible();
+    const body = document.querySelector(".blog-article-body")!;
+    expect(body.querySelector('p a[href="/blog/pake-step-by-step"]'))
+      .toHaveAttribute("href", "/blog/pake-step-by-step");
+    expect(within(body as HTMLElement).getByRole("img"))
+      .toHaveAttribute("src", "/blog/images/why-croc-is-secure-relay.png");
+    expect(body.querySelector('a[href*="redrocket"]')).toBeNull();
+    expect(body.querySelectorAll("h2.is-small")).toHaveLength(2);
+    expect(screen.queryByRole("navigation", { name: "In this field note" })).not.toBeInTheDocument();
   });
 
   it("renders the shared SSH terminal field note", () => {

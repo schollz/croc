@@ -3059,6 +3059,27 @@ body:has(.relay-settings-modal[open]) {
   grid-template-columns: minmax(0, 720px);
 }
 
+.blog-inline-image {
+  margin: 2rem 0;
+  text-align: center;
+}
+
+.blog-inline-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 1rem;
+  padding: 1rem;
+  box-sizing: border-box;
+  background: #fff;
+}
+
+.blog-inline-image figcaption {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
 .article-related-links {
   display: grid;
   gap: 12px;
@@ -3185,6 +3206,13 @@ body:has(.relay-settings-modal[open]) {
   font-size: clamp(25px, 4vw, 34px);
   letter-spacing: -0.055em;
   line-height: 1.12;
+}
+
+.blog-article-body h2.is-small {
+  margin: 32px 0 14px;
+  font-size: 20px;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
 }
 
 .blog-article-body ul {

@@ -842,6 +842,14 @@ function TableStatusIndicator({
   );
 }
 
+function blogEmphasis(text: string): ReactNode {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
+    part.startsWith("**") && part.endsWith("**")
+      ? <strong key={index}>{part.slice(2, -2)}</strong>
+      : part,
+  );
+}
+
 function BlogRichText({
   text,
   links,
@@ -849,7 +857,7 @@ function BlogRichText({
   text: string;
   links?: BlogTextLink[];
 }) {
-  if (!links?.length) return text;
+  if (!links?.length) return blogEmphasis(text);
 
   const content: ReactNode[] = [];
   let cursor = 0;
@@ -857,22 +865,30 @@ function BlogRichText({
     const linkStart = text.indexOf(link.label, cursor);
     if (linkStart < 0) return;
 
-    if (linkStart > cursor) content.push(text.slice(cursor, linkStart));
+    if (linkStart > cursor) content.push(blogEmphasis(text.slice(cursor, linkStart)));
     content.push(
       <a href={link.href} key={`${link.href}-${linkStart}`}>
-        {link.label}
+        {blogEmphasis(link.label)}
       </a>,
     );
     cursor = linkStart + link.label.length;
   });
-  if (cursor < text.length) content.push(text.slice(cursor));
+  if (cursor < text.length) content.push(blogEmphasis(text.slice(cursor)));
 
   return content;
 }
 
 function BlogBlockView({ block, index }: { block: BlogBlock; index: number }) {
+  if (block.type === "image") {
+    return (
+      <figure className="blog-inline-image">
+        <img src={block.src} alt={block.alt} width={block.width} height={block.height} loading="lazy" decoding="async" />
+        <figcaption>{block.caption}</figcaption>
+      </figure>
+    );
+  }
   if (block.type === "heading") {
-    return <h2 id={headingID(block.text, index)}>{block.text}</h2>;
+    return <h2 className={block.size === "small" ? "is-small" : undefined} id={headingID(block.text, index)}>{block.text}</h2>;
   }
   if (block.type === "list") {
     return <ul>{block.items.map((item) => <li key={item}>{item}</li>)}</ul>;
@@ -1072,7 +1088,9 @@ function BlogArticle({ post }: { post: BlogPost }) {
   const activeSectionID = useActiveArticleSection(
     sections.map((section) => section.id),
   );
-  const showArticleRail = sections.length > 3;
+  const showArticleRail = post.blocks.filter(
+    (block) => block.type === "heading" && block.size !== "small",
+  ).length > 3;
   const relatedPosts = post.relatedSlugs.flatMap((slug) => {
     const related = getBlogPost(slug);
     return related ? [related] : [];
