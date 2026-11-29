@@ -52,10 +52,13 @@ func joinSSHSession(c *cli.Context) error {
 	commandLineSecret := strings.Join(c.Args().Slice(), "-")
 	classic := utils.Exists(getClassicConfigFile(true))
 	if secret == "" && commandLineSecret != "" {
-		if runtime.GOOS != "windows" && !classic {
-			output, colorEnabled := termui.Output(os.Stdout)
-			fmt.Fprint(output, formatUnixSSHCodeMessage(commandLineSecret, relay, relayPassword, colorEnabled))
-			return nil
+		if commandLineCodeNeedsForce(runtime.GOOS, classic) {
+			if !c.Bool("force") {
+				output, colorEnabled := termui.Output(os.Stdout)
+				fmt.Fprint(output, formatUnixSSHCodeMessage(commandLineSecret, relay, relayPassword, colorEnabled))
+				return nil
+			}
+			writeForcedCommandLineCodeWarning(os.Stderr, c.Bool("quiet"))
 		}
 		secret = commandLineSecret
 	}
@@ -209,5 +212,7 @@ Join securely with:
 
 Or run %s and paste the code when prompted.
 
-`, formatSSHJoinCommand(secret, relay, relayPassword, colorEnabled), termui.Color("croc ssh", termui.Cyan, colorEnabled))
+To use the command-line code for this run only, add %s before %s.
+
+`, formatSSHJoinCommand(secret, relay, relayPassword, colorEnabled), termui.Color("croc ssh", termui.Cyan, colorEnabled), termui.Color("-f", termui.Cyan, colorEnabled), termui.Color("ssh", termui.Cyan, colorEnabled))
 }

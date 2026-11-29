@@ -24,6 +24,11 @@ Or enter it interactively:
   %s
   Enter receive code: %s
 
+Or accept the command-line code for this run only, though it can
+still appear in the process list:
+
+  %s
+
 To allow command-line codes again, enable classic mode:
 
   %s
@@ -33,6 +38,7 @@ To allow command-line codes again, enable classic mode:
 		environmentCommand,
 		termui.Color("croc", termui.Cyan, colorEnabled),
 		termui.Secret(secret, colorEnabled),
+		termui.Color("croc -f '", termui.Cyan, colorEnabled)+termui.Secret(shellSecret, colorEnabled)+termui.Color("'", termui.Cyan, colorEnabled),
 		termui.Color("croc --classic", termui.Cyan, colorEnabled),
 	)
 }

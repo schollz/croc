@@ -314,6 +314,15 @@ On Linux and macOS, the sending and receiving process is slightly different to a
 CROC_SECRET=*** croc
 ```
 
+To use a code from the command line for one run only, add `-f` (`--force`).
+The code is still visible to other local users in the process list, so croc
+prints a warning to stderr:
+
+```bash
+croc -f ***
+croc -f send --code *** file.txt
+```
+
 For single-user systems, the default behavior can be permanently enabled by running:
 
 ```bash

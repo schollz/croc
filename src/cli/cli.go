@@ -202,6 +202,7 @@ func newApp() *cli.App {
 	app.Flags = []cli.Flag{
 		&cli.BoolFlag{Name: "internal-dns", Usage: "use a built-in DNS stub resolver rather than the host operating system"},
 		&cli.BoolFlag{Name: "classic", Usage: "toggle between the classic mode (insecure due to local attack vector) and new mode (secure)"},
+		&cli.BoolFlag{Name: "force", Aliases: []string{"f"}, Usage: "accept a code given on the command line for this run, without classic mode (visible in the process list)"},
 		&cli.BoolFlag{Name: "remember", Usage: "save these settings to reuse next time"},
 		&cli.BoolFlag{Name: "debug", Usage: "toggle debug mode"},
 		&cli.BoolFlag{Name: "yes", Usage: "automatically agree to all prompts"},
@@ -540,6 +541,66 @@ func shouldExitForUnixSendCode(goos string, codeFlagSet, classicInsecureMode boo
 	return goos != "windows" && codeFlagSet && !classicInsecureMode && envSecret == ""
 }
 
+// commandLineCodeNeedsForce reports whether UNIX rules would refuse a code
+// given on the command line, so that only --force lets it through.
+func commandLineCodeNeedsForce(goos string, classicInsecureMode bool) bool {
+	return goos != "windows" && !classicInsecureMode
+}
+
+// resolveReceiveSharedSecret picks the receive code from the command line (or
+// remembered options) and CROC_SECRET. refused means the caller must print the
+// UNIX hint instead of receiving; forced means --force let a command-line code
+// through and the caller must warn.
+func resolveReceiveSharedSecret(goos, secret, envSecret string, classicInsecureMode, force bool) (resolved string, refused, forced bool) {
+	if secret == "" {
+		return envSecret, false, false
+	}
+	if !commandLineCodeNeedsForce(goos, classicInsecureMode) {
+		return secret, false, false
+	}
+	if envSecret != "" {
+		return envSecret, false, false
+	}
+	if force {
+		return secret, false, true
+	}
+	return "", true, false
+}
+
+const forcedCommandLineCodeWarning = "Warning: --force uses the code from the command line, where other local users can see it in the process list.\n"
+
+// writeForcedCommandLineCodeWarning prints the one-line --force warning unless
+// --quiet disabled all output.
+func writeForcedCommandLineCodeWarning(output io.Writer, quiet bool) {
+	if quiet {
+		return
+	}
+	fmt.Fprint(output, forcedCommandLineCodeWarning)
+}
+
+const unixSendCodeMessage = `On UNIX systems, to send with a custom code phrase,
+you need to set the environmental variable CROC_SECRET:
+
+  CROC_SECRET=**** croc send file.txt
+
+Or you can have the code phrase automatically generated:
+
+  croc send file.txt
+
+Or you can use the command-line code for this run only:
+
+  croc -f send --code **** file.txt
+
+Or you can go back to the classic croc behavior by enabling classic mode:
+
+  croc --classic
+
+`
+
+func printUnixSendCodeMessage() {
+	fmt.Print(unixSendCodeMessage)
+}
+
 func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
 	// Update anything that isn't explicitly set.
 	if !c.IsSet("no-local") {
@@ -790,21 +851,12 @@ func send(c *cli.Context) (err error) {
 	envSecret := os.Getenv("CROC_SECRET")
 	crocOptions.SharedSecret = resolveSendSharedSecret(crocOptions.SharedSecret, envSecret)
 	if shouldExitForUnixSendCode(runtime.GOOS, c.IsSet("code"), classicInsecureMode, envSecret) {
-		fmt.Printf(`On UNIX systems, to send with a custom code phrase,
-you need to set the environmental variable CROC_SECRET:
-
-  CROC_SECRET=**** croc send file.txt
-
-Or you can have the code phrase automatically generated:
-
-  croc send file.txt
-
-Or you can go back to the classic croc behavior by enabling classic mode:
-
-  croc --classic
-
-`)
-		os.Exit(0)
+		if c.Bool("force") {
+			writeForcedCommandLineCodeWarning(os.Stderr, crocOptions.Quiet)
+		} else {
+			printUnixSendCodeMessage()
+			os.Exit(0)
+		}
 	}
 
 	generatedPublicCode := len(crocOptions.SharedSecret) == 0 && publicRelayMode
@@ -1062,8 +1114,11 @@ func receive(c *cli.Context) (err error) {
 	}
 	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
 		setDebugLevel(c)
-		if runtime.GOOS != "windows" && !utils.Exists(getClassicConfigFile(true)) {
-			fmt.Print(`For security, stored-transfer links are not accepted as command-line
+		if commandLineCodeNeedsForce(runtime.GOOS, utils.Exists(getClassicConfigFile(true))) {
+			if c.Bool("force") {
+				writeForcedCommandLineCodeWarning(os.Stderr, c.Bool("quiet"))
+			} else {
+				fmt.Print(`For security, stored-transfer links are not accepted as command-line
 arguments on UNIX systems because their decryption key would be visible in
 the process list.
 
@@ -1071,8 +1126,13 @@ Run croc with no argument and paste the link at the prompt, or use:
 
   CROC_STORE_TOKEN='croc-store-v1....' croc
 
+To use the command-line link for this run only, add -f:
+
+  croc -f 'croc-store-v1....'
+
 `)
-			return nil
+				return nil
+			}
 		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
@@ -1128,17 +1188,22 @@ Run croc with no argument and paste the link at the prompt, or use:
 	}
 	publicRelayMode := usesPublicRelay(c, crocOptions)
 
-	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
-	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if !(runtime.GOOS == "windows") && crocOptions.SharedSecret != "" && !classicInsecureMode {
-		commandLineSecret := crocOptions.SharedSecret
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-		if crocOptions.SharedSecret == "" {
-			output, colorEnabled := termui.Output(os.Stdout)
-			fmt.Fprint(output, formatUnixReceiveCodeMessage(commandLineSecret, colorEnabled))
-			return nil
-		}
+	commandLineSecret := crocOptions.SharedSecret
+	var refusedSecret, forcedSecret bool
+	crocOptions.SharedSecret, refusedSecret, forcedSecret = resolveReceiveSharedSecret(
+		runtime.GOOS,
+		commandLineSecret,
+		os.Getenv("CROC_SECRET"),
+		utils.Exists(getClassicConfigFile(true)),
+		c.Bool("force"),
+	)
+	if refusedSecret {
+		output, colorEnabled := termui.Output(os.Stdout)
+		fmt.Fprint(output, formatUnixReceiveCodeMessage(commandLineSecret, colorEnabled))
+		return nil
+	}
+	if forcedSecret {
+		writeForcedCommandLineCodeWarning(os.Stderr, crocOptions.Quiet)
 	}
 	if crocOptions.SharedSecret == "" {
 		crocOptions.SharedSecret, err = utils.GetInputContext(c.Context, "Enter receive code: ")
