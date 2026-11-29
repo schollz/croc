@@ -20,7 +20,7 @@ const (
 	defaultTermWidth  = 80
 )
 
-// ProgressConfig describes a CLI progress indicator using croc's shared
+// ProgressConfig describes a CLI progress indicator using akesi's shared
 // terminal presentation. A negative Max creates an indeterminate spinner.
 type ProgressConfig struct {
 	Max           int64
@@ -33,7 +33,7 @@ type ProgressConfig struct {
 	OnCompletion  func()
 }
 
-// NewProgress creates either croc's standard determinate progress bar or its
+// NewProgress creates either akesi's standard determinate progress bar or its
 // matching indeterminate spinner.
 func NewProgress(config ProgressConfig) *progressbar.ProgressBar {
 	writer := config.Writer

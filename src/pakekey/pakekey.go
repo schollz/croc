@@ -1,4 +1,4 @@
-// Package pakekey binds croc's peer PAKE exchanges to their participants,
+// Package pakekey binds akesi's peer PAKE exchanges to their participants,
 // session, purpose, and exact wire transcript.
 package pakekey
 
@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// ProtocolVersion is the fail-closed croc peer PAKE protocol version.
+	// ProtocolVersion is the fail-closed akesi peer PAKE protocol version.
 	ProtocolVersion = 2
 	// SaltSize is the required peer key-schedule salt size.
 	SaltSize = 32
@@ -46,7 +46,7 @@ type Keys struct {
 	ConfirmationB []byte
 }
 
-// Identities returns the ordered, implicit participant identities for a croc
+// Identities returns the ordered, implicit participant identities for an akesi
 // PAKE exchange. Party A is always the receiver and party B is the sender.
 func Identities(purpose, room string) (idA, idB []byte, err error) {
 	if purpose != PurposeTransfer && purpose != PurposeLocalProbe && purpose != PurposeSSH {
@@ -62,7 +62,7 @@ func Identities(purpose, room string) (idA, idB []byte, err error) {
 	return idA, idB, nil
 }
 
-// Init initializes the identity-bound PAKE instance for the supplied croc
+// Init initializes the identity-bound PAKE instance for the supplied akesi
 // session context.
 func Init(password []byte, role int, curve, purpose, room string) (*pake.Pake, error) {
 	idA, idB, err := Identities(purpose, room)
@@ -73,7 +73,7 @@ func Init(password []byte, role int, curve, purpose, room string) (*pake.Pake, e
 }
 
 // Derive expands a PAKE session key into a traffic key and mutual key-
-// confirmation tags bound to the exact croc transcript.
+// confirmation tags bound to the exact akesi transcript.
 func Derive(sharedKey []byte, context Context) (Keys, error) {
 	if len(sharedKey) == 0 {
 		return Keys{}, fmt.Errorf("PAKE session key is required")

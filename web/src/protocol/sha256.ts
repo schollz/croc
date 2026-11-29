@@ -21,7 +21,7 @@ export class SHA256Hasher {
       worker ??
       new Worker(new URL("./sha256-worker.ts", import.meta.url), {
         type: "module",
-        name: "croc-sha256",
+        name: "akesi-sha256",
       });
     this.worker.addEventListener("message", (event: MessageEvent) => {
       const { id, result, error } = event.data;

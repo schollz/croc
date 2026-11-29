@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/schollz/croc/v11/src/store"
+	"github.com/homura-ai/akesi/src/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +30,7 @@ func testSite() fstest.MapFS {
 			Data: []byte("self.addEventListener('fetch', () => {})"),
 		},
 		"croc-ssh-worker.js": {Data: []byte("self.addEventListener('message', () => {})")},
-		"assets/app.js":      {Data: []byte("console.log('croc')")},
+		"assets/app.js":      {Data: []byte("console.log('akesi')")},
 		"assets/app.css":     {Data: []byte("body { color: black; }")},
 	}
 }
@@ -647,7 +647,7 @@ func TestWebSocketForwardsBinaryStream(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.CloseNow() })
 
-	payload := []byte("croc\x05\x00\x00\x00hello")
+	payload := []byte("akesi\x05\x00\x00\x00hello")
 	require.NoError(t, connection.Write(ctx, websocket.MessageBinary, payload))
 	messageType, received, err := connection.Read(ctx)
 	require.NoError(t, err)

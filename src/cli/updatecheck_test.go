@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	internalcli "github.com/schollz/croc/v11/internal/cli"
+	internalcli "github.com/homura-ai/akesi/internal/cli"
 )
 
 func TestParseReleaseVersion(t *testing.T) {
@@ -89,7 +89,7 @@ func TestFetchLatestRelease(t *testing.T) {
 				if got := request.Header.Get("Accept"); got != "application/vnd.github+json" {
 					t.Errorf("Accept header = %q", got)
 				}
-				if got := request.Header.Get("User-Agent"); got != "croc/11.2.2" {
+				if got := request.Header.Get("User-Agent"); got != "akesi/11.2.2" {
 					t.Errorf("User-Agent header = %q", got)
 				}
 				response.WriteHeader(test.statusCode)
@@ -341,7 +341,7 @@ func TestFinishingVersionCheckPreventsLateCacheWrite(t *testing.T) {
 	}
 }
 
-func TestCROCDoCheckRequiresExactValue(t *testing.T) {
+func TestAKESIDoCheckRequiresExactValue(t *testing.T) {
 	for _, test := range []struct {
 		value string
 		want  bool
@@ -352,7 +352,7 @@ func TestCROCDoCheckRequiresExactValue(t *testing.T) {
 		{value: "1", want: true},
 	} {
 		t.Run(test.value, func(t *testing.T) {
-			t.Setenv("CROC_DO_CHECK", test.value)
+			t.Setenv("AKESI_DO_CHECK", test.value)
 			if got := forceTransferVersionCheck(); got != test.want {
 				t.Fatalf("forceTransferVersionCheck() = %v, want %v", got, test.want)
 			}
@@ -367,7 +367,7 @@ func TestTransferVersionNoticeIsDeferredAndHonorsQuiet(t *testing.T) {
 	}
 	latest := fmt.Sprintf("%d.0.0", current.major+1)
 	want := fmt.Sprintf(
-		"A newer croc version is available: v%s (current: v%s).\nRun: croc update\n",
+		"A newer akesi version is available: v%s (current: v%s).\nRun: akesi update\n",
 		latest,
 		Version,
 	)
@@ -382,8 +382,8 @@ func TestTransferVersionNoticeIsDeferredAndHonorsQuiet(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			configDir := t.TempDir()
-			t.Setenv("CROC_CONFIG_DIR", configDir)
-			t.Setenv("CROC_DO_CHECK", "0")
+			t.Setenv("AKESI_CONFIG_DIR", configDir)
+			t.Setenv("AKESI_DO_CHECK", "0")
 			if err := writeVersionCheckCache(filepath.Join(configDir, versionCheckCacheName), versionCheckCache{
 				CheckedAt:     time.Now(),
 				LatestVersion: latest,
@@ -421,19 +421,19 @@ func TestForcedTransferVersionCheckReportsBeforeTransfer(t *testing.T) {
 			name:       "current",
 			statusCode: http.StatusOK,
 			body:       `{"tag_name":"v11.2.3"}`,
-			want:       "No newer croc version is available (current: v11.2.3, latest: v11.2.3).\n",
+			want:       "No newer akesi version is available (current: v11.2.3, latest: v11.2.3).\n",
 		},
 		{
 			name:       "newer",
 			statusCode: http.StatusOK,
 			body:       `{"tag_name":"v11.2.4"}`,
-			want:       "A newer croc version is available: v11.2.4 (current: v11.2.3).\nRun: croc update\n",
+			want:       "A newer akesi version is available: v11.2.4 (current: v11.2.3).\nRun: akesi update\n",
 		},
 		{
 			name:       "unavailable",
 			statusCode: http.StatusServiceUnavailable,
 			body:       `{}`,
-			want:       "Could not check for a newer croc version (current: v11.2.3).\n",
+			want:       "Could not check for a newer akesi version (current: v11.2.3).\n",
 		},
 		{
 			name:       "quiet",
@@ -488,15 +488,15 @@ func TestFailedSendAndReceiveRunDeferredVersionNotice(t *testing.T) {
 		args        []string
 		storedToken string
 	}{
-		{name: "send", args: []string{"croc", "--ignore-stdin", "send"}},
-		{name: "stored send", args: []string{"croc", "--ignore-stdin", "send", "--store"}},
-		{name: "stored receive", args: []string{"croc", "--ignore-stdin"}, storedToken: "invalid-stored-token"},
+		{name: "send", args: []string{"akesi", "--ignore-stdin", "send"}},
+		{name: "stored send", args: []string{"akesi", "--ignore-stdin", "send", "--store"}},
+		{name: "stored receive", args: []string{"akesi", "--ignore-stdin"}, storedToken: "invalid-stored-token"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			configDir := t.TempDir()
-			t.Setenv("CROC_CONFIG_DIR", configDir)
-			t.Setenv("CROC_DO_CHECK", "0")
-			t.Setenv("CROC_STORE_TOKEN", test.storedToken)
+			t.Setenv("AKESI_CONFIG_DIR", configDir)
+			t.Setenv("AKESI_DO_CHECK", "0")
+			t.Setenv("AKESI_STORE_TOKEN", test.storedToken)
 			if err := writeVersionCheckCache(filepath.Join(configDir, versionCheckCacheName), versionCheckCache{
 				CheckedAt:     time.Now(),
 				LatestVersion: latest,

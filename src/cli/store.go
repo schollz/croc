@@ -11,24 +11,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/akesi"
+	storeapi "github.com/homura-ai/akesi/src/store"
+	"github.com/homura-ai/akesi/src/storeclient"
+	"github.com/homura-ai/akesi/src/storecrypto"
+	"github.com/homura-ai/akesi/src/termui"
+	"github.com/homura-ai/akesi/src/utils"
 	"github.com/rivo/uniseg"
-	"github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/croc"
-	storeapi "github.com/schollz/croc/v11/src/store"
-	"github.com/schollz/croc/v11/src/storeclient"
-	"github.com/schollz/croc/v11/src/storecrypto"
-	"github.com/schollz/croc/v11/src/termui"
-	"github.com/schollz/croc/v11/src/utils"
 	"github.com/schollz/progressbar/v3"
 )
 
 // storedUploadFlags keeps defaults and service configuration shared between
-// croc store and the original croc send --store command.
+// akesi store and the original akesi send --store command.
 func storedUploadFlags(prefix string) []cli.Flag {
 	return []cli.Flag{
 		&cli.IntFlag{Name: prefix + "downloads", Value: 1, Usage: "number of verified downloads allowed in stored mode"},
 		&cli.StringFlag{Name: prefix + "expiration", Value: "1d", Usage: "stored lifetime after upload (for example 90m, 12h, 3d, or 2w)"},
-		&cli.StringFlag{Name: prefix + "url", Value: "https://getcroc.com", Usage: "stored-transfer service origin", EnvVars: []string{"CROC_STORE_URL"}},
+		&cli.StringFlag{Name: prefix + "url", Value: "https://getcroc.com", Usage: "stored-transfer service origin", EnvVars: []string{"AKESI_STORE_URL", "CROC_STORE_URL"}},
 	}
 }
 
@@ -233,11 +233,11 @@ func formatStoredSendInstructions(
     %s
 
 %s
-    Run croc, then paste this token:
+    Run akesi, then paste this token:
     %s
 
 %s
-    croc --revoke %s
+    akesi --revoke %s
 `,
 		termui.Success(
 			fmt.Sprintf("Stored transfer is encrypted and available until %s or %s.", expiresAt, downloadLimit),
@@ -261,9 +261,9 @@ func sendStored(c *cli.Context) error {
 	if stat != nil && (stat.Mode()&os.ModeCharDevice) == 0 && !c.Bool("ignore-stdin") {
 		return errors.New("stored mode does not accept stdin; pass regular file paths")
 	}
-	prefix, command := "store-", "croc send --store"
+	prefix, command := "store-", "akesi send --store"
 	if c.Command != nil && c.Command.Name == "store" {
-		prefix, command = "", "croc store"
+		prefix, command = "", "akesi store"
 	}
 	paths := c.Args().Slice()
 	if len(paths) == 0 {
@@ -322,10 +322,10 @@ func sendStored(c *cli.Context) error {
 		colorEnabled,
 	))
 	if !c.Bool("disable-clipboard") {
-		croc.CopyToClipboard(browserURL, c.Bool("quiet"), false)
+		akesi.CopyToClipboard(browserURL, c.Bool("quiet"), false)
 	}
 	if c.Bool("qrcode") {
-		croc.ShowReceiveCommandQrCode(browserURL)
+		akesi.ShowReceiveCommandQrCode(browserURL)
 	}
 	return nil
 }
@@ -411,7 +411,7 @@ func revokeStored(c *cli.Context, transferID string) error {
 	setDebugLevel(c)
 	id := strings.TrimSpace(transferID)
 	if id == "" || c.Args().Present() {
-		return errors.New("usage: croc --revoke [transfer-id]")
+		return errors.New("usage: akesi --revoke [transfer-id]")
 	}
 	receipts, err := readStoreReceipts()
 	if err != nil {

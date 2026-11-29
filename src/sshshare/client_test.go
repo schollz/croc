@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/tcp"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/tcp"
 	"github.com/stretchr/testify/require"
 	"tailscale.com/types/key"
 )
@@ -124,7 +124,7 @@ func TestJoinReconnectsAfterEOFButNotAfterCleanExit(t *testing.T) {
 	require.True(t, rateLimitedReconnect)
 }
 
-func TestJoinFallsBackToCrocRelayBeforeFirstAttachment(t *testing.T) {
+func TestJoinFallsBackToAkesiRelayBeforeFirstAttachment(t *testing.T) {
 	var transports []Transport
 	config := ClientConfig{
 		Code:          "acid-acorn-acre-acts-ahead-alien",

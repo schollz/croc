@@ -45,7 +45,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          python3 packaging/release.py packages --version "$RELEASE_VERSION" --artifacts dist --native-binary dist/native-croc
+          python3 packaging/release.py packages --version "$RELEASE_VERSION" --artifacts dist --native-binary dist/native-akesi
           python3 packaging/verify.py --version "$RELEASE_VERSION" --artifacts dist
       - name: Verify offline source archive
         env:

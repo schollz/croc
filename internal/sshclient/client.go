@@ -1,4 +1,4 @@
-// Package sshclient contains the transport-independent half of croc's SSH
+// Package sshclient contains the transport-independent half of akesi's SSH
 // client. Native and browser callers provide an already-authenticated byte
 // stream plus their own terminal input and output adapters.
 package sshclient
@@ -88,7 +88,7 @@ func Run(ctx context.Context, connection net.Conn, config Config) (bool, error) 
 			return nil
 		},
 	}
-	clientConnection, channels, requests, err := gossh.NewClientConn(connection, "croc-ssh", sshConfig)
+	clientConnection, channels, requests, err := gossh.NewClientConn(connection, "akesi-ssh", sshConfig)
 	if err != nil {
 		return false, HandshakeError(ctx, contextHandshakeDeadline, err)
 	}

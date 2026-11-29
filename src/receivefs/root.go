@@ -151,7 +151,7 @@ func (r *Root) Chtimes(name string, atime, mtime time.Time) error {
 	return r.root.Chtimes(clean, atime, mtime)
 }
 
-// RejectSymlinkPath preserves croc's refusal of existing symlink components.
+// RejectSymlinkPath preserves akesi's refusal of existing symlink components.
 // The subsequent os.Root operation supplies containment if a component changes
 // after this inspection.
 func (r *Root) RejectSymlinkPath(name string) error {
@@ -264,7 +264,7 @@ func (r *Root) WriteFileAtomic(name string, data []byte, perm fs.FileMode) error
 		return err
 	}
 	dir := path.Dir(clean)
-	temp, tempName, err := r.CreateTemp(dir, ".croc-write-", 0o600)
+	temp, tempName, err := r.CreateTemp(dir, ".akesi-write-", 0o600)
 	if err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
 // Package storecrypto defines the versioned, client-side encrypted format used
-// by croc's asynchronous stored transfers.
+// by akesi's asynchronous stored transfers.
 package storecrypto
 
 import (
@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schollz/croc/v11/src/receivefs"
+	"github.com/homura-ai/akesi/src/receivefs"
 )
 
 const (

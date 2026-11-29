@@ -2,7 +2,7 @@
 
 The Prepare Release workflow owns version stamping, the tag, artifacts, and the
 draft release. This directory only adds package production and verification.
-It does not create a repository service, start a relay, or package croc-web.
+It does not create a repository service, start a relay, or package akesi-web.
 
 ## Payload and names
 
@@ -12,18 +12,18 @@ is required. Distro recipes may preserve their native hardening flags.
 
 | Build | DEB | RPM |
 |---|---|---|
-| Linux-64bit | `croc_VERSION-1_amd64.deb` | `croc-VERSION-1.x86_64.rpm` |
-| Linux-32bit | `croc_VERSION-1_i386.deb` | `croc-VERSION-1.i386.rpm` |
-| Linux-ARM | `croc_VERSION-1_armhf.deb` | `croc-VERSION-1.armv7hl.rpm` |
-| Linux-ARMv5 | `croc_VERSION-1_armel.deb` | `croc-VERSION-1.armv5tel.rpm` |
-| Linux-ARM64 | `croc_VERSION-1_arm64.deb` | `croc-VERSION-1.aarch64.rpm` |
-| Linux-RISCV64 | `croc_VERSION-1_riscv64.deb` | `croc-VERSION-1.riscv64.rpm` |
+| Linux-64bit | `akesi_VERSION-1_amd64.deb` | `akesi-VERSION-1.x86_64.rpm` |
+| Linux-32bit | `akesi_VERSION-1_i386.deb` | `akesi-VERSION-1.i386.rpm` |
+| Linux-ARM | `akesi_VERSION-1_armhf.deb` | `akesi-VERSION-1.armv7hl.rpm` |
+| Linux-ARMv5 | `akesi_VERSION-1_armel.deb` | `akesi-VERSION-1.armv5tel.rpm` |
+| Linux-ARM64 | `akesi_VERSION-1_arm64.deb` | `akesi-VERSION-1.aarch64.rpm` |
+| Linux-RISCV64 | `akesi_VERSION-1_riscv64.deb` | `akesi-VERSION-1.riscv64.rpm` |
 
-The payload contains `/usr/bin/croc`, the manual, Bash/Zsh/Fish completions, README,
+The payload contains `/usr/bin/akesi`, the manual, Bash/Zsh/Fish completions, README,
 upstream and word-list licenses, third-party notices, a bundled module license
 collection, and package changelog/copyright files. Module notices are collected
 from the exact module versions recorded in all six executables. Missing notices
-stop packaging. The package license field identifies croc's own MIT license;
+stop packaging. The package license field identifies croc's MIT license, which covers the upstream code;
 the additional component terms accompany the binary. Fedora and other distro
 license expressions require their own complete license audit.
 
@@ -32,9 +32,9 @@ other files have mode 0644. The only declared runtime dependency is
 `ca-certificates`. There are no maintainer scripts, services, installer
 registrations, or files in users' home directories.
 
-Linux `/usr/bin/croc`, `/bin/croc`, and `/nix/store/` executables reject standalone
-registration and replacement, including stale registrations. `croc update --check`
-can still check upstream versions. Standalone `/usr/local/bin/croc` installations
+Linux `/usr/bin/akesi`, `/bin/akesi`, and `/nix/store/` executables reject standalone
+registration and replacement, including stale registrations. `akesi update --check`
+can still check upstream versions. Standalone `/usr/local/bin/akesi` installations
 retain their existing installer-based update behavior.
 
 ## Local reproduction
@@ -48,7 +48,7 @@ mkdir -p tmp/packaging-tools
 GOBIN="$PWD/tmp/packaging-tools" go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$(cat packaging/nfpm-version)"
 python3 packaging/release.py build --version "$VERSION" --output tmp/linux-builds
 python3 packaging/release.py packages --version "$VERSION" --artifacts tmp/linux-builds \
-  --native-binary tmp/linux-builds/native-croc --nfpm tmp/packaging-tools/nfpm
+  --native-binary tmp/linux-builds/native-akesi --nfpm tmp/packaging-tools/nfpm
 python3 -m unittest discover -s packaging -v
 ```
 
@@ -92,7 +92,7 @@ kernel and do not prove compatibility with every historical kernel.
 
 ```sh
 python3 packaging/release.py source --version "$VERSION" --ref TAG_OR_COMMIT \
-  --verify --output tmp/croc_v${VERSION}_src.tar.gz
+  --verify --output tmp/akesi_v${VERSION}_src.tar.gz
 ```
 
 Source preparation starts with `git archive` of the stamped commit, runs
@@ -110,7 +110,7 @@ python3 packaging/release.py checksums --version "$VERSION" --artifacts DIST
 python3 packaging/release.py verify-assets --version "$VERSION" --artifacts DIST
 ```
 
-The exact set is 19 CLI archives, one croc-web archive, one source archive,
+The exact set is 19 CLI archives, one akesi-web archive, one source archive,
 twelve Linux packages, and one checksum file: **34 assets**. All 33 payload files
 are covered by SHA-256. Missing, extra, mislabeled, or corrupted files fail the
 checks. The workflow also checks the remote draft's exact asset names after

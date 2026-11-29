@@ -164,7 +164,7 @@ func imoHashV2Offsets(size int64) []int64 {
 	return offsets
 }
 
-// imoHashV2Reader computes croc's versioned progressive file digest. The
+// imoHashV2Reader computes akesi's versioned progressive file digest. The
 // digest commits to the domain, original file size, and every sampled extent
 // before its bytes, so a digest cannot be reinterpreted under another layout.
 func imoHashV2Reader(sr *io.SectionReader, bar *progressbar.ProgressBar) ([]byte, error) {

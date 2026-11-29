@@ -38,10 +38,10 @@ func (m mappingEntry) ownedUnlimited(self netip.Addr) bool {
 	internal, err := netip.ParseAddr(m.internalClient)
 	return err == nil && internal.Unmap() == self.Unmap() && m.remoteHost == "" &&
 		strings.EqualFold(m.protocol, "TCP") && m.internalPort == m.externalPort && m.internalPort != 0 &&
-		m.description == mappingDescription && m.lease == 0
+		(m.description == mappingDescription || m.description == legacyMappingDescription) && m.lease == 0
 }
 
-// Cleanup removes unlimited UPnP TCP forwards labelled "croc relay" for this
+// Cleanup removes unlimited UPnP TCP forwards labelled "akesi relay" (or "croc relay") for this
 // computer. It never creates a mapping and leaves listening ports alone.
 func Cleanup(ctx context.Context) (CleanupResult, error) {
 	_, self, ok := netmon.LikelyHomeRouterIP()

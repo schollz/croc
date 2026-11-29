@@ -1,7 +1,7 @@
 // Package portmap makes a sender's local relay reachable from the internet by
 // mapping its TCP ports on the home gateway (PCP, NAT-PMP, or UPnP IGD) or by
 // using a global IPv6 address. Tailscale's net/portmapper only maps UDP, so it
-// cannot serve croc's TCP relay.
+// cannot serve akesi's TCP relay.
 package portmap
 
 import (
@@ -69,7 +69,7 @@ type Set struct {
 // Config controls Map.
 type Config struct {
 	// Ports are the TCP ports to map; each is mapped to the same external
-	// port, because croc's relay advertises its data ports by number.
+	// port, because akesi's relay advertises its data ports by number.
 	Ports []uint16
 	// Lifetime is the requested mapping lifetime; zero uses DefaultLifetime.
 	Lifetime time.Duration

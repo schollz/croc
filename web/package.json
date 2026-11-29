@@ -1,12 +1,12 @@
 {
-  "name": "croc-web",
+  "name": "akesi-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "npm run wasm && vite",
-    "serve": "go run ../cmd/croc-web localhost:5173",
-    "serve:backend": "go run ../cmd/croc-web --bind 127.0.0.1:9014 localhost:5173",
+    "serve": "go run ../cmd/akesi-web localhost:5173",
+    "serve:backend": "go run ../cmd/akesi-web --bind 127.0.0.1:9014 localhost:5173",
     "dev:hot": "npm run embed && concurrently --kill-others --success first --names web,server 'npm:dev' 'npm:serve:backend'",
     "dev:stack": "npm run embed && npm run serve",
     "wasm": "node scripts/build-wasm.mjs",

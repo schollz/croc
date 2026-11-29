@@ -1,9 +1,9 @@
-// Package webrtctransport carries croc's data streams over WebRTC data
+// Package webrtctransport carries akesi's data streams over WebRTC data
 // channels, the only peer-to-peer path a browser can open. The offer and
-// answer travel over croc's PAKE-encrypted control channel, so the DTLS
-// fingerprints in them are authenticated, and file data keeps croc's own
+// answer travel over akesi's PAKE-encrypted control channel, so the DTLS
+// fingerprints in them are authenticated, and file data keeps akesi's own
 // encryption on top of DTLS. Only STUN is configured: when no direct path
-// exists the setup fails and croc falls back to its relay.
+// exists the setup fails and akesi falls back to its relay.
 package webrtctransport
 
 import (
@@ -27,7 +27,7 @@ var DefaultSTUNServers = []string{"stun:stun.l.google.com:19302", "stun:stun1.l.
 
 const (
 	// DefaultChannels is the number of data channels the offerer creates,
-	// matching the parallelism of croc's relay data ports.
+	// matching the parallelism of akesi's relay data ports.
 	DefaultChannels = 4
 	// MaxMessageSize is the largest data channel message either side sends.
 	// 16 KiB is accepted by every browser's SCTP implementation.
@@ -78,7 +78,7 @@ func newPeerConnection(cfg Config) (*webrtc.PeerConnection, error) {
 }
 
 // gather sets desc as the local description and waits for ICE gathering, so
-// the returned SDP carries every candidate (croc does not trickle).
+// the returned SDP carries every candidate (akesi does not trickle).
 func gather(ctx context.Context, pc *webrtc.PeerConnection, desc webrtc.SessionDescription) (string, error) {
 	complete := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(desc); err != nil {
@@ -323,7 +323,7 @@ func (c *conn) Write(p []byte) (int, error) {
 }
 
 // mapErr reports reads and writes after a local or remote close as net.ErrClosed,
-// which croc treats as an expected end of a peer-to-peer stream.
+// which akesi treats as an expected end of a peer-to-peer stream.
 func (c *conn) mapErr(err error) error {
 	select {
 	case <-c.closed:

@@ -27,7 +27,7 @@ export class FrameDecoder {
       for (let index = 0; index < MAGIC.byteLength; index += 1) {
         if (this.buffer[offset + index] !== MAGIC[index]) {
           this.buffer = new Uint8Array();
-          throw new Error("Relay stream did not start with croc framing");
+          throw new Error("Relay stream did not start with akesi framing");
         }
       }
       const length = new DataView(
@@ -53,7 +53,7 @@ export class FrameDecoder {
   }
 
   // Decodes at most one frame and returns every byte after it untouched. This
-  // is used when a croc control connection becomes a raw SSH byte stream; the
+  // is used when an akesi control connection becomes a raw SSH byte stream; the
   // relay may coalesce the final control frame and the SSH banner in one read.
   pushOne(chunk: Uint8Array) {
     this.buffer =
@@ -62,7 +62,7 @@ export class FrameDecoder {
     for (let index = 0; index < MAGIC.byteLength; index += 1) {
       if (this.buffer[index] !== MAGIC[index]) {
         this.buffer = new Uint8Array();
-        throw new Error("Relay stream did not start with croc framing");
+        throw new Error("Relay stream did not start with akesi framing");
       }
     }
     const length = new DataView(

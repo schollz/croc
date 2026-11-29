@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	internalssh "github.com/schollz/croc/v11/internal/sshclient"
+	internalssh "github.com/homura-ai/akesi/internal/sshclient"
 	"golang.org/x/term"
 )
 

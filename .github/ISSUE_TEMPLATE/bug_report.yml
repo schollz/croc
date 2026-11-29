@@ -1,5 +1,5 @@
 name: Bug Report
-description: File a bug report to help us improve croc
+description: File a bug report to help us improve akesi
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -42,9 +42,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: croc version
-      description: What version of croc are you running?
-      placeholder: Run `croc --version` and paste the output here
+      label: akesi version
+      description: What version of akesi are you running?
+      placeholder: Run `akesi --version` and paste the output here
     validations:
       required: true
 
@@ -76,7 +76,7 @@ body:
     attributes:
       label: Relevant log output
       description: |
-        Please copy and paste any relevant log output. You can enable debug logging with `croc --debug` 
+        Please copy and paste any relevant log output. You can enable debug logging with `akesi --debug` 
         This will be automatically formatted into code, so no need for backticks.
       render: shell
     validations:

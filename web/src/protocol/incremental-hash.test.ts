@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { XXH64 } from "./xxh64";
 
-// An in-process engine whose hash calls use croc's XXH64.
+// An in-process engine whose hash calls use akesi's XXH64.
 const engine = vi.hoisted(() => {
   const hashers = new Map<number, { update(bytes: Uint8Array): void; digest(): Uint8Array }>();
   let next = 1;

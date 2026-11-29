@@ -18,7 +18,7 @@ function sender(
   };
 }
 
-describe("incoming croc metadata", () => {
+describe("incoming akesi metadata", () => {
   it("matches Go case folding for Unicode 16 and 17 letters", () => {
     expect(collisionKey("\u1c89\u{10d50}\u{16ea0}"))
       .toBe("\u1c8a\u{10d70}\u{16ebb}");

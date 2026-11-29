@@ -21,7 +21,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: schollz/croc
+          images: ${{ vars.DOCKERHUB_IMAGE || format('{0}/akesi', secrets.DOCKERHUB_USERNAME) }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr

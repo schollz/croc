@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { encodeFrame, FrameDecoder } from "./framing";
-import type { CrocMessage } from "./types";
+import type { AkesiMessage } from "./types";
 import { validateSSHOffer } from "./ssh";
 
 describe("browser SSH negotiation", () => {
   it("validates relay offers and preserves raw SSH bytes at handoff", () => {
-    const valid: CrocMessage = {
+    const valid: AkesiMessage = {
       t: "ssh-offer",
       v: 2,
       m: "tailcat-address",
@@ -18,7 +18,7 @@ describe("browser SSH negotiation", () => {
       role: "read-write",
     });
 
-    const malformed: Array<[string, CrocMessage]> = [
+    const malformed: Array<[string, AkesiMessage]> = [
       ["version", { ...valid, v: 1 }],
       ["role", { ...valid, f: ["owner", "relay"] }],
       ["transport", { ...valid, f: ["read-write", "tailcat"] }],
@@ -29,8 +29,8 @@ describe("browser SSH negotiation", () => {
       expect(() => validateSSHOffer(offer), name).toThrow();
     }
     expect(() =>
-      validateSSHOffer({ t: "error", m: "upgrade croc to use SSH sharing" }),
-    ).toThrow("upgrade croc to use SSH sharing");
+      validateSSHOffer({ t: "error", m: "upgrade akesi to use SSH sharing" }),
+    ).toThrow("upgrade akesi to use SSH sharing");
 
     const offerFrame = encodeFrame(new Uint8Array([7, 8, 9]));
     const banner = new TextEncoder().encode("SSH-2.0-Go\r\n");

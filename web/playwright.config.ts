@@ -26,13 +26,13 @@ const allocatedPorts = await Promise.all(
   Array.from({ length: 6 }, () => freePort()),
 );
 const relayPorts =
-  process.env.CROC_E2E_RELAY_PORTS ?? allocatedPorts.slice(0, 5).join(",");
-const vitePort = process.env.CROC_E2E_VITE_PORT ?? String(allocatedPorts[5]);
-const binaryName = process.env.CROC_E2E_BINARY_NAME ?? `croc-${vitePort}`;
+  process.env.AKESI_E2E_RELAY_PORTS ?? allocatedPorts.slice(0, 5).join(",");
+const vitePort = process.env.AKESI_E2E_VITE_PORT ?? String(allocatedPorts[5]);
+const binaryName = process.env.AKESI_E2E_BINARY_NAME ?? `akesi-${vitePort}`;
 
-process.env.CROC_E2E_RELAY_PORTS = relayPorts;
-process.env.CROC_E2E_VITE_PORT = vitePort;
-process.env.CROC_E2E_BINARY_NAME = binaryName;
+process.env.AKESI_E2E_RELAY_PORTS = relayPorts;
+process.env.AKESI_E2E_VITE_PORT = vitePort;
+process.env.AKESI_E2E_BINARY_NAME = binaryName;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -77,9 +77,9 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
-      CROC_E2E_RELAY_PORTS: relayPorts,
-      CROC_E2E_VITE_PORT: vitePort,
-      CROC_E2E_BINARY_NAME: binaryName,
+      AKESI_E2E_RELAY_PORTS: relayPorts,
+      AKESI_E2E_VITE_PORT: vitePort,
+      AKESI_E2E_BINARY_NAME: binaryName,
     },
   },
 });

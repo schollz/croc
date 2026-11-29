@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	internalssh "github.com/schollz/croc/v11/internal/sshclient"
-	"github.com/schollz/croc/v11/internal/tailcat"
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/tcp"
+	internalssh "github.com/homura-ai/akesi/internal/sshclient"
+	"github.com/homura-ai/akesi/internal/tailcat"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/tcp"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 	"tailscale.com/types/key"
@@ -249,7 +249,7 @@ func (c *joinClient) runPreferredTransport() joinAttemptResult {
 		relayErr := c.friendlyRelayError(relayResult.err)
 		relayResult.err = errors.Join(
 			fmt.Errorf("Tailcat path failed: %w", result.err),
-			fmt.Errorf("croc relay fallback failed: %w", relayErr),
+			fmt.Errorf("akesi relay fallback failed: %w", relayErr),
 		)
 	}
 	return relayResult
@@ -266,7 +266,7 @@ func reconnectDelay(attempt int, err error) time.Duration {
 type relayAdmissionError struct{ cause error }
 
 func (e relayAdmissionError) Error() string {
-	return "the croc relay is temporarily rate limiting connection attempts; wait at least five seconds and try again"
+	return "the akesi relay is temporarily rate limiting connection attempts; wait at least five seconds and try again"
 }
 
 func (e relayAdmissionError) Unwrap() error { return e.cause }
@@ -300,7 +300,7 @@ func (c *joinClient) runTransport(transport Transport) joinAttemptResult {
 	sessionConfig := clientSessionConfig{config: c.config, input: c.input, clientAuth: auth.clientAuth}
 	if transport == TransportRelay {
 		if auth.control == nil || auth.control.Connection() == nil {
-			result.err = errors.New("host did not provide a croc relay connection")
+			result.err = errors.New("host did not provide an akesi relay connection")
 			return result
 		}
 		result.attachmentAttempted = true

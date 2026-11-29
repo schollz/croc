@@ -15,7 +15,7 @@ var availableLogLevels = []string{"info", "error", "warn", "debug", "trace"}
 type RoomProtocol string
 
 const (
-	// RoomProtocolSSH is croc's shared SSH terminal rendezvous protocol.
+	// RoomProtocolSSH is akesi's shared SSH terminal rendezvous protocol.
 	RoomProtocolSSH RoomProtocol = "ssh"
 )
 

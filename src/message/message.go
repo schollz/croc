@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/compress"
-	"github.com/schollz/croc/v11/src/crypt"
-	log "github.com/schollz/croc/v11/src/logger"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/compress"
+	"github.com/homura-ai/akesi/src/crypt"
+	log "github.com/homura-ai/akesi/src/logger"
 )
 
 const maxDecompressedMessageSize = 64 * 1024 * 1024

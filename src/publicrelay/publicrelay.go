@@ -1,4 +1,4 @@
-// Package publicrelay defines and measures croc's ordered public relay pool.
+// Package publicrelay defines and measures akesi's ordered public relay pool.
 package publicrelay
 
 import (
@@ -21,7 +21,7 @@ func Relays() []string {
 	return append([]string(nil), relays...)
 }
 
-// Probe measures one complete croc ping/pong exchange.
+// Probe measures one complete akesi ping/pong exchange.
 type Probe func(ctx context.Context, address string, timeout time.Duration) (time.Duration, error)
 
 type probeResult struct {
@@ -31,7 +31,7 @@ type probeResult struct {
 }
 
 // SelectFirst races one probe to every relay and returns as soon as the first
-// relay completes a successful croc ping/pong exchange. Outstanding probes are
+// relay completes a successful akesi ping/pong exchange. Outstanding probes are
 // canceled before returning.
 func SelectFirst(ctx context.Context, addresses []string, timeout time.Duration, probe Probe) (int, time.Duration, error) {
 	if len(addresses) == 0 {

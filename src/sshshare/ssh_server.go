@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -40,13 +40,13 @@ func newSharedSSHServer(hub *terminalHub, signer gossh.Signer, role Role, beginA
 	}
 	server.Handler = func(session ssh.Session) {
 		if session.RawCommand() != "" {
-			_, _ = fmt.Fprintln(session.Stderr(), "croc ssh shares one interactive terminal; remote commands are disabled")
+			_, _ = fmt.Fprintln(session.Stderr(), "akesi ssh shares one interactive terminal; remote commands are disabled")
 			_ = session.Exit(1)
 			return
 		}
 		ptyRequest, windows, ok := session.Pty()
 		if !ok {
-			_, _ = fmt.Fprintln(session.Stderr(), "croc ssh requires an interactive terminal")
+			_, _ = fmt.Fprintln(session.Stderr(), "akesi ssh requires an interactive terminal")
 			_ = session.Exit(1)
 			return
 		}
@@ -76,7 +76,7 @@ func newSharedSSHServer(hub *terminalHub, signer gossh.Signer, role Role, beginA
 			resize,
 		)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			_, _ = fmt.Fprintf(session.Stderr(), "\r\ncroc ssh session ended: %v\r\n", err)
+			_, _ = fmt.Fprintf(session.Stderr(), "\r\nakesi ssh session ended: %v\r\n", err)
 			_ = session.Exit(1)
 			return
 		}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CrocProtocolEngine } from "./engine";
+import { AkesiProtocolEngine } from "./engine";
 class FakeWorker extends EventTarget {
   calls: Array<{ id: number; method: string; args: unknown[] }> = [];
   terminated = false;
@@ -26,7 +26,7 @@ describe("native engine worker lifecycle", () => {
     const create = vi.fn();
     vi.stubGlobal("Worker", create);
     try {
-      const engine = new CrocProtocolEngine();
+      const engine = new AkesiProtocolEngine();
       expect((await engine.codeComponents("apple-banana-zebra")).format).toBe(
         "three-word",
       );
@@ -39,7 +39,7 @@ describe("native engine worker lifecycle", () => {
   });
   it("copies retained buffers for encode, decode and hashing, including shared frame views", async () => {
     const worker = new FakeWorker(),
-      engine = new CrocProtocolEngine(worker as unknown as Worker);
+      engine = new AkesiProtocolEngine(worker as unknown as Worker);
     const backing = Uint8Array.of(9, 1, 2, 3, 8);
     const calls = [
       () => engine.decodeChunk(7, backing.subarray(1, 4), true, 100),
@@ -57,7 +57,7 @@ describe("native engine worker lifecycle", () => {
   });
   it("rejects cancellation during worker allocation and releases a late PAKE context", async () => {
     const worker = new FakeWorker(),
-      engine = new CrocProtocolEngine(worker as unknown as Worker);
+      engine = new AkesiProtocolEngine(worker as unknown as Worker);
     const controller = new AbortController();
     const result = engine.pakeInit(
       Uint8Array.of(1),
@@ -79,7 +79,7 @@ describe("native engine worker lifecycle", () => {
   });
   it("rejects errors whose browser DOMException message is empty", async () => {
     const worker = new FakeWorker(),
-      engine = new CrocProtocolEngine(worker as unknown as Worker);
+      engine = new AkesiProtocolEngine(worker as unknown as Worker);
     const result = engine.decrypt(new Uint8Array(28), new Uint8Array(32));
     worker.dispatchEvent(
       new MessageEvent("message", {
@@ -96,7 +96,7 @@ describe("native engine worker lifecycle", () => {
       new MessageEvent("messageerror"),
     ]) {
       const worker = new FakeWorker(),
-        engine = new CrocProtocolEngine(worker as unknown as Worker);
+        engine = new AkesiProtocolEngine(worker as unknown as Worker);
       const pending = Promise.allSettled([
         engine.hashInit(),
         engine.pakeInit(Uint8Array.of(1), 0, "p256"),

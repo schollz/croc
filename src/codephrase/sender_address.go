@@ -7,10 +7,10 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/schollz/croc/v11/src/mnemonicode"
+	"github.com/homura-ai/akesi/src/mnemonicode"
 )
 
-// senderAddressSeparator joins a croc code to the sender's relay address.
+// senderAddressSeparator joins an akesi code to the sender's relay address.
 // "@" is not part of generated codes and is safe in shells.
 const senderAddressSeparator = "@"
 

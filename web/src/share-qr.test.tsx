@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { makeDirectReceiveURL, ShareQRCode } from "./share-qr";
 
 describe("receiver QR code", () => {
-  it("builds a same-origin receive link with an encoded croc code", () => {
+  it("builds a same-origin receive link with an encoded akesi code", () => {
     expect(
       makeDirectReceiveURL(
         " 1234-word/word?& ",
@@ -29,7 +29,7 @@ describe("receiver QR code", () => {
     fireEvent.click(toggle);
     expect(
       screen.getByRole("region", { name: "Receiver QR code" }),
-    ).toContainElement(screen.getByTitle("Scan to open the croc receive page"));
+    ).toContainElement(screen.getByTitle("Scan to open the akesi receive page"));
     expect(toggle).toHaveTextContent("Hide QR code");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
 

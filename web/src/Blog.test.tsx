@@ -29,15 +29,15 @@ describe("Blog", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "croc field notes home" }),
+      screen.getByRole("link", { name: "akesi field notes home" }),
     ).toHaveAttribute("href", "/blog");
     const transferLinks = screen.getByRole("navigation", {
-      name: "More ways to transfer with croc",
+      name: "More ways to transfer with akesi",
     });
     expect(transferLinks.previousElementSibling?.tagName).toBe("MAIN");
     expect(transferLinks.nextElementSibling).toHaveClass("blog-footer");
     expect(document.title).toBe(
-      "croc field notes: secure file transfer explained",
+      "akesi field notes: secure file transfer explained",
     );
     expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute(
       "href",
@@ -236,7 +236,7 @@ describe("Blog", () => {
     ).toBeVisible();
     expect(screen.getByText("IN ONE SENTENCE")).toBeVisible();
     expect(document.title).toBe(
-      "What the three words are doing | croc field notes",
+      "What the three words are doing | akesi field notes",
     );
     expect(
       screen.getByRole("img", {
@@ -269,8 +269,8 @@ describe("Blog", () => {
       ]),
     );
     expect(
-      screen.getByRole("link", { name: "Install croc" }),
-    ).toHaveAttribute("href", "https://infinitedigits.co/croc/");
+      screen.getByRole("link", { name: "Install akesi" }),
+    ).toHaveAttribute("href", "https://github.com/homura-ai/akesi#install");
     const structuredData = JSON.parse(
       document.querySelector<HTMLScriptElement>(
         'script[data-croc-blog="true"]',
@@ -448,7 +448,7 @@ describe("Blog", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("navigation", {
-        name: "More ways to transfer with croc",
+        name: "More ways to transfer with akesi",
       }),
     ).toBeVisible();
     expect(document.querySelector('meta[name="robots"]')).toHaveAttribute(

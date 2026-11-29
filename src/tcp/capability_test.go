@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/crypt"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/crypt"
 	"github.com/schollz/pake/v3"
 )
 

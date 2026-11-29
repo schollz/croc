@@ -1,21 +1,21 @@
 {
   "site": {
     "url": "https://getcroc.com",
-    "name": "croc",
+    "name": "akesi",
     "locale": "en_US",
     "language": "en-US",
     "authorName": "Zackary Scholl",
     "authorUrl": "https://schollz.com/",
-    "publisherName": "croc",
-    "projectUrl": "https://infinitedigits.co/croc/",
-    "repositoryUrl": "https://github.com/schollz/croc",
+    "publisherName": "akesi",
+    "projectUrl": "https://github.com/homura-ai/akesi#install",
+    "repositoryUrl": "https://github.com/homura-ai/akesi",
     "logo": "/croc.png"
   },
   "index": {
-    "title": "croc field notes: secure file transfer explained",
-    "description": "Notes and release updates from inside croc: safe self-updates, terminal sharing, speed tests, live relays, PAKE encryption, browser transfers, and what changed in each version.",
+    "title": "akesi field notes: secure file transfer explained",
+    "description": "Notes and release updates from croc, the project akesi builds on: safe self-updates, terminal sharing, speed tests, live relays, PAKE encryption, browser transfers, and what changed in each version.",
     "keywords": [
-      "croc blog",
+      "akesi blog",
       "croc release notes",
       "shared terminal",
       "encrypted file transfer",

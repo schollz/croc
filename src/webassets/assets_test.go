@@ -40,7 +40,7 @@ func TestEmbeddedClientContainsNativeWorkersAndSSHWasm(t *testing.T) {
 		t.Fatalf("read embedded PAKE article: %v", err)
 	}
 	for _, fragment := range [][]byte{
-		[]byte(`<title>PAKE, step by step | croc field notes</title>`),
+		[]byte(`<title>PAKE, step by step | akesi field notes</title>`),
 		[]byte(`rel="canonical" href="https://getcroc.com/blog/pake-step-by-step"`),
 		[]byte(`property="og:image" content="https://getcroc.com/blog/images/pake-step-by-step.jpg"`),
 		[]byte(`name="twitter:card" content="summary_large_image"`),
@@ -114,14 +114,14 @@ func TestEmbeddedClientContainsNativeWorkersAndSSHWasm(t *testing.T) {
 	for _, fragment := range [][]byte{
 		[]byte("#!/bin/bash"),
 		[]byte("curl https://getcroc.com | bash"),
-		[]byte("https://api.github.com/repos/schollz/croc/releases/latest"),
+		[]byte("https://api.github.com/repos/homura-ai/akesi/releases/latest"),
 		[]byte("determine_latest_version"),
 	} {
 		if !bytes.Contains(installer, fragment) {
 			t.Fatalf("embedded installer does not contain %q", fragment)
 		}
 	}
-	if regexp.MustCompile(`croc_version="[0-9]+\.[0-9]+\.[0-9]+"`).Match(installer) {
-		t.Fatal("embedded installer contains a hardcoded croc version")
+	if regexp.MustCompile(`akesi_version="[0-9]+\.[0-9]+\.[0-9]+"`).Match(installer) {
+		t.Fatal("embedded installer contains a hardcoded akesi version")
 	}
 }

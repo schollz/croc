@@ -24,7 +24,7 @@ export function gatewayForPort(gateway: string, relayIndex: number, port: string
   return base.toString();
 }
 
-export class CrocSocket {
+export class AkesiSocket {
   private socket: WebSocket;
   private decoder = new FrameDecoder();
   private messages: Uint8Array[] = [];
@@ -86,25 +86,25 @@ export class CrocSocket {
     port: string,
     signal?: AbortSignal,
   ) {
-    return new Promise<CrocSocket>((resolve, reject) => {
+    return new Promise<AkesiSocket>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Transfer cancelled", "AbortError"));
         return;
       }
       const socket = new WebSocket(gatewayForPort(gateway, relayIndex, port));
-      const crocSocket = new CrocSocket(socket, signal);
+      const akesiSocket = new AkesiSocket(socket, signal);
       const onOpen = () => {
         cleanup();
-        resolve(crocSocket);
+        resolve(akesiSocket);
       };
       const onError = () => {
         cleanup();
-        crocSocket.close();
-        reject(new Error("Could not connect to the croc WebSocket gateway"));
+        akesiSocket.close();
+        reject(new Error("Could not connect to the akesi WebSocket gateway"));
       };
       const onAbort = () => {
         cleanup();
-        crocSocket.close();
+        akesiSocket.close();
         reject(new DOMException("Transfer cancelled", "AbortError"));
       };
       const cleanup = () => {

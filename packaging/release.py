@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify croc release packages without publishing anything."""
+"""Build and verify akesi release packages without publishing anything."""
 import argparse
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -42,16 +42,16 @@ def version(value):
 
 def package_name(v, target, fmt):
     if fmt == "deb":
-        return f"croc_{v}-1_{target['deb']}.deb"
-    return f"croc-{v}-1.{target['rpm']}.rpm"
+        return f"akesi_{v}-1_{target['deb']}.deb"
+    return f"akesi-{v}-1.{target['rpm']}.rpm"
 
 
 def expected_assets(v):
-    names = {f"croc_v{v}_{name}.{ext}" for name, ext in OTHER_ARCHIVES.items()}
-    names.update(f"croc_v{v}_{t['name']}.tar.gz" for t in TARGETS)
+    names = {f"akesi_v{v}_{name}.{ext}" for name, ext in OTHER_ARCHIVES.items()}
+    names.update(f"akesi_v{v}_{t['name']}.tar.gz" for t in TARGETS)
     names.update(package_name(v, t, fmt) for t in TARGETS for fmt in ("deb", "rpm"))
-    names.update((f"croc-web_v{v}_Linux-amd64.tar.gz", f"croc_v{v}_src.tar.gz",
-                  f"croc_v{v}_checksums.txt"))
+    names.update((f"akesi-web_v{v}_Linux-amd64.tar.gz", f"akesi_v{v}_src.tar.gz",
+                  f"akesi_v{v}_checksums.txt"))
     return names
 
 
@@ -61,7 +61,7 @@ def digest(path):
 
 
 def check_assets(directory, v, write=False):
-    checksum = f"croc_v{v}_checksums.txt"
+    checksum = f"akesi_v{v}_checksums.txt"
     expected = expected_assets(v)
     actual = {p.name for p in directory.iterdir() if p.is_file()}
     if write:
@@ -131,34 +131,34 @@ def dependency_licenses(binaries):
 
 
 def stage_payload(binary, destination, fish, v, licenses):
-    copy_file(binary, destination / "usr/bin/croc", 0o755)
-    docs = destination / "usr/share/doc/croc"
+    copy_file(binary, destination / "usr/bin/akesi", 0o755)
+    docs = destination / "usr/share/doc/akesi"
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"):
         copy_file(ROOT / name, docs / name)
     (docs / "THIRD_PARTY_LICENSES.txt").write_text(licenses)
     copy_file(ROOT / "src/codephrase/wordlists/LICENSE.txt", docs / "wordlists-LICENSE.txt")
     copyright_text = ((docs / "LICENSE").read_text() +
                       "\nAdditional component copyrights and license texts are supplied in\n"
-                      "/usr/share/doc/croc/THIRD_PARTY_NOTICES.md and\n"
-                      "/usr/share/doc/croc/THIRD_PARTY_LICENSES.txt and\n"
-                      "/usr/share/doc/croc/wordlists-LICENSE.txt.\n"
+                      "/usr/share/doc/akesi/THIRD_PARTY_NOTICES.md and\n"
+                      "/usr/share/doc/akesi/THIRD_PARTY_LICENSES.txt and\n"
+                      "/usr/share/doc/akesi/wordlists-LICENSE.txt.\n"
                       "On Debian, the system Apache-2.0 license is /usr/share/common-licenses/Apache-2.0.\n")
     (docs / "copyright").write_text(copyright_text)
     date = format_datetime(datetime.fromtimestamp(epoch(), timezone.utc))
-    changelog = (f"croc ({v}-1) unstable; urgency=medium\n\n"
+    changelog = (f"akesi ({v}-1) unstable; urgency=medium\n\n"
                  "  * Package upstream CLI binaries, documentation, and shell completions.\n\n"
-                 f" -- croc maintainers <zack.scholl+croc@gmail.com>  {date}\n")
+                 f" -- 01-1 <33045716+01-1@users.noreply.github.com>  {date}\n")
     (docs / "changelog.Debian.gz").write_bytes(gzip.compress(changelog.encode(), mtime=0))
-    manual = destination / "usr/share/man/man1/croc.1.gz"
+    manual = destination / "usr/share/man/man1/akesi.1.gz"
     manual.parent.mkdir(parents=True, exist_ok=True)
-    manual.write_bytes(gzip.compress((ROOT / "packaging/croc.1").read_bytes(), mtime=0))
-    bash = destination / "usr/share/bash-completion/completions/croc"
+    manual.write_bytes(gzip.compress((ROOT / "packaging/akesi.1").read_bytes(), mtime=0))
+    bash = destination / "usr/share/bash-completion/completions/akesi"
     copy_file(ROOT / "src/install/bash_autocomplete", bash)
-    zsh = destination / "usr/share/zsh/site-functions/_croc"
+    zsh = destination / "usr/share/zsh/site-functions/_akesi"
     copy_file(ROOT / "src/install/zsh_autocomplete", zsh)
-    zsh.write_text(zsh.read_text().replace("#compdef $PROG", "#compdef croc").replace(
-        "compdef _cli_zsh_autocomplete $PROG", "compdef _cli_zsh_autocomplete croc"))
-    fish_path = destination / "usr/share/fish/vendor_completions.d/croc.fish"
+    zsh.write_text(zsh.read_text().replace("#compdef $PROG", "#compdef akesi").replace(
+        "compdef _cli_zsh_autocomplete $PROG", "compdef _cli_zsh_autocomplete akesi"))
+    fish_path = destination / "usr/share/fish/vendor_completions.d/akesi.fish"
     fish_path.parent.mkdir(parents=True, exist_ok=True)
     fish_path.write_text(fish)
     timestamp = epoch()
@@ -166,16 +166,16 @@ def stage_payload(binary, destination, fish, v, licenses):
         if path.is_dir():
             path.chmod(0o755)
         elif path.is_file():
-            path.chmod(0o755 if path == destination / "usr/bin/croc" else 0o644)
+            path.chmod(0o755 if path == destination / "usr/bin/akesi" else 0o644)
         os.utime(path, (timestamp, timestamp))
 
 
 def unpack_binary(archive, destination):
     # Read only the named regular file; never extract arbitrary archive paths.
     with tarfile.open(archive) as stream:
-        matches = [m for m in stream.getmembers() if m.name == "croc" and m.isfile()]
+        matches = [m for m in stream.getmembers() if m.name == "akesi" and m.isfile()]
         if len(matches) != 1:
-            raise ValueError(f"{archive}: expected exactly one regular croc executable")
+            raise ValueError(f"{archive}: expected exactly one regular akesi executable")
         with stream.extractfile(matches[0]) as source, destination.open("wb") as output:
             shutil.copyfileobj(source, output)
     destination.chmod(0o755)
@@ -192,19 +192,19 @@ def make_packages(args):
     info = run("go", "version", "-m", nfpm_path, capture=True)
     if f"github.com/goreleaser/nfpm/v2\tv{pinned}" not in info:
         raise ValueError(f"use nFPM v{pinned} (see packaging/nfpm-version)")
-    with tempfile.TemporaryDirectory(prefix="croc-packages-") as temp:
+    with tempfile.TemporaryDirectory(prefix="akesi-packages-") as temp:
         work = Path(temp)
-        native = args.native_binary.resolve() if args.native_binary else work / "native-croc"
+        native = args.native_binary.resolve() if args.native_binary else work / "native-akesi"
         if args.native_binary is None:
-            unpack_binary(artifacts / f"croc_v{args.version}_Linux-64bit.tar.gz", native)
-        native_env = dict(os.environ, CROC_CONFIG_DIR=str(work / "config"))
-        if run(str(native), "--version", capture=True, env=native_env).strip() != f"croc version {args.version}":
+            unpack_binary(artifacts / f"akesi_v{args.version}_Linux-64bit.tar.gz", native)
+        native_env = dict(os.environ, AKESI_CONFIG_DIR=str(work / "config"))
+        if run(str(native), "--version", capture=True, env=native_env).strip() != f"akesi version {args.version}":
             raise ValueError("native completion generator has the wrong release version")
         fish = run(str(native), "generate-fish-completion", capture=True, env=native_env)
         binaries = {}
         for target in TARGETS:
             binary = work / target["name"]
-            unpack_binary(artifacts / f"croc_v{args.version}_{target['name']}.tar.gz", binary)
+            unpack_binary(artifacts / f"akesi_v{args.version}_{target['name']}.tar.gz", binary)
             binaries[target["name"]] = binary
         licenses = dependency_licenses(binaries.values())
         for target in TARGETS:
@@ -229,18 +229,18 @@ def build(args):
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local")
     flags = ["-buildvcs=false", "-trimpath", "-tags=netgo,osusergo", "-ldflags=-s -w -buildid="]
-    native = out / "native-croc"
+    native = out / "native-akesi"
     run("go", "build", *flags, "-o", str(native), ".", env=env)
-    if run(str(native), "--version", capture=True).strip() != f"croc version {args.version}":
+    if run(str(native), "--version", capture=True).strip() != f"akesi version {args.version}":
         raise ValueError("source version does not match requested version")
     for target in TARGETS:
-        binary = out / target["name"] / "croc"
+        binary = out / target["name"] / "akesi"
         binary.parent.mkdir(exist_ok=True)
         target_env = dict(env, GOOS="linux", GOARCH=target["goarch"], GOARM=target.get("goarm", ""))
         run("go", "build", *flags, "-o", str(binary), ".", env=target_env)
-        archive = out / f"croc_v{args.version}_{target['name']}.tar.gz"
+        archive = out / f"akesi_v{args.version}_{target['name']}.tar.gz"
         with tarfile.open(archive, "w:gz") as stream:
-            stream.add(binary, arcname="croc")
+            stream.add(binary, arcname="akesi")
             for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "src/codephrase/wordlists/LICENSE.txt"):
                 stream.add(ROOT / name, arcname=name)
         print(f"Built {target['name']}", flush=True)
@@ -254,9 +254,9 @@ def source_archive(args):
     if f'const Value = "{args.version}"' not in stamp:
         raise ValueError("tagged source version does not match requested version")
     timestamp = epoch(commit)
-    with tempfile.TemporaryDirectory(prefix="croc-source-") as temp:
+    with tempfile.TemporaryDirectory(prefix="akesi-source-") as temp:
         work = Path(temp)
-        tree = work / f"croc-v{args.version}"
+        tree = work / f"akesi-v{args.version}"
         tree.mkdir()
         archive = subprocess.check_output(["git", "archive", commit], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
@@ -268,10 +268,10 @@ def source_archive(args):
         if args.verify:
             env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOPROXY="off",
                        GOSUMDB="off", GOMODCACHE=str(work / "empty-modcache"))
-            binary = work / "croc"
+            binary = work / "akesi"
             run("go", "build", "-mod=vendor", "-buildvcs=false", "-trimpath",
                 "-tags=netgo,osusergo", "-o", str(binary), ".", cwd=tree, env=env)
-            if run(str(binary), "--version", capture=True).strip() != f"croc version {args.version}":
+            if run(str(binary), "--version", capture=True).strip() != f"akesi version {args.version}":
                 raise ValueError("offline source binary reports wrong version")
         with out.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=timestamp) as compressed:
             with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as stream:

@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"time"
 
-	storeapi "github.com/schollz/croc/v11/src/store"
+	storeapi "github.com/homura-ai/akesi/src/store"
 	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 
+	"github.com/homura-ai/akesi/src/storeclient"
+	"github.com/homura-ai/akesi/src/termui"
 	"github.com/rivo/uniseg"
-	"github.com/schollz/croc/v11/src/storeclient"
-	"github.com/schollz/croc/v11/src/termui"
 )
 
 func TestStoredCallbacksClearPreviousLine(t *testing.T) {
@@ -67,7 +67,7 @@ func TestStoredCallbacksQuiet(t *testing.T) {
 	}
 }
 
-func TestStoredCallbacksUseRegularCrocPalette(t *testing.T) {
+func TestStoredCallbacksUseRegularAkesiPalette(t *testing.T) {
 	var output bytes.Buffer
 	callbacks := newStyledStoredCallbacks(&output, false, true, "Uploading")
 	callbacks.Progress(storeclient.Progress{
@@ -124,7 +124,7 @@ func TestStoredCallbacksUseAggregateMultiFileProgress(t *testing.T) {
 	}
 }
 
-func TestFormatStoredSendInstructionsUsesRegularCrocPalette(t *testing.T) {
+func TestFormatStoredSendInstructionsUsesRegularAkesiPalette(t *testing.T) {
 	plain := formatStoredSendInstructions(
 		"tomorrow", "https://example.com/#secret", "croc-store-v1.token", "transfer-id", "one verified download", false,
 	)
@@ -159,8 +159,8 @@ func TestStoreCommandUploads(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			configDir := t.TempDir()
-			t.Setenv("CROC_CONFIG_DIR", configDir)
-			t.Setenv("CROC_DO_CHECK", "0")
+			t.Setenv("AKESI_CONFIG_DIR", configDir)
+			t.Setenv("AKESI_DO_CHECK", "0")
 			require.NoError(t, writeVersionCheckCache(filepath.Join(configDir, versionCheckCacheName), versionCheckCache{CheckedAt: time.Now(), LatestVersion: Version}))
 			service, err := storeapi.New(storeapi.Config{
 				Root: t.TempDir(), MaxTransferBytes: 8 << 20, MaxTotalBytes: 32 << 20,
@@ -194,12 +194,12 @@ func TestStoreCommandUploads(t *testing.T) {
 				service.ServeHTTP(w, r)
 			}))
 			t.Cleanup(server.Close)
-			args := append([]string{"croc", "--ignore-stdin", "--disable-clipboard", "--quiet"}, tt.command...)
+			args := append([]string{"akesi", "--ignore-stdin", "--disable-clipboard", "--quiet"}, tt.command...)
 			if tt.envURL {
-				t.Setenv("CROC_STORE_URL", server.URL)
+				t.Setenv("AKESI_STORE_URL", server.URL)
 			} else {
 				// An explicit URL must override the environment value.
-				t.Setenv("CROC_STORE_URL", "http://127.0.0.1:1")
+				t.Setenv("AKESI_STORE_URL", "http://127.0.0.1:1")
 				args = append(args, "--"+tt.prefix+"url", server.URL)
 			}
 			wantDownloads, wantExpiration := 1, 24*time.Hour
@@ -240,21 +240,21 @@ func TestStoreCommandUploads(t *testing.T) {
 
 func TestStoreCommandValidation(t *testing.T) {
 	configDir := t.TempDir()
-	t.Setenv("CROC_CONFIG_DIR", configDir)
-	t.Setenv("CROC_DO_CHECK", "0")
+	t.Setenv("AKESI_CONFIG_DIR", configDir)
+	t.Setenv("AKESI_DO_CHECK", "0")
 	require.NoError(t, writeVersionCheckCache(filepath.Join(configDir, versionCheckCacheName), versionCheckCache{CheckedAt: time.Now(), LatestVersion: Version}))
 	for _, tt := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"missing file", nil, "must specify file: croc store [filename(s)]"},
+		{"missing file", nil, "must specify file: akesi store [filename(s)]"},
 		{"zero downloads", []string{"--downloads=0", "unused-file"}, "--downloads must be positive"},
 		{"negative downloads", []string{"--downloads=-1", "unused-file"}, "--downloads must be positive"},
 		{"invalid expiration", []string{"--expiration=30s", "unused-file"}, "invalid --expiration:"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			args := append([]string{"croc", "--ignore-stdin", "store"}, tt.args...)
+			args := append([]string{"akesi", "--ignore-stdin", "store"}, tt.args...)
 			require.ErrorContains(t, newApp().Run(args), tt.want)
 		})
 	}

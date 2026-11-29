@@ -1,8 +1,8 @@
 .git
 .github
 .playwright-mcp
-croc
-croc-web
+akesi
+akesi-web
 tmp
 web/.e2e
 web/coverage

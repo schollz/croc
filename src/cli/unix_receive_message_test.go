@@ -4,25 +4,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schollz/croc/v11/src/termui"
+	"github.com/homura-ai/akesi/src/termui"
 )
 
 func TestFormatUnixReceiveCodeMessagePlain(t *testing.T) {
-	want := `For security, croc does not accept receive codes on the UNIX
+	want := `For security, akesi does not accept receive codes on the UNIX
 command line because they can appear in the process list.
 
 Receive more securely with the code you entered:
 
-  CROC_SECRET='film-alibi-jet' croc
+  AKESI_SECRET='film-alibi-jet' akesi
 
 Or enter it interactively:
 
-  croc
+  akesi
   Enter receive code: film-alibi-jet
 
 To allow command-line codes again, enable classic mode:
 
-  croc --classic
+  akesi --classic
 
 `
 
@@ -43,14 +43,14 @@ func TestFormatUnixReceiveCodeMessageColor(t *testing.T) {
 	if !strings.Contains(got, termui.Yellow+"film-alibi-jet"+termui.Reset) {
 		t.Fatal("receive code is not highlighted")
 	}
-	if !strings.Contains(got, termui.Cyan+"croc --classic"+termui.Reset) {
+	if !strings.Contains(got, termui.Cyan+"akesi --classic"+termui.Reset) {
 		t.Fatal("classic command is not highlighted")
 	}
 }
 
 func TestFormatUnixReceiveCodeMessageQuotesForShell(t *testing.T) {
 	got := formatUnixReceiveCodeMessage("don't-panic", false)
-	if !strings.Contains(got, `CROC_SECRET='don'\''t-panic' croc`) {
+	if !strings.Contains(got, `AKESI_SECRET='don'\''t-panic' akesi`) {
 		t.Fatalf("environment command is not safely quoted: %q", got)
 	}
 }

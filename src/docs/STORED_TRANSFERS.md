@@ -1,13 +1,13 @@
 # Encrypted stored transfers
 
-Stored transfers are croc's opt-in asynchronous mode. A sender encrypts one or
+Stored transfers are akesi's opt-in asynchronous mode. A sender encrypts one or
 more regular files locally, uploads only ciphertext, and shares a capability
 link. Each receiver that finishes authenticating and verifying every file
 commits one allowed download. The final allowed commit immediately removes the
 ciphertext. An available transfer expires after the sender-selected finite
 lifetime, measured from successful upload finalization. The default is one day.
 
-This is deliberately separate from the normal croc relay protocol. Direct
+This is deliberately separate from the normal akesi relay protocol. Direct
 transfers remain the default and continue to use PAKE between two live peers.
 
 ## User workflow
@@ -15,15 +15,15 @@ transfers remain the default and continue to use PAKE between two live peers.
 Upload with the public service:
 
 ```bash
-croc store photo.jpg document.pdf
-croc store --downloads 3 photo.jpg document.pdf
-croc store --expiration 3d photo.jpg document.pdf
+akesi store photo.jpg document.pdf
+akesi store --downloads 3 photo.jpg document.pdf
+akesi store --expiration 3d photo.jpg document.pdf
 ```
 
 Use another service origin when self-hosting:
 
 ```bash
-croc store --url https://files.example.com photo.jpg
+akesi store --url https://files.example.com photo.jpg
 ```
 
 The sender receives:
@@ -31,14 +31,14 @@ The sender receives:
 - a browser link, `https://files.example.com/s/<id>#v1.<key>`;
 - a `croc-store-v1...` CLI token;
 - the precise expiration time; and
-- a transfer ID that can be passed to `croc --revoke`.
+- a transfer ID that can be passed to `akesi --revoke`.
 
-On the receiving CLI, run `croc` and paste the token or link at the prompt.
+On the receiving CLI, run `akesi` and paste the token or link at the prompt.
 This avoids exposing its decryption key in the UNIX process list. Noninteractive
 use can supply the same value through the environment:
 
 ```bash
-CROC_STORE_TOKEN='croc-store-v1....' croc --out ./received
+AKESI_STORE_TOKEN='croc-store-v1....' akesi --out ./received
 ```
 
 The CLI decrypts the manifest before showing file names and sizes. It asks for
@@ -56,10 +56,10 @@ support neither streaming path, the UI directs the recipient to the CLI.
 The sender can revoke a transfer while it remains available:
 
 ```bash
-croc --revoke <transfer-id>
+akesi --revoke <transfer-id>
 ```
 
-CLI revoke capabilities are stored with mode `0600` in the croc configuration
+CLI revoke capabilities are stored with mode `0600` in the akesi configuration
 directory. Browser upload and claim capabilities are limited to the current
 tab session.
 
@@ -137,9 +137,9 @@ Storage is disabled by default. Enable it on the unified web server with a
 private persistent directory:
 
 ```bash
-croc-web \
+akesi-web \
   --bind 127.0.0.1:9014 \
-  --store-dir /var/lib/croc/store \
+  --store-dir /var/lib/akesi/store \
   files.example.com
 ```
 
@@ -163,7 +163,7 @@ The storage controls are:
 | `--store-upload-timeout` | `5m` | Maximum time to read each stored API request body |
 | `--store-trusted-proxy` | none | Repeatable trusted reverse-proxy CIDR |
 
-Set `CROC_STORE_DOWNLOADS` and `CROC_STORE_MAX_EXPIRATION` to configure the
+Set `AKESI_STORE_DOWNLOADS` and `AKESI_STORE_MAX_EXPIRATION` to configure the
 server's download and expiration maxima through the environment; explicit
 flags override them. Expiration values use whole `m`, `h`, `d`, or `w` units,
 must be at least one minute, and are silently reduced when they exceed the
@@ -171,9 +171,9 @@ server maximum. An empty or `0` server maximum permits any finite representable
 lifetime. The accepted lifetime is stored when the transfer is created, so a
 later policy change does not alter it.
 
-Upload controls also accept `CROC_STORE_CREATE_RATE`,
-`CROC_STORE_ACTIVE_UPLOADS`, `CROC_STORE_UPLOAD_TIMEOUT`, and
-`CROC_STORE_TRUSTED_PROXY` (comma-separated CIDRs). Explicit flags override
+Upload controls also accept `AKESI_STORE_CREATE_RATE`,
+`AKESI_STORE_ACTIVE_UPLOADS`, `AKESI_STORE_UPLOAD_TIMEOUT`, and
+`AKESI_STORE_TRUSTED_PROXY` (comma-separated CIDRs). Explicit flags override
 the environment. Rates, active-upload limits, and timeouts must be positive.
 The download allowance does not change upload limits. Creation attempts count
 toward the rolling hourly limit even when their declarations are rejected.
@@ -212,7 +212,7 @@ normalized to IPv4. Trust only the proxy sources controlled by the operator;
 do not trust all private networks to make forwarding work.
 
 The HTTP API is versioned at `/api/v1/store/transfers`. It is an implementation
-boundary for the official croc web and CLI clients, not a promise that
+boundary for the official akesi web and CLI clients, not a promise that
 unversioned internals will remain compatible. Create declarations may include
 `expiresSeconds`; omitting it preserves the one-day client default, while a
 configured maximum may silently clamp the accepted value. The completion

@@ -15,13 +15,13 @@ import (
 	"time"
 )
 
-const interruptHelperEnvironment = "CROC_INTERRUPT_HELPER"
-const secondInterruptHelperEnvironment = "CROC_SECOND_INTERRUPT_HELPER"
+const interruptHelperEnvironment = "AKESI_INTERRUPT_HELPER"
+const secondInterruptHelperEnvironment = "AKESI_SECOND_INTERRUPT_HELPER"
 
 func TestWaitingSendExitsPromptlyOnInterrupt(t *testing.T) {
 	if relayAddress := os.Getenv(interruptHelperEnvironment); relayAddress != "" {
 		os.Args = []string{
-			"croc", "--relay", relayAddress, "--ignore-stdin", "--disable-clipboard",
+			"akesi", "--relay", relayAddress, "--ignore-stdin", "--disable-clipboard",
 			"send", "--no-local", "--text", "interrupt-test",
 		}
 		main()
@@ -60,7 +60,7 @@ func TestWaitingSendExitsPromptlyOnInterrupt(t *testing.T) {
 
 	command := exec.Command(os.Args[0], "-test.run=^TestWaitingSendExitsPromptlyOnInterrupt$")
 	command.Dir = t.TempDir()
-	command.Env = append(os.Environ(), interruptHelperEnvironment+"="+listener.Addr().String(), "CROC_CONFIG_DIR="+t.TempDir(), "CROC_SECRET=interrupt-test-code")
+	command.Env = append(os.Environ(), interruptHelperEnvironment+"="+listener.Addr().String(), "AKESI_CONFIG_DIR="+t.TempDir(), "AKESI_SECRET=interrupt-test-code")
 	command.Stdout = io.Discard
 	var output bytes.Buffer
 	command.Stderr = &output

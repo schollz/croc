@@ -8,7 +8,7 @@ import {
   textDecoder,
   textEncoder,
 } from "./bytes";
-import { CrocSocket } from "./transport";
+import { AkesiSocket } from "./transport";
 import {
   answerWebRTC,
   DEFAULT_STUN_SERVERS,
@@ -33,7 +33,7 @@ import { normalizeOutgoingFileName, validateSenderInfo } from "./metadata";
 import { hashWhileReceiving, verifySink } from "./storage";
 import { hashFileContents, waitForHash, type FileHashProvider } from "./hash";
 import type {
-  CrocMessage,
+  AkesiMessage,
   FileProgress,
   OfferedFile,
   PreparedFile,
@@ -71,7 +71,7 @@ function checkAbort(signal?: AbortSignal) {
 export function requirePakeVersion(version: number | undefined) {
   if (version !== PAKE_PROTOCOL_VERSION) {
     throw new Error(
-      `Peer uses unsupported PAKE protocol version ${version ?? 0}; upgrade both croc clients`,
+      `Peer uses unsupported PAKE protocol version ${version ?? 0}; upgrade both akesi clients`,
     );
   }
 }
@@ -113,7 +113,7 @@ export {
 } from "./relay";
 
 async function waitForHandshake(
-  socket: CrocSocket,
+  socket: AkesiSocket,
   room: string,
   passphrase: string,
   signal?: AbortSignal,
@@ -222,7 +222,7 @@ function stunServers(settings: TransferSettings) {
 // peer it always ends negotiation with a transport selection, trying a
 // direct connection first.
 async function openSenderData(
-  control: CrocSocket,
+  control: AkesiSocket,
   key: Uint8Array,
   peerFeatures: string[] | undefined,
   settings: TransferSettings,
@@ -254,7 +254,7 @@ async function openSenderData(
 // openReceiverData follows the sender's choice: it answers a WebRTC offer if
 // one arrives, then waits for the sender's transport selection.
 export async function openReceiverData(
-  control: CrocSocket,
+  control: AkesiSocket,
   key: Uint8Array,
   peerFeatures: string[] | undefined,
   settings: TransferSettings,
@@ -300,13 +300,13 @@ export async function openReceiverData(
   return openDataConnections(settings, room, dataPorts(banner), relayIndex, signal);
 }
 
-function closeAll(control?: CrocSocket, data: DataSocket[] = []) {
+function closeAll(control?: AkesiSocket, data: DataSocket[] = []) {
   control?.close();
   for (const socket of data) socket.close();
 }
 
 async function reportPeerError(
-  control: CrocSocket | undefined,
+  control: AkesiSocket | undefined,
   key: Uint8Array | undefined,
   error: unknown,
 ) {
@@ -503,7 +503,7 @@ export async function sendFiles(options: {
     secret,
     settings.relayAddresses.length,
   );
-  let control: CrocSocket | undefined;
+  let control: AkesiSocket | undefined;
   let data: DataSocket[] = [];
   let key: Uint8Array | undefined;
   let cipherHandle: number | undefined;
@@ -523,7 +523,7 @@ export async function sendFiles(options: {
 
     const peerPake = await receiveControl(control);
     if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
-      throw new Error("Recipient did not start a croc PAKE handshake");
+      throw new Error("Recipient did not start an akesi PAKE handshake");
     }
     requirePakeVersion(peerPake.v);
     const curve = textDecoder.decode(peerPake.b2);
@@ -556,7 +556,7 @@ export async function sendFiles(options: {
     });
     const confirmationA = await receiveControl(control);
     if (confirmationA.t !== "pake-confirm" || !confirmationA.b) {
-      throw new Error("Recipient did not confirm the croc PAKE handshake");
+      throw new Error("Recipient did not confirm the akesi PAKE handshake");
     }
     requirePakeVersion(confirmationA.v);
     if (
@@ -862,7 +862,7 @@ export async function receiveFiles(options: {
     secret,
     settings.relayAddresses.length,
   );
-  let control: CrocSocket | undefined;
+  let control: AkesiSocket | undefined;
   let data: DataSocket[] = [];
   let key: Uint8Array | undefined;
   let cipherHandle: number | undefined;
@@ -901,7 +901,7 @@ export async function receiveFiles(options: {
     });
     const peerPake = await receiveControl(control);
     if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
-      throw new Error("Sender did not complete the croc PAKE handshake");
+      throw new Error("Sender did not complete the akesi PAKE handshake");
     }
     requirePakeVersion(peerPake.v);
     if (peerPake.b2.byteLength !== PAKE_SALT_SIZE) {
@@ -926,7 +926,7 @@ export async function receiveFiles(options: {
     });
     const confirmationB = await receiveControl(control);
     if (confirmationB.t !== "pake-confirm" || !confirmationB.b) {
-      throw new Error("Sender did not confirm the croc PAKE handshake");
+      throw new Error("Sender did not confirm the akesi PAKE handshake");
     }
     requirePakeVersion(confirmationB.v);
     if (

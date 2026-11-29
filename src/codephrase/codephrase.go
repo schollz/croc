@@ -1,4 +1,4 @@
-// Package codephrase generates croc codes and resolves them into relay-room
+// Package codephrase generates akesi codes and resolves them into relay-room
 // and PAKE components.
 package codephrase
 
@@ -22,7 +22,7 @@ const (
 	sshCodeRoomWordCount = 2
 )
 
-// Format identifies how a croc code is divided into its room and PAKE parts.
+// Format identifies how an akesi code is divided into its room and PAKE parts.
 type Format string
 
 const (
@@ -37,7 +37,7 @@ const (
 	FormatFourWord Format = "four-word"
 )
 
-// ErrCodeTooShort is returned when a croc code is shorter than six bytes.
+// ErrCodeTooShort is returned when an akesi code is shorter than six bytes.
 var ErrCodeTooShort = errors.New("code is too short (must be at least 6 characters)")
 
 // ErrInvalidRelayCount is returned when a code cannot be assigned because the
@@ -47,7 +47,7 @@ var ErrInvalidRelayCount = errors.New("relay count must be positive")
 // ErrInvalidRelayIndex is returned when a requested relay is outside the pool.
 var ErrInvalidRelayIndex = errors.New("relay index is outside the relay pool")
 
-// Components contains the protocol inputs derived from a user-facing croc
+// Components contains the protocol inputs derived from a user-facing akesi
 // code. RoomName is ready to send to a relay.
 type Components struct {
 	RoomName       string
@@ -55,7 +55,7 @@ type Components struct {
 	Format         Format
 }
 
-// SSHComponents contains the rendezvous and PAKE inputs for a croc SSH
+// SSHComponents contains the rendezvous and PAKE inputs for an akesi SSH
 // invitation. SSH codes deliberately use more entropy than file-transfer
 // codes: two words select an unguessable relay room and four words remain in
 // the PAKE password.
@@ -164,7 +164,7 @@ func generateWords(reader io.Reader, count int) (string, error) {
 	for i := range words {
 		index, err := rand.Int(reader, big.NewInt(int64(len(effWords))))
 		if err != nil {
-			return "", fmt.Errorf("generate croc code word %d: %w", i+1, err)
+			return "", fmt.Errorf("generate akesi code word %d: %w", i+1, err)
 		}
 		words[i] = effWords[index.Int64()]
 	}
@@ -172,7 +172,7 @@ func generateWords(reader io.Reader, count int) (string, error) {
 }
 
 // ParseSSH resolves a six-word SSH invitation into its relay room and PAKE
-// password. Only words from croc's embedded EFF list are accepted, which keeps
+// password. Only words from akesi's embedded EFF list are accepted, which keeps
 // parsing unambiguous even though one list entry ("yo-yo") contains a hyphen.
 func ParseSSH(secret string) (SSHComponents, error) {
 	words, ok := effWordSequence(secret, SSHCodeWordCount)
@@ -187,10 +187,10 @@ func ParseSSH(secret string) (SSHComponents, error) {
 	}, nil
 }
 
-// Parse resolves a croc code into the relay room and PAKE passphrase used by
+// Parse resolves an akesi code into the relay room and PAKE passphrase used by
 // the protocol. Exactly three lowercase ASCII words use the current three-word
 // format. Four lowercase ASCII words keep compatibility with the previous
-// four-word format; every other valid code uses croc's legacy byte-based split.
+// four-word format; every other valid code uses akesi's legacy byte-based split.
 func Parse(secret string) (Components, error) {
 	if len(secret) < 6 {
 		return Components{}, ErrCodeTooShort
@@ -222,7 +222,7 @@ func Parse(secret string) (Components, error) {
 }
 
 // threeEFFWords recognizes generated codes even though the EFF list contains
-// the word "yo-yo", which uses the same hyphen as croc's word separator.
+// the word "yo-yo", which uses the same hyphen as akesi's word separator.
 func threeEFFWords(secret string) ([]string, bool) {
 	return effWordSequence(secret, 3)
 }

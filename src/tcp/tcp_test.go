@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/src/comm"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/message"
+	"github.com/homura-ai/akesi/src/comm"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/message"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,7 +105,7 @@ func TestRelayProtocolObserverRejectsUnmarkedAndMalformedFrames(t *testing.T) {
 	_, ok := observedRoomProtocol(transfer)
 	assert.False(t, ok)
 
-	_, ok = observedRoomProtocol([]byte("not a croc message"))
+	_, ok = observedRoomProtocol([]byte("not an akesi message"))
 	assert.False(t, ok)
 }
 

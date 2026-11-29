@@ -116,7 +116,7 @@ func TestThreeEFFWordsSupportsHyphenatedWord(t *testing.T) {
 func TestGeneratePropagatesRandomSourceErrors(t *testing.T) {
 	_, err := generate(failingReader{})
 	require.Error(t, err)
-	assert.ErrorContains(t, err, "generate croc code word 1")
+	assert.ErrorContains(t, err, "generate akesi code word 1")
 	assert.ErrorContains(t, err, "random source failed")
 }
 

@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/internal/tailcat"
-	"github.com/schollz/croc/v11/src/comm"
+	"github.com/homura-ai/akesi/internal/tailcat"
+	"github.com/homura-ai/akesi/src/comm"
 	"github.com/stretchr/testify/require"
 	"tailscale.com/types/key"
 )

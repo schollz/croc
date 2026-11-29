@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/croc"
-	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/publicrelay"
-	"github.com/schollz/croc/v11/src/tcp"
+	"github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/akesi"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/models"
+	"github.com/homura-ai/akesi/src/publicrelay"
+	"github.com/homura-ai/akesi/src/tcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,37 +82,37 @@ func TestSendHandlesUnavailableStdin(t *testing.T) {
 	oldStdin := os.Stdin
 	os.Stdin = stdin
 	t.Cleanup(func() { os.Stdin = oldStdin })
-	t.Setenv("CROC_DO_CHECK", "0")
+	t.Setenv("AKESI_DO_CHECK", "0")
 
 	for _, args := range [][]string{
-		{"croc", "send"},
-		{"croc", "--ignore-stdin", "send"},
+		{"akesi", "send"},
+		{"akesi", "--ignore-stdin", "send"},
 	} {
 		err := newApp().Run(args)
-		require.EqualError(t, err, "must specify file: croc send [filename(s) or folder]")
+		require.EqualError(t, err, "must specify file: akesi send [filename(s) or folder]")
 	}
 }
 
 func TestRelayMaxRoomsOpenConfiguration(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		unsetEnv(t, "CROC_MAX_ROOMS_OPEN")
-		got := runRelayWithCapturedMaxRooms(t, []string{"croc", "relay"})
+		unsetEnv(t, "AKESI_MAX_ROOMS_OPEN")
+		got := runRelayWithCapturedMaxRooms(t, []string{"akesi", "relay"})
 		if got != tcp.DEFAULT_MAX_ROOMS_OPEN {
 			t.Fatalf("default max rooms open = %d, want %d", got, tcp.DEFAULT_MAX_ROOMS_OPEN)
 		}
 	})
 
 	t.Run("flag", func(t *testing.T) {
-		unsetEnv(t, "CROC_MAX_ROOMS_OPEN")
-		got := runRelayWithCapturedMaxRooms(t, []string{"croc", "relay", "--max-rooms-open", "17"})
+		unsetEnv(t, "AKESI_MAX_ROOMS_OPEN")
+		got := runRelayWithCapturedMaxRooms(t, []string{"akesi", "relay", "--max-rooms-open", "17"})
 		if got != 17 {
 			t.Fatalf("flag max rooms open = %d, want 17", got)
 		}
 	})
 
 	t.Run("environment", func(t *testing.T) {
-		t.Setenv("CROC_MAX_ROOMS_OPEN", "23")
-		got := runRelayWithCapturedMaxRooms(t, []string{"croc", "relay"})
+		t.Setenv("AKESI_MAX_ROOMS_OPEN", "23")
+		got := runRelayWithCapturedMaxRooms(t, []string{"akesi", "relay"})
 		if got != 23 {
 			t.Fatalf("environment max rooms open = %d, want 23", got)
 		}
@@ -122,9 +122,9 @@ func TestRelayMaxRoomsOpenConfiguration(t *testing.T) {
 func TestRelayRejectsNonPositiveMaxRoomsOpen(t *testing.T) {
 	for _, value := range []string{"0", "-1"} {
 		t.Run(value, func(t *testing.T) {
-			unsetEnv(t, "CROC_MAX_ROOMS_OPEN")
+			unsetEnv(t, "AKESI_MAX_ROOMS_OPEN")
 			app := newApp()
-			err := app.Run([]string{"croc", "relay", "--max-rooms-open=" + value})
+			err := app.Run([]string{"akesi", "relay", "--max-rooms-open=" + value})
 			if err == nil {
 				t.Fatalf("--max-rooms-open=%s unexpectedly succeeded", value)
 			}
@@ -158,7 +158,7 @@ func TestRelayStopsPromptlyWhenCommandContextIsCanceled(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		result <- newApp().RunContext(ctx, []string{
-			"croc", "relay", "--host", "127.0.0.1", "--ports", strings.Join(ports, ","),
+			"akesi", "relay", "--host", "127.0.0.1", "--ports", strings.Join(ports, ","),
 		})
 	}()
 	address := net.JoinHostPort("127.0.0.1", ports[0])
@@ -179,13 +179,13 @@ func TestRelayStopsPromptlyWhenCommandContextIsCanceled(t *testing.T) {
 }
 
 func TestRelayHandshakeGuardConfiguration(t *testing.T) {
-	for _, key := range []string{"CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE", "CROC_FIRST_MESSAGE_TIMEOUT"} {
+	for _, key := range []string{"AKESI_MAX_PENDING_HANDSHAKES_PER_SOURCE", "AKESI_FIRST_MESSAGE_TIMEOUT"} {
 		unsetEnv(t, key)
 	}
 	t.Run("defaults", func(t *testing.T) {
-		unsetEnv(t, "CROC_MAX_PENDING_HANDSHAKES")
-		unsetEnv(t, "CROC_HANDSHAKE_TIMEOUT")
-		got := runRelayWithCapturedConfig(t, []string{"croc", "relay"})
+		unsetEnv(t, "AKESI_MAX_PENDING_HANDSHAKES")
+		unsetEnv(t, "AKESI_HANDSHAKE_TIMEOUT")
+		got := runRelayWithCapturedConfig(t, []string{"akesi", "relay"})
 		if got.maxPendingHandshakes != tcp.DEFAULT_MAX_PENDING_HANDSHAKES {
 			t.Fatalf("default max pending handshakes = %d, want %d", got.maxPendingHandshakes, tcp.DEFAULT_MAX_PENDING_HANDSHAKES)
 		}
@@ -198,10 +198,10 @@ func TestRelayHandshakeGuardConfiguration(t *testing.T) {
 	})
 
 	t.Run("flags", func(t *testing.T) {
-		unsetEnv(t, "CROC_MAX_PENDING_HANDSHAKES")
-		unsetEnv(t, "CROC_HANDSHAKE_TIMEOUT")
+		unsetEnv(t, "AKESI_MAX_PENDING_HANDSHAKES")
+		unsetEnv(t, "AKESI_HANDSHAKE_TIMEOUT")
 		got := runRelayWithCapturedConfig(t, []string{
-			"croc", "relay",
+			"akesi", "relay",
 			"--max-pending-handshakes", "19",
 			"--handshake-timeout", "7m",
 			"--max-pending-handshakes-per-source", "83",
@@ -219,11 +219,11 @@ func TestRelayHandshakeGuardConfiguration(t *testing.T) {
 	})
 
 	t.Run("environment", func(t *testing.T) {
-		t.Setenv("CROC_MAX_PENDING_HANDSHAKES", "23")
-		t.Setenv("CROC_HANDSHAKE_TIMEOUT", "8m")
-		t.Setenv("CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE", "31")
-		t.Setenv("CROC_FIRST_MESSAGE_TIMEOUT", "10m")
-		got := runRelayWithCapturedConfig(t, []string{"croc", "relay"})
+		t.Setenv("AKESI_MAX_PENDING_HANDSHAKES", "23")
+		t.Setenv("AKESI_HANDSHAKE_TIMEOUT", "8m")
+		t.Setenv("AKESI_MAX_PENDING_HANDSHAKES_PER_SOURCE", "31")
+		t.Setenv("AKESI_FIRST_MESSAGE_TIMEOUT", "10m")
+		got := runRelayWithCapturedConfig(t, []string{"akesi", "relay"})
 		if got.maxPendingHandshakes != 23 {
 			t.Fatalf("max pending handshakes = %d, want 23", got.maxPendingHandshakes)
 		}
@@ -235,9 +235,9 @@ func TestRelayHandshakeGuardConfiguration(t *testing.T) {
 		}
 	})
 	t.Run("flags override environment", func(t *testing.T) {
-		t.Setenv("CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE", "8")
-		t.Setenv("CROC_FIRST_MESSAGE_TIMEOUT", "2m")
-		got := runRelayWithCapturedConfig(t, []string{"croc", "relay", "--max-pending-handshakes-per-source=3", "--first-message-timeout=7s"})
+		t.Setenv("AKESI_MAX_PENDING_HANDSHAKES_PER_SOURCE", "8")
+		t.Setenv("AKESI_FIRST_MESSAGE_TIMEOUT", "2m")
+		got := runRelayWithCapturedConfig(t, []string{"akesi", "relay", "--max-pending-handshakes-per-source=3", "--first-message-timeout=7s"})
 		if got.maxPendingHandshakesPerSource != 3 || got.firstMessageTimeout != 7*time.Second {
 			t.Fatalf("flags did not override environment: %+v", got)
 		}
@@ -261,11 +261,11 @@ func TestRelayRejectsNonPositiveHandshakeGuards(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			unsetEnv(t, "CROC_MAX_PENDING_HANDSHAKES")
-			unsetEnv(t, "CROC_HANDSHAKE_TIMEOUT")
-			unsetEnv(t, "CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE")
-			unsetEnv(t, "CROC_FIRST_MESSAGE_TIMEOUT")
-			err := newApp().Run([]string{"croc", "relay", tt.arg})
+			unsetEnv(t, "AKESI_MAX_PENDING_HANDSHAKES")
+			unsetEnv(t, "AKESI_HANDSHAKE_TIMEOUT")
+			unsetEnv(t, "AKESI_MAX_PENDING_HANDSHAKES_PER_SOURCE")
+			unsetEnv(t, "AKESI_FIRST_MESSAGE_TIMEOUT")
+			err := newApp().Run([]string{"akesi", "relay", tt.arg})
 			if err == nil {
 				t.Fatalf("%s unexpectedly succeeded", tt.arg)
 			}
@@ -277,11 +277,11 @@ func TestRelayRejectsNonPositiveHandshakeGuards(t *testing.T) {
 }
 
 func TestRelayAdmissionLimitConfiguration(t *testing.T) {
-	for _, key := range []string{"CROC_SOURCE_JOIN_LIMIT", "CROC_ROOM_JOIN_LIMIT", "CROC_JOIN_LIMIT_WINDOW"} {
+	for _, key := range []string{"AKESI_SOURCE_JOIN_LIMIT", "AKESI_ROOM_JOIN_LIMIT", "AKESI_JOIN_LIMIT_WINDOW"} {
 		unsetEnv(t, key)
 	}
 	t.Run("defaults", func(t *testing.T) {
-		got := runRelayWithCapturedConfig(t, []string{"croc", "relay"})
+		got := runRelayWithCapturedConfig(t, []string{"akesi", "relay"})
 		if got.sourceJoinLimit != tcp.DEFAULT_SOURCE_JOIN_LIMIT ||
 			got.roomJoinLimit != tcp.DEFAULT_ROOM_JOIN_LIMIT ||
 			got.joinLimitWindow != tcp.DEFAULT_JOIN_LIMIT_WINDOW {
@@ -290,7 +290,7 @@ func TestRelayAdmissionLimitConfiguration(t *testing.T) {
 	})
 	t.Run("flags", func(t *testing.T) {
 		got := runRelayWithCapturedConfig(t, []string{
-			"croc", "relay",
+			"akesi", "relay",
 			"--source-join-limit", "12",
 			"--room-join-limit", "5",
 			"--join-limit-window", "45s",
@@ -300,10 +300,10 @@ func TestRelayAdmissionLimitConfiguration(t *testing.T) {
 		}
 	})
 	t.Run("environment", func(t *testing.T) {
-		t.Setenv("CROC_SOURCE_JOIN_LIMIT", "13")
-		t.Setenv("CROC_ROOM_JOIN_LIMIT", "4")
-		t.Setenv("CROC_JOIN_LIMIT_WINDOW", "30s")
-		got := runRelayWithCapturedConfig(t, []string{"croc", "relay"})
+		t.Setenv("AKESI_SOURCE_JOIN_LIMIT", "13")
+		t.Setenv("AKESI_ROOM_JOIN_LIMIT", "4")
+		t.Setenv("AKESI_JOIN_LIMIT_WINDOW", "30s")
+		got := runRelayWithCapturedConfig(t, []string{"akesi", "relay"})
 		if got.sourceJoinLimit != 13 || got.roomJoinLimit != 4 || got.joinLimitWindow != 30*time.Second {
 			t.Fatalf("unexpected environment admission configuration: %+v", got)
 		}
@@ -321,10 +321,10 @@ func TestRelayRejectsNonPositiveAdmissionLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.arg, func(t *testing.T) {
-			for _, key := range []string{"CROC_SOURCE_JOIN_LIMIT", "CROC_ROOM_JOIN_LIMIT", "CROC_JOIN_LIMIT_WINDOW"} {
+			for _, key := range []string{"AKESI_SOURCE_JOIN_LIMIT", "AKESI_ROOM_JOIN_LIMIT", "AKESI_JOIN_LIMIT_WINDOW"} {
 				unsetEnv(t, key)
 			}
-			err := newApp().Run([]string{"croc", "relay", tt.arg})
+			err := newApp().Run([]string{"akesi", "relay", tt.arg})
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
@@ -442,7 +442,7 @@ func TestWritePrivateConfigFile(t *testing.T) {
 	}
 }
 
-// determinePass should trim a pass from --pass/CROC_PASS, not just from a file.
+// determinePass should trim a pass from --pass/AKESI_PASS, not just from a file.
 func TestDeterminePassTrimsEnvValue(t *testing.T) {
 	set := flag.NewFlagSet("test", flag.ContinueOnError)
 	set.String("pass", "", "")
@@ -466,7 +466,7 @@ func TestRevokeIsRootFlag(t *testing.T) {
 		return nil
 	}
 
-	if err := app.Run([]string{"croc", "--revoke", "transfer-id"}); err != nil {
+	if err := app.Run([]string{"akesi", "--revoke", "transfer-id"}); err != nil {
 		t.Fatalf("parse --revoke: %v", err)
 	}
 	if revoke != "transfer-id" {
@@ -497,13 +497,13 @@ func TestTransportIsSendOnlyAndDefaultsToAuto(t *testing.T) {
 			}
 		}
 	}
-	if err := app.Run([]string{"croc", "send"}); err != nil {
+	if err := app.Run([]string{"akesi", "send"}); err != nil {
 		t.Fatalf("parse default transport: %v", err)
 	}
 	if got != "auto" {
 		t.Fatalf("default transport = %q, want auto", got)
 	}
-	if err := app.Run([]string{"croc", "send", "--transport", "derp"}); err != nil {
+	if err := app.Run([]string{"akesi", "send", "--transport", "derp"}); err != nil {
 		t.Fatalf("parse --transport derp: %v", err)
 	}
 	if got != "derp" {
@@ -517,7 +517,7 @@ func TestTransportIsSendOnlyAndDefaultsToAuto(t *testing.T) {
 			t.Fatal("--transport must not be registered as a root flag")
 		}
 	}
-	if err := newApp().Run([]string{"croc", "--transport", "derp", "code"}); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+	if err := newApp().Run([]string{"akesi", "--transport", "derp", "code"}); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
 		t.Fatalf("receiver-side --transport error = %v", err)
 	}
 }
@@ -531,60 +531,60 @@ func TestTransportRejectsInvalidValuesAndIncompatibleCLIOptions(t *testing.T) {
 	tests := []transportErrorTest{
 		{
 			name: "invalid",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "magic", "--text", "hello"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "magic", "--text", "hello"},
 			want: `invalid transport "magic" (choose auto, derp, direct, or relay)`,
 		},
 		{
 			name: "local direct",
-			args: []string{"croc", "--local", "--ignore-stdin", "send", "--transport", "direct", "--text", "hello"},
+			args: []string{"akesi", "--local", "--ignore-stdin", "send", "--transport", "direct", "--text", "hello"},
 			want: "--transport must be auto for local-only transfers",
 		},
 		{
 			name: "stored direct",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "direct", "--store", "unused"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "direct", "--store", "unused"},
 			want: "--transport must be auto for stored transfers",
 		},
 		{
 			name: "local derp",
-			args: []string{"croc", "--local", "--ignore-stdin", "send", "--transport", "derp", "--text", "hello"},
+			args: []string{"akesi", "--local", "--ignore-stdin", "send", "--transport", "derp", "--text", "hello"},
 			want: "--transport must be auto for local-only transfers",
 		},
 		{
 			name: "local relay",
-			args: []string{"croc", "--local", "--ignore-stdin", "send", "--transport", "relay", "--text", "hello"},
+			args: []string{"akesi", "--local", "--ignore-stdin", "send", "--transport", "relay", "--text", "hello"},
 			want: "--transport must be auto for local-only transfers",
 		},
 		{
 			name: "direct threshold with relay",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "relay", "--direct-threshold", "0", "--text", "hello"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "relay", "--direct-threshold", "0", "--text", "hello"},
 			want: "--direct-threshold only applies to --transport auto",
 		},
 		{
 			name: "invalid direct threshold",
-			args: []string{"croc", "--ignore-stdin", "send", "--direct-threshold", "lots", "--text", "hello"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--direct-threshold", "lots", "--text", "hello"},
 			want: `--direct-threshold: invalid byte size "lots"`,
 		},
 		{
 			name: "stored derp",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "derp", "--store", "unused"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "derp", "--store", "unused"},
 			want: "--transport must be auto for stored transfers",
 		},
 		{
 			name: "stored relay",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "relay", "--store", "unused"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "relay", "--store", "unused"},
 			want: "--transport must be auto for stored transfers",
 		},
 	}
-	if _, downgraded, err := croc.ResolveTransportMode(string(croc.TransportDERP)); err != nil {
+	if _, downgraded, err := akesi.ResolveTransportMode(string(akesi.TransportDERP)); err != nil {
 		t.Fatal(err)
 	} else if !downgraded {
 		tests = append(tests, transportErrorTest{
 			name: "qrcode",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "derp", "--qrcode", "unused"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "derp", "--qrcode", "unused"},
 			want: "--transport derp cannot be combined with --qrcode",
 		}, transportErrorTest{
 			name: "qrcode direct",
-			args: []string{"croc", "--ignore-stdin", "send", "--transport", "direct", "--qrcode", "unused"},
+			args: []string{"akesi", "--ignore-stdin", "send", "--transport", "direct", "--qrcode", "unused"},
 			want: "--transport direct cannot be combined with --qrcode",
 		})
 	}
@@ -609,7 +609,7 @@ func TestSendHashDefaultsToXXHash(t *testing.T) {
 			}
 		}
 	}
-	if err := app.Run([]string{"croc", "send"}); err != nil {
+	if err := app.Run([]string{"akesi", "send"}); err != nil {
 		t.Fatal(err)
 	}
 	if algorithm != "xxhash" {
@@ -623,8 +623,8 @@ func TestStoreDownloadsFlagParsing(t *testing.T) {
 		args []string
 		want int
 	}{
-		{name: "default", args: []string{"croc", "send"}, want: 1},
-		{name: "custom", args: []string{"croc", "send", "--store-downloads", "4"}, want: 4},
+		{name: "default", args: []string{"akesi", "send"}, want: 1},
+		{name: "custom", args: []string{"akesi", "send", "--store-downloads", "4"}, want: 4},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			app := newApp()
@@ -656,8 +656,8 @@ func TestStoreExpirationFlagParsing(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "default", args: []string{"croc", "send"}, want: "1d"},
-		{name: "custom", args: []string{"croc", "send", "--store-expiration", "3d"}, want: "3d"},
+		{name: "default", args: []string{"akesi", "send"}, want: "1d"},
+		{name: "custom", args: []string{"akesi", "send", "--store-expiration", "3d"}, want: "3d"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			app := newApp()
@@ -685,7 +685,7 @@ func TestStoreExpirationFlagParsing(t *testing.T) {
 
 func TestStoredSendRejectsInvalidExpiration(t *testing.T) {
 	err := newApp().Run([]string{
-		"croc",
+		"akesi",
 		"--ignore-stdin",
 		"send",
 		"--store",
@@ -701,7 +701,7 @@ func TestStoredSendRejectsNonPositiveDownloadCount(t *testing.T) {
 	for _, value := range []string{"0", "-1"} {
 		t.Run(value, func(t *testing.T) {
 			err := newApp().Run([]string{
-				"croc",
+				"akesi",
 				"--ignore-stdin",
 				"send",
 				"--store",
@@ -718,11 +718,11 @@ func TestStoredSendRejectsNonPositiveDownloadCount(t *testing.T) {
 func TestServeIsNotRegistered(t *testing.T) {
 	for _, command := range newApp().Commands {
 		if command.Name == "serve" {
-			t.Fatal("serve belongs to the standalone croc-web binary")
+			t.Fatal("serve belongs to the standalone akesi-web binary")
 		}
 	}
-	if err := newApp().Run([]string{"croc", "serve"}); err == nil || err.Error() != "the web server has moved to the standalone croc-web binary" {
-		t.Fatalf("croc serve error = %v", err)
+	if err := newApp().Run([]string{"akesi", "serve"}); err == nil || err.Error() != "the web server has moved to the standalone akesi-web binary" {
+		t.Fatalf("akesi serve error = %v", err)
 	}
 }
 
@@ -789,17 +789,17 @@ func TestUsesPublicRelayOnlyForUnmodifiedDefaults(t *testing.T) {
 	tests := []struct {
 		name       string
 		args       []string
-		mutate     func(*croc.Options)
+		mutate     func(*akesi.Options)
 		wantPublic bool
 	}{
-		{name: "defaults", args: []string{"croc", "send"}, wantPublic: true},
-		{name: "explicit relay", args: []string{"croc", "--relay", "relay.example:9009", "send"}},
-		{name: "explicit relay6", args: []string{"croc", "--relay6", "[::1]:9009", "send"}},
-		{name: "local only", args: []string{"croc", "--local", "send"}},
+		{name: "defaults", args: []string{"akesi", "send"}, wantPublic: true},
+		{name: "explicit relay", args: []string{"akesi", "--relay", "relay.example:9009", "send"}},
+		{name: "explicit relay6", args: []string{"akesi", "--relay6", "[::1]:9009", "send"}},
+		{name: "local only", args: []string{"akesi", "--local", "send"}},
 		{
 			name: "remembered custom relay",
-			args: []string{"croc", "send"},
-			mutate: func(options *croc.Options) {
+			args: []string{"akesi", "send"},
+			mutate: func(options *akesi.Options) {
 				options.RelayAddress = "remembered.example:9009"
 			},
 		},
@@ -813,7 +813,7 @@ func TestUsesPublicRelayOnlyForUnmodifiedDefaults(t *testing.T) {
 				}
 				var got bool
 				command.Action = func(ctx *cli.Context) error {
-					options := croc.Options{
+					options := akesi.Options{
 						RelayAddress:  ctx.String("relay"),
 						RelayAddress6: ctx.String("relay6"),
 						OnlyLocal:     ctx.Bool("local"),
@@ -845,7 +845,7 @@ func TestAssignPublicRelayForCode(t *testing.T) {
 		"custom-passphrase": "4.getcroc.com:9009",
 	}
 	for code, address := range tests {
-		options := croc.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
+		options := akesi.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
 		if err := assignPublicRelayForCode(&options); err != nil {
 			t.Fatalf("assign %q: %v", code, err)
 		}
@@ -857,8 +857,8 @@ func TestAssignPublicRelayForCode(t *testing.T) {
 
 func TestAssignPublicRelayIgnoresSenderAddress(t *testing.T) {
 	for _, code := range []string{"Word-word-word", "poker-hedge-floss", "acid-acorn-acre", "custom-passphrase"} {
-		plain := croc.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
-		withAddress := croc.Options{
+		plain := akesi.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
+		withAddress := akesi.Options{
 			SharedSecret:  codephrase.WithSenderAddress(code, netip.MustParseAddrPort("203.0.113.7:9009")),
 			RelayAddress6: models.DEFAULT_RELAY6,
 		}
@@ -931,7 +931,7 @@ func TestSelectBestPublicRelayHonorsCommandCancellation(t *testing.T) {
 
 func TestStoredSendHonorsCommandCancellation(t *testing.T) {
 	configDirectory := t.TempDir()
-	t.Setenv("CROC_CONFIG_DIR", configDirectory)
+	t.Setenv("AKESI_CONFIG_DIR", configDirectory)
 	if err := writeVersionCheckCache(filepath.Join(configDirectory, versionCheckCacheName), versionCheckCache{
 		CheckedAt: time.Now().UTC(), LatestVersion: Version,
 	}); err != nil {
@@ -946,7 +946,7 @@ func TestStoredSendHonorsCommandCancellation(t *testing.T) {
 	for _, command := range [][]string{{"send", "--store"}, {"store"}} {
 		t.Run(command[0], func(t *testing.T) {
 			started := time.Now()
-			args := append([]string{"croc", "--ignore-stdin"}, command...)
+			args := append([]string{"akesi", "--ignore-stdin"}, command...)
 			args = append(args, file)
 			err := newApp().RunContext(ctx, args)
 			if !errors.Is(err, context.Canceled) {
@@ -960,7 +960,7 @@ func TestStoredSendHonorsCommandCancellation(t *testing.T) {
 }
 
 func TestBestPublicRelayCacheUsesAddressAndCurrentPoolOrder(t *testing.T) {
-	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	t.Setenv("AKESI_CONFIG_DIR", t.TempDir())
 	relays := []string{"one:9009", "two:9009", "three:9009"}
 	if err := saveBestPublicRelay("two:9009"); err != nil {
 		t.Fatal(err)
@@ -993,7 +993,7 @@ func TestBestPublicRelayCacheUsesAddressAndCurrentPoolOrder(t *testing.T) {
 }
 
 func TestSelectPublicRelayCacheHitBypassesProbes(t *testing.T) {
-	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	t.Setenv("AKESI_CONFIG_DIR", t.TempDir())
 	relays := publicrelay.Relays()
 	if err := saveBestPublicRelay(relays[2]); err != nil {
 		t.Fatal(err)
@@ -1015,7 +1015,7 @@ func TestSelectPublicRelayReplacesInvalidCache(t *testing.T) {
 	for _, cached := range []string{"", "unknown:9009", " 2.getcroc.com:9009"} {
 		t.Run(fmt.Sprintf("cached_%q", cached), func(t *testing.T) {
 			configDir := t.TempDir()
-			t.Setenv("CROC_CONFIG_DIR", configDir)
+			t.Setenv("AKESI_CONFIG_DIR", configDir)
 			if err := os.WriteFile(filepath.Join(configDir, "best-relay"), []byte(cached), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1049,7 +1049,7 @@ func TestSelectPublicRelayIgnoresCacheWriteFailure(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CROC_CONFIG_DIR", configPath)
+	t.Setenv("AKESI_CONFIG_DIR", configPath)
 	winner := publicrelay.Relays()[0]
 	index, err := selectPublicRelay(context.Background(), func(ctx context.Context, address string, _ time.Duration) (time.Duration, error) {
 		if address == winner {
@@ -1073,18 +1073,18 @@ func TestRelayConnectionErrorClearsOnlyGeneratedPublicCache(t *testing.T) {
 		err       error
 		wantCache bool
 	}{
-		{name: "relay failure", generated: true, err: fmt.Errorf("send: %w", croc.ErrRelayConnection)},
+		{name: "relay failure", generated: true, err: fmt.Errorf("send: %w", akesi.ErrRelayConnection)},
 		{name: "peer failure", generated: true, err: errors.New("peer disconnected"), wantCache: true},
-		{name: "custom code", err: croc.ErrRelayConnection, wantCache: true},
+		{name: "custom code", err: akesi.ErrRelayConnection, wantCache: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+			t.Setenv("AKESI_CONFIG_DIR", t.TempDir())
 			if err := saveBestPublicRelay(publicrelay.Relays()[0]); err != nil {
 				t.Fatal(err)
 			}
 			clearBestPublicRelayOnSendError(test.generated, test.err)
-			_, err := os.Stat(filepath.Join(os.Getenv("CROC_CONFIG_DIR"), "best-relay"))
+			_, err := os.Stat(filepath.Join(os.Getenv("AKESI_CONFIG_DIR"), "best-relay"))
 			if test.wantCache && err != nil {
 				t.Fatalf("cache should remain: %v", err)
 			}
@@ -1157,25 +1157,25 @@ func TestApplyRememberedSendOptionsDisableClipboard(t *testing.T) {
 	}{
 		{
 			name:       "inherits remembered true",
-			args:       []string{"croc", "send"},
+			args:       []string{"akesi", "send"},
 			remembered: true,
 			want:       true,
 		},
 		{
 			name:       "inherits remembered false",
-			args:       []string{"croc", "send"},
+			args:       []string{"akesi", "send"},
 			remembered: false,
 			want:       false,
 		},
 		{
 			name:       "explicit false overrides remembered true",
-			args:       []string{"croc", "--disable-clipboard=false", "send"},
+			args:       []string{"akesi", "--disable-clipboard=false", "send"},
 			remembered: true,
 			want:       false,
 		},
 		{
 			name:       "explicit true overrides remembered false",
-			args:       []string{"croc", "--disable-clipboard", "send"},
+			args:       []string{"akesi", "--disable-clipboard", "send"},
 			remembered: false,
 			want:       true,
 		},
@@ -1188,10 +1188,10 @@ func TestApplyRememberedSendOptionsDisableClipboard(t *testing.T) {
 				if command.Name != "send" {
 					continue
 				}
-				var got croc.Options
+				var got akesi.Options
 				command.Action = func(ctx *cli.Context) error {
 					got.DisableClipboard = ctx.Bool("disable-clipboard")
-					applyRememberedSendOptions(ctx, &got, croc.Options{DisableClipboard: tt.remembered})
+					applyRememberedSendOptions(ctx, &got, akesi.Options{DisableClipboard: tt.remembered})
 					return nil
 				}
 				if err := app.Run(tt.args); err != nil {
@@ -1211,20 +1211,20 @@ func TestApplyRememberedSendOptionsTransport(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		args       []string
-		remembered croc.TransportMode
-		want       croc.TransportMode
+		remembered akesi.TransportMode
+		want       akesi.TransportMode
 	}{
 		{
 			name:       "inherits remembered DERP",
-			args:       []string{"croc", "send"},
-			remembered: croc.TransportDERP,
-			want:       croc.TransportDERP,
+			args:       []string{"akesi", "send"},
+			remembered: akesi.TransportDERP,
+			want:       akesi.TransportDERP,
 		},
 		{
 			name:       "explicit relay overrides remembered DERP",
-			args:       []string{"croc", "send", "--transport", "relay"},
-			remembered: croc.TransportDERP,
-			want:       croc.TransportRelay,
+			args:       []string{"akesi", "send", "--transport", "relay"},
+			remembered: akesi.TransportDERP,
+			want:       akesi.TransportRelay,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1234,12 +1234,12 @@ func TestApplyRememberedSendOptionsTransport(t *testing.T) {
 					continue
 				}
 				command.Action = func(ctx *cli.Context) error {
-					got, err := croc.ParseTransportMode(ctx.String("transport"))
+					got, err := akesi.ParseTransportMode(ctx.String("transport"))
 					if err != nil {
 						return err
 					}
-					options := croc.Options{Transport: got}
-					applyRememberedSendOptions(ctx, &options, croc.Options{Transport: test.remembered})
+					options := akesi.Options{Transport: got}
+					applyRememberedSendOptions(ctx, &options, akesi.Options{Transport: test.remembered})
 					if options.Transport != test.want {
 						t.Fatalf("Transport = %q, want %q", options.Transport, test.want)
 					}
@@ -1262,8 +1262,8 @@ func TestRememberedDirectThreshold(t *testing.T) {
 		args []string
 		want *int64
 	}{
-		{name: "inherits remembered threshold", args: []string{"croc", "send"}, want: &remembered},
-		{name: "explicit threshold overrides remembered", args: []string{"croc", "send", "--direct-threshold", "0"}},
+		{name: "inherits remembered threshold", args: []string{"akesi", "send"}, want: &remembered},
+		{name: "explicit threshold overrides remembered", args: []string{"akesi", "send", "--direct-threshold", "0"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app := newApp()
@@ -1272,8 +1272,8 @@ func TestRememberedDirectThreshold(t *testing.T) {
 					continue
 				}
 				command.Action = func(ctx *cli.Context) error {
-					var options croc.Options
-					applyRememberedSendOptions(ctx, &options, croc.Options{AutoTailcatThreshold: &remembered})
+					var options akesi.Options
+					applyRememberedSendOptions(ctx, &options, akesi.Options{AutoTailcatThreshold: &remembered})
 					if (options.AutoTailcatThreshold == nil) != (test.want == nil) ||
 						(test.want != nil && *options.AutoTailcatThreshold != *test.want) {
 						t.Fatalf("AutoTailcatThreshold = %v, want %v", options.AutoTailcatThreshold, test.want)
@@ -1291,10 +1291,10 @@ func TestRememberedDirectThreshold(t *testing.T) {
 }
 
 func TestDirectThresholdRejectsRememberedNonAutoTransport(t *testing.T) {
-	for _, remembered := range []croc.TransportMode{croc.TransportRelay, croc.TransportDERP} {
+	for _, remembered := range []akesi.TransportMode{akesi.TransportRelay, akesi.TransportDERP} {
 		t.Run(string(remembered), func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv("CROC_CONFIG_DIR", dir)
+			t.Setenv("AKESI_CONFIG_DIR", dir)
 			if err := os.WriteFile(filepath.Join(dir, "send.json"), []byte(`{"Transport":"`+string(remembered)+`"}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1307,7 +1307,7 @@ func TestDirectThresholdRejectsRememberedNonAutoTransport(t *testing.T) {
 			}
 			// The relay refuses connections, so a send that slips past the
 			// check fails fast instead of waiting for a receiver.
-			err := newApp().Run([]string{"croc", "--ignore-stdin", "--relay", "127.0.0.1:1", "send", "--no-local", "--direct-threshold", "0", "--text", "hello"})
+			err := newApp().Run([]string{"akesi", "--ignore-stdin", "--relay", "127.0.0.1:1", "send", "--no-local", "--direct-threshold", "0", "--text", "hello"})
 			if err == nil || err.Error() != "--direct-threshold only applies to --transport auto" {
 				t.Fatalf("error = %v; want the threshold to be rejected with a remembered %s transport", err, remembered)
 			}
@@ -1343,14 +1343,14 @@ func TestSTUNServersFlag(t *testing.T) {
 		env  string
 		want []string
 	}{
-		{name: "unset uses defaults", args: []string{"croc", "send"}},
-		{name: "list", args: []string{"croc", "--stun", "stun:a.example:3478, stun:b.example:3478", "send"}, want: []string{"stun:a.example:3478", "stun:b.example:3478"}},
-		{name: "none disables", args: []string{"croc", "--stun", "none", "send"}, want: []string{}},
-		{name: "environment", args: []string{"croc", "send"}, env: "none", want: []string{}},
+		{name: "unset uses defaults", args: []string{"akesi", "send"}},
+		{name: "list", args: []string{"akesi", "--stun", "stun:a.example:3478, stun:b.example:3478", "send"}, want: []string{"stun:a.example:3478", "stun:b.example:3478"}},
+		{name: "none disables", args: []string{"akesi", "--stun", "none", "send"}, want: []string{}},
+		{name: "environment", args: []string{"akesi", "send"}, env: "none", want: []string{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.env != "" {
-				t.Setenv("CROC_STUN", test.env)
+				t.Setenv("AKESI_STUN", test.env)
 			}
 			app := newApp()
 			for _, command := range app.Commands {

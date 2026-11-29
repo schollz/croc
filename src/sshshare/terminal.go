@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -162,7 +162,7 @@ func (h *terminalHub) Attach(
 	go func() {
 		if len(replay) > 0 {
 			if truncated {
-				_, _ = io.WriteString(output, "\x1bc\r\n[croc ssh: replay begins after older output was trimmed]\r\n")
+				_, _ = io.WriteString(output, "\x1bc\r\n[akesi ssh: replay begins after older output was trimmed]\r\n")
 			}
 			if _, err := output.Write(replay); err != nil {
 				writeDone <- err

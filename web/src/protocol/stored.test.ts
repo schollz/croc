@@ -75,7 +75,7 @@ describe("stored-transfer shares", () => {
 
 describe("stored file preparation", () => {
   it("reuses a SHA-256 hash that was started before Store", async () => {
-    const file = new File(["croc"], "croc.txt", {
+    const file = new File(["croc"], "akesi.txt", {
       lastModified: 1_723_420_800_000,
     });
     const digest = Uint8Array.of(4, 3, 2, 1);
@@ -184,7 +184,7 @@ describe("stored-transfer progress", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const progress: Array<{ totalBytes: number; totalSize: number }> = [];
-    const file = new File(["croc"], "croc.txt", { lastModified: 0 });
+    const file = new File(["croc"], "akesi.txt", { lastModified: 0 });
 
     await uploadStoredFiles({
       files: [

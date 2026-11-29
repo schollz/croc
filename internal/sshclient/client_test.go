@@ -184,7 +184,7 @@ func TestRunPinnedInteractiveSession(t *testing.T) {
 		t.Fatal("SSH client did not connect")
 	}
 	if got := <-events.user; got != "croc" {
-		t.Fatalf("SSH user = %q, want croc", got)
+		t.Fatalf("SSH user = %q, want akesi", got)
 	}
 	if got := <-events.initial; got != (WindowSize{Width: 80, Height: 24}) {
 		t.Fatalf("initial terminal size = %+v", got)

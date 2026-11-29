@@ -5,11 +5,11 @@ import {
   textEncoder,
 } from "./bytes";
 import { MAX_FRAME_SIZE } from "./framing";
-import type { CrocMessage } from "./types";
-import type { CrocProtocolEngine } from "./engine";
+import type { AkesiMessage } from "./types";
+import type { AkesiProtocolEngine } from "./engine";
 
 type WireMessage = {
-  t: CrocMessage["t"];
+  t: AkesiMessage["t"];
   v?: number;
   m?: string;
   b?: string;
@@ -19,8 +19,8 @@ type WireMessage = {
 };
 
 export async function encodeMessage(
-  protocolEngine: CrocProtocolEngine,
-  message: CrocMessage,
+  protocolEngine: AkesiProtocolEngine,
+  message: AkesiMessage,
   key?: Uint8Array,
 ) {
   const wire: WireMessage = { t: message.t };
@@ -36,7 +36,7 @@ export async function encodeMessage(
 }
 
 export async function decodeMessage(
-  protocolEngine: CrocProtocolEngine,
+  protocolEngine: AkesiProtocolEngine,
   payload: Uint8Array,
   key?: Uint8Array,
   maxOutputSize = MAX_FRAME_SIZE,
@@ -54,5 +54,5 @@ export async function decodeMessage(
     b2: wire.b2 ? base64ToBytes(wire.b2) : undefined,
     n: wire.n,
     f: wire.f,
-  } satisfies CrocMessage;
+  } satisfies AkesiMessage;
 }

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schollz/croc/v11/src/mnemonicode"
+	"github.com/homura-ai/akesi/src/mnemonicode"
 )
 
 const (

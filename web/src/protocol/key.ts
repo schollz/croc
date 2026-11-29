@@ -70,7 +70,7 @@ export async function derivePeerKeys(
     responder,
     salt,
   );
-  // Some Web Crypto providers cap HKDF info at 1024 bytes; croc's exact
+  // Some Web Crypto providers cap HKDF info at 1024 bytes; akesi's exact
   // transcript exceeds that. RFC 5869 extract/expand via Web Crypto HMAC
   // preserves Go's HKDF output without truncating or hashing the transcript.
   const hmac = async (keyBytes: Uint8Array, data: Uint8Array) => {

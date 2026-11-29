@@ -25,9 +25,9 @@ type NavigatorInfo = Pick<Navigator, "platform" | "userAgent"> & {
 };
 
 export const latestReleasePage =
-  "https://github.com/schollz/croc/releases/latest";
+  "https://github.com/homura-ai/akesi/releases/latest";
 export const latestReleaseAPI =
-  "https://api.github.com/repos/schollz/croc/releases/latest";
+  "https://api.github.com/repos/homura-ai/akesi/releases/latest";
 
 export function detectPlatform(
   source: NavigatorInfo = navigator as NavigatorInfo,
@@ -76,7 +76,7 @@ export function assetsForPlatform(
   if (platform === "other") return [];
   const marker = platform === "macOS" ? "_macOS-" : `_${platform}-`;
   return assets.filter(
-    (asset) => asset.name.startsWith("croc_") && asset.name.includes(marker),
+    (asset) => asset.name.startsWith("akesi_") && asset.name.includes(marker),
   );
 }
 

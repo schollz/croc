@@ -560,7 +560,7 @@ function blobDownloadDestination(offer: TransferOffer) {
   );
   if (largest > maxBlobDownloadBytes) {
     throw new Error(
-      "This browser cannot stream a file this large. Receive it with the croc CLI instead.",
+      "This browser cannot stream a file this large. Receive it with the akesi CLI instead.",
     );
   }
   return new DownloadDestination();
@@ -614,7 +614,7 @@ const HASH_AHEAD_LIMIT_BYTES = 16 * 1024 * 1024;
 // IncrementalHashSink hashes a receive sink's contents with xxhash while the
 // file arrives, so verification does not read the whole file back afterwards.
 // It hashes the contiguous prefix of the file; chunks that arrive ahead of it
-// wait in memory until the gap fills, which stays small because croc's data
+// wait in memory until the gap fills, which stays small because akesi's data
 // sockets interleave chunks. If anything goes wrong, or the waiting chunks
 // exceed HASH_AHEAD_LIMIT_BYTES, it falls back to the wrapped sink's own hash.
 class IncrementalHashSink implements ReceiveSink {

@@ -40,9 +40,9 @@ jobs:
       - name: Test drive-root metadata and receiver directory creation
         shell: pwsh
         run: |
-          Copy-Item .github/tests/windows_drive_root_test.go source/src/croc/windows_drive_root_test.go
+          Copy-Item .github/tests/windows_drive_root_test.go source/src/akesi/windows_drive_root_test.go
           Set-Location source
           git rev-parse HEAD
           # The relay-only build avoids compiling Tailcat's unrelated dependencies.
-          go test -tags croc_no_tailcat ./src/croc -run '^(TestWindowsDriveRootMetadata|TestRemoteFolderPath|TestGetFilesInfoEmptyFolderIsRelative)$' -count=1 -timeout=2m -v
+          go test -tags akesi_no_tailcat ./src/akesi -run '^(TestWindowsDriveRootMetadata|TestRemoteFolderPath|TestGetFilesInfoEmptyFolderIsRelative)$' -count=1 -timeout=2m -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

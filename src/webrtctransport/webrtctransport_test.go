@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/src/comm"
+	"github.com/homura-ai/akesi/src/comm"
 )
 
 // connectLoopback runs a full offer/answer exchange in-process with host
@@ -46,7 +46,7 @@ func connectLoopback(t *testing.T, channels int) (offerer, answerer *Session, a,
 	return offerer, answerer, a, b
 }
 
-func TestLoopbackCarriesCrocFramesOnEveryChannel(t *testing.T) {
+func TestLoopbackCarriesAkesiFramesOnEveryChannel(t *testing.T) {
 	_, _, a, b := connectLoopback(t, 3)
 	if len(a) != 3 || len(b) != 3 {
 		t.Fatalf("got %d and %d channels; want 3", len(a), len(b))

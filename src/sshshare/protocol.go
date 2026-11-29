@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -10,10 +10,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/message"
-	"github.com/schollz/croc/v11/src/pakekey"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/message"
+	"github.com/homura-ai/akesi/src/pakekey"
 	"github.com/schollz/pake/v3"
 	go4mem "go4.org/mem"
 	"tailscale.com/types/key"
@@ -38,7 +38,7 @@ var errLegacyClientNotified = errors.New("legacy croc client was notified that S
 type unsupportedSSHProtocolError struct{ version int }
 
 func (e unsupportedSSHProtocolError) Error() string {
-	return fmt.Sprintf("unsupported SSH sharing protocol version %d; run 'croc update'", e.version)
+	return fmt.Sprintf("unsupported SSH sharing protocol version %d; run 'akesi update'", e.version)
 }
 
 // sshOffer is returned to an authenticated guest. The Tailcat address and SSH
@@ -193,7 +193,7 @@ func hostPAKE(c *comm.Comm, components codephrase.SSHComponents) ([]byte, time.T
 	purpose := pakekey.PurposeSSH
 	sshClient := hasFeature(request.Features, message.FeatureSSHRendezvous)
 	if !sshClient {
-		// croc versions released before SSH sharing interpret `croc ssh` as a
+		// akesi versions released before SSH sharing interpret `akesi ssh` as a
 		// normal receive operation. Complete their authenticated transfer PAKE
 		// so they can display a useful encrypted error instead of hanging.
 		purpose = pakekey.PurposeTransfer

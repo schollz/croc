@@ -56,7 +56,7 @@ export class SSHWasmClient {
     this.worker =
       worker ??
       new Worker(`${import.meta.env.BASE_URL}croc-ssh-worker.js`, {
-        name: "croc-ssh",
+        name: "akesi-ssh",
       });
     this.worker.addEventListener("message", (event: MessageEvent) => {
       const message = event.data as {

@@ -1,4 +1,4 @@
-module github.com/schollz/croc/v11
+module github.com/homura-ai/akesi
 
 go 1.27.1
 

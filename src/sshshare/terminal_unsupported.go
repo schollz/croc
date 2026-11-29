@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && windows
+//go:build !akesi_no_tailcat && !croc_no_tailcat && windows
 
 package sshshare
 
@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-var errHostingUnsupported = errors.New("hosting croc ssh is not supported on this platform")
+var errHostingUnsupported = errors.New("hosting akesi ssh is not supported on this platform")
 
 func startTerminal(context.Context, []string, string, WindowSize) (*terminalHub, error) {
 	return nil, errHostingUnsupported

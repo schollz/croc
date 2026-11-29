@@ -18,15 +18,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(len(names), 34)
             self.assertEqual(sum(n.endswith(".deb") for n in names), 6)
             self.assertEqual(sum(n.endswith(".rpm") for n in names), 6)
-            for name in names - {"croc_v11.5.2_checksums.txt"}:
+            for name in names - {"akesi_v11.5.2_checksums.txt"}:
                 (path / name).write_bytes(b"test asset")
             with contextlib.redirect_stdout(io.StringIO()):
                 release.check_assets(path, "11.5.2", write=True)
                 release.check_assets(path, "11.5.2")
-            (path / "croc_11.5.2-1_armel.deb").write_bytes(b"corrupt")
+            (path / "akesi_11.5.2-1_armel.deb").write_bytes(b"corrupt")
             with self.assertRaisesRegex(ValueError, "checksums"):
                 release.check_assets(path, "11.5.2")
-            (path / "croc_11.5.2-1_armel.deb").unlink()
+            (path / "akesi_11.5.2-1_armel.deb").unlink()
             with self.assertRaisesRegex(ValueError, "missing=.*armel"):
                 release.check_assets(path, "11.5.2", write=True)
 
@@ -35,7 +35,7 @@ class ReleaseTests(unittest.TestCase):
             path = Path(temp)
             for name in release.expected_assets("11.5.2"):
                 (path / name).touch()
-            (path / "croc_11.5.2-1_armv5.deb").touch()
+            (path / "akesi_11.5.2-1_armv5.deb").touch()
             with self.assertRaisesRegex(ValueError, "unexpected=.*armv5"):
                 release.check_assets(path, "11.5.2", write=True)
 
@@ -59,13 +59,13 @@ class ReleaseTests(unittest.TestCase):
     def test_archive_must_contain_one_regular_binary(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
-            for name in ("../croc", "croc"):
+            for name in ("../akesi", "akesi"):
                 with tarfile.open(path / "archive.tar", "w") as archive:
                     entry = tarfile.TarInfo(name)
                     entry.type = tarfile.SYMTYPE
-                    entry.linkname = "/usr/bin/croc"
+                    entry.linkname = "/usr/bin/akesi"
                     archive.addfile(entry)
-                with self.assertRaisesRegex(ValueError, "regular croc"):
+                with self.assertRaisesRegex(ValueError, "regular akesi"):
                     release.unpack_binary(path / "archive.tar", path / "binary")
 
     def test_stable_versions_only(self):

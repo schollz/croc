@@ -7,7 +7,7 @@ describe("TransferLinks", () => {
     render(<TransferLinks />);
 
     const navigation = screen.getByRole("navigation", {
-      name: "More ways to transfer with croc",
+      name: "More ways to transfer with akesi",
     });
     const links = within(navigation).getAllByRole("link");
 
@@ -16,8 +16,8 @@ describe("TransferLinks", () => {
       "/#send-panel",
       "/#receive",
       "/#cli-download",
-      "https://infinitedigits.co/croc/",
-      "https://github.com/schollz/croc",
+      "https://github.com/homura-ai/akesi#readme",
+      "https://github.com/homura-ai/akesi",
     ]);
   });
 });

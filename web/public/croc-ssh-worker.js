@@ -17,7 +17,7 @@ function initialize() {
     for (let attempts = 0; !self.crocSSHWasm && attempts < 100; attempts += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    if (!self.crocSSHWasm) throw new Error("croc SSH WASM did not initialize");
+    if (!self.crocSSHWasm) throw new Error("akesi SSH WASM did not initialize");
   })();
   return ready;
 }

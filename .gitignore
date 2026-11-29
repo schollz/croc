@@ -27,16 +27,16 @@ go.work.sum
 # Browser automation debug artifacts
 /.playwright-mcp/
 
-# Croc builds
-/croc
-/croc-web
-croc_v*
+# Akesi builds
+/akesi
+/akesi-web
+akesi_v*
 bin/
-src/croc/test-*
+src/akesi/test-*
 tmp/
 .DS_STORE
 
-# Generated only when building the standalone croc-web binary.
+# Generated only when building the standalone akesi-web binary.
 /src/webassets/dist/*
 !/src/webassets/dist/.gitkeep
-croc2
+akesi2

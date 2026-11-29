@@ -1,6 +1,6 @@
-// Package webrelay serves the embedded croc web client and exposes its
+// Package webrelay serves the embedded akesi web client and exposes its
 // deliberately small WebSocket-to-TCP bridge. The bridge never participates
-// in the croc protocol; it only forwards an opaque byte stream to one fixed
+// in the akesi protocol; it only forwards an opaque byte stream to one fixed
 // relay host and an allowlisted relay port.
 package webrelay
 
@@ -22,10 +22,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/publicrelay"
-	"github.com/schollz/croc/v11/src/store"
-	buildversion "github.com/schollz/croc/v11/src/version"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/publicrelay"
+	"github.com/homura-ai/akesi/src/store"
+	buildversion "github.com/homura-ai/akesi/src/version"
 )
 
 const (
@@ -35,7 +35,7 @@ const (
 	curlInstallerEventPath = "/"
 )
 
-// Config configures the unified croc web server.
+// Config configures the unified akesi web server.
 type Config struct {
 	ListenAddress string
 	RelayHosts    []string
@@ -77,7 +77,7 @@ type runtimeConfig struct {
 	Store          store.PublicConfig `json:"store"`
 }
 
-// Handler returns the unified croc web handler. It serves the embedded client,
+// Handler returns the unified akesi web handler. It serves the embedded client,
 // /config.js, /healthz, and /ws?relay=<index>&port=<allowlisted relay port>.
 func Handler(config Config) (http.Handler, error) {
 	normalized, err := normalizeConfig(config)
@@ -194,7 +194,7 @@ func Run(ctx context.Context, config Config) error {
 	}
 	go func() {
 		log.Infof(
-			"starting croc web server on %s for %s via %s (%s)",
+			"starting akesi web server on %s for %s via %s (%s)",
 			normalized.ListenAddress,
 			normalized.PublicAddress,
 			strings.Join(normalized.RelayHosts, ","),

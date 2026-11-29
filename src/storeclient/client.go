@@ -20,9 +20,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/receivefs"
-	"github.com/schollz/croc/v11/src/storecrypto"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/receivefs"
+	"github.com/homura-ai/akesi/src/storecrypto"
 )
 
 const maxJSONResponse = 1 << 20
@@ -32,7 +32,7 @@ const (
 	checkpointChunks      = 8
 )
 
-// Client talks to one croc stored-transfer HTTP service.
+// Client talks to one akesi stored-transfer HTTP service.
 // It must not be copied after first use.
 type Client struct {
 	HTTP *http.Client

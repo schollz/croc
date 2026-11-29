@@ -57,7 +57,7 @@ export function ShareQRCode({
               marginSize={4}
               bgColor="#ffffff"
               fgColor="#050605"
-              title="Scan to open the croc receive page"
+              title="Scan to open the akesi receive page"
             />
           </div>
           <p>{description}</p>

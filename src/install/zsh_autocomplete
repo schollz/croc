@@ -1,6 +1,6 @@
-#compdef croc
+#compdef akesi
 
-_croc() {
+_akesi() {
 
   local -a opts
   local cur
@@ -20,4 +20,4 @@ _croc() {
   return
 }
 
-_croc "$@"
+_akesi "$@"

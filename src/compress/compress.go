@@ -8,7 +8,7 @@ import (
 	"io"
 	"sync"
 
-	log "github.com/schollz/croc/v11/src/logger"
+	log "github.com/homura-ai/akesi/src/logger"
 )
 
 // ErrDecompressedSizeExceeded indicates that decompressed data exceeded the

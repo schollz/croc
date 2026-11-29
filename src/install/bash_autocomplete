@@ -13,4 +13,4 @@ _cli_bash_autocomplete() {
   fi
 }
 
-complete -o bashdefault -o default -o nospace -F _cli_bash_autocomplete croc
+complete -o bashdefault -o default -o nospace -F _cli_bash_autocomplete akesi

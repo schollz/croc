@@ -16,7 +16,7 @@ import {
 
 const exec = promisify(execFile);
 const webDirectory = fileURLToPath(new URL("..", import.meta.url));
-const binary = join(webDirectory, ".e2e", process.env.CROC_E2E_BINARY_NAME!);
+const binary = join(webDirectory, ".e2e", process.env.AKESI_E2E_BINARY_NAME!);
 const wasmPath =
   /\/(?:croc(?:-ssh)?\.wasm|croc(?:-ssh)?-worker\.js|wasm_exec\.js)$/;
 
@@ -82,8 +82,8 @@ async function cli(info: TestInfo, args: string[], token?: string) {
       cwd: webDirectory,
       env: {
         ...process.env,
-        CROC_CONFIG_DIR: config,
-        ...(token ? { CROC_STORE_TOKEN: token } : {}),
+        AKESI_CONFIG_DIR: config,
+        ...(token ? { AKESI_STORE_TOKEN: token } : {}),
       },
       timeout: 60_000,
     },
@@ -256,7 +256,7 @@ test("cold preview is simple and fast; refresh, leaving, and cancellation spend 
     /googlesyndication|analytics\.example/,
   );
   await expect(panel.locator("input")).toHaveCount(0);
-  await expect(panel.getByText(/Enter a croc code|Paste or type the code/)).toHaveCount(0);
+  await expect(panel.getByText(/Enter an akesi code|Paste or type the code/)).toHaveCount(0);
   await expect(panel.getByText("Incoming transfer", { exact: true })).toHaveCount(0);
   await expect(panel.getByText("Your browser will download each file separately.")).toHaveCount(0);
   await expect(panel.getByRole("button")).toHaveCount(1);

@@ -1,6 +1,6 @@
 //go:build windows
 
-package croc
+package akesi
 
 import (
 	"os"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schollz/croc/v11/src/receivefs"
+	"github.com/homura-ai/akesi/src/receivefs"
 )
 
 // This harness is copied into the reviewed source by the manual Windows check.
@@ -30,7 +30,7 @@ func TestWindowsDriveRootMetadata(t *testing.T) {
 			if !fixture.atRoot {
 				parent = t.TempDir()
 			}
-			source, err := os.MkdirTemp(parent, "croc-path-check-")
+			source, err := os.MkdirTemp(parent, "akesi-path-check-")
 			if err != nil {
 				t.Fatal(err)
 			}

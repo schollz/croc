@@ -9,21 +9,21 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/comm"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/sshshare"
-	"github.com/schollz/croc/v11/src/tcp"
-	"github.com/schollz/croc/v11/src/termui"
-	"github.com/schollz/croc/v11/src/utils"
+	"github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/comm"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/models"
+	"github.com/homura-ai/akesi/src/sshshare"
+	"github.com/homura-ai/akesi/src/tcp"
+	"github.com/homura-ai/akesi/src/termui"
+	"github.com/homura-ai/akesi/src/utils"
 )
 
 func sshSession(c *cli.Context) error {
 	setDebugLevel(c)
 	comm.Socks5Proxy = c.String("socks5")
 	comm.HttpProxy = c.String("connect")
-	if c.Args().Present() || strings.TrimSpace(os.Getenv("CROC_SECRET")) != "" {
+	if c.Args().Present() || strings.TrimSpace(utils.Getenv("AKESI_SECRET")) != "" {
 		return joinSSHSession(c)
 	}
 	return hostSSHSession(c)
@@ -31,7 +31,7 @@ func sshSession(c *cli.Context) error {
 
 func sshRelay(c *cli.Context) (string, error) {
 	if c.IsSet("relay") && c.IsSet("relay6") {
-		return "", errors.New("croc ssh accepts only one explicit relay")
+		return "", errors.New("akesi ssh accepts only one explicit relay")
 	}
 	if c.IsSet("relay") {
 		return strings.TrimSpace(c.String("relay")), nil
@@ -48,7 +48,7 @@ func joinSSHSession(c *cli.Context) error {
 		return err
 	}
 	relayPassword := determinePass(c)
-	secret := strings.TrimSpace(os.Getenv("CROC_SECRET"))
+	secret := strings.TrimSpace(utils.Getenv("AKESI_SECRET"))
 	commandLineSecret := strings.Join(c.Args().Slice(), "-")
 	classic := utils.Exists(getClassicConfigFile(true))
 	if secret == "" && commandLineSecret != "" {
@@ -83,7 +83,7 @@ func joinSSHSession(c *cli.Context) error {
 			case sshshare.JoinStateConnected:
 				path := ""
 				if event.Transport == sshshare.TransportRelay {
-					path = " via the croc relay"
+					path = " via the akesi relay"
 				}
 				fmt.Fprintf(os.Stderr, "Connected with %s access%s. Press Ctrl-] to detach.\r\n", event.Role, path)
 			case sshshare.JoinStateReconnecting:
@@ -146,7 +146,7 @@ func hostSSHSession(c *cli.Context) error {
 		return err
 	}
 	fmt.Fprintln(output)
-	fmt.Fprintln(output, termui.Emphasis("Entering the shared shell — croc ssh is still running.", colorEnabled))
+	fmt.Fprintln(output, termui.Emphasis("Entering the shared shell — akesi ssh is still running.", colorEnabled))
 	fmt.Fprintln(output, "Ctrl-C stops sharing for everyone; Ctrl-] detaches and leaves it running.")
 
 	err = host.AttachLocalTerminal(ctx, os.Stdin, os.Stdout)
@@ -174,7 +174,7 @@ func sshBrowserURL(secret string) string {
 
 func formatSSHJoinCommand(secret, relay, relayPassword string, colorEnabled bool) string {
 	if runtime.GOOS == "windows" {
-		command := "croc"
+		command := "akesi"
 		if relay != "" {
 			command += ` --relay "` + strings.ReplaceAll(relay, `"`, `\"`) + `"`
 		}
@@ -183,14 +183,14 @@ func formatSSHJoinCommand(secret, relay, relayPassword string, colorEnabled bool
 		}
 		return termui.Color(command+" ssh ", termui.Cyan, colorEnabled) + termui.Secret(secret, colorEnabled)
 	}
-	assignments := []string{formatShellAssignment("CROC_SECRET", secret, colorEnabled)}
+	assignments := []string{formatShellAssignment("AKESI_SECRET", secret, colorEnabled)}
 	if relay != "" {
-		assignments = append(assignments, formatShellAssignment("CROC_RELAY", relay, colorEnabled))
+		assignments = append(assignments, formatShellAssignment("AKESI_RELAY", relay, colorEnabled))
 	}
 	if relayPassword != models.DEFAULT_PASSPHRASE {
-		assignments = append(assignments, formatShellAssignment("CROC_PASS", relayPassword, colorEnabled))
+		assignments = append(assignments, formatShellAssignment("AKESI_PASS", relayPassword, colorEnabled))
 	}
-	return strings.Join(assignments, " ") + termui.Color(" croc ssh", termui.Cyan, colorEnabled)
+	return strings.Join(assignments, " ") + termui.Color(" akesi ssh", termui.Cyan, colorEnabled)
 }
 
 func formatShellAssignment(name, value string, colorEnabled bool) string {
@@ -200,7 +200,7 @@ func formatShellAssignment(name, value string, colorEnabled bool) string {
 }
 
 func formatUnixSSHCodeMessage(secret, relay, relayPassword string, colorEnabled bool) string {
-	return fmt.Sprintf(`For security, croc does not accept SSH codes on the UNIX
+	return fmt.Sprintf(`For security, akesi does not accept SSH codes on the UNIX
 command line because they can appear in the process list.
 
 Join securely with:
@@ -209,5 +209,5 @@ Join securely with:
 
 Or run %s and paste the code when prompted.
 
-`, formatSSHJoinCommand(secret, relay, relayPassword, colorEnabled), termui.Color("croc ssh", termui.Cyan, colorEnabled))
+`, formatSSHJoinCommand(secret, relay, relayPassword, colorEnabled), termui.Color("akesi ssh", termui.Cyan, colorEnabled))
 }

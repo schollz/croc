@@ -26,12 +26,12 @@ import (
 	"unicode"
 
 	"github.com/cespare/xxhash/v2"
+	"github.com/homura-ai/akesi/src/codephrase"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/receivefs"
+	"github.com/homura-ai/akesi/src/termui"
 	"github.com/kalafut/imohash"
 	"github.com/minio/highwayhash"
-	"github.com/schollz/croc/v11/src/codephrase"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/receivefs"
-	"github.com/schollz/croc/v11/src/termui"
 	"github.com/schollz/progressbar/v3"
 )
 
@@ -61,14 +61,24 @@ func clearUnfinishedProgress(bar *progressbar.ProgressBar) {
 	}
 }
 
-// Get or create home directory
+// GetConfigDir returns the configuration directory, creating it when
+// requireValidPath is set. AKESI_CONFIG_DIR (or CROC_CONFIG_DIR) overrides the
+// default <config home>/akesi. When that default does not exist yet but croc's
+// <config home>/croc does, its settings are copied into the akesi directory;
+// if the copy fails, the croc directory keeps being used.
 func GetConfigDir(requireValidPath bool) (homedir string, err error) {
-	if envHomedir, isSet := os.LookupEnv("CROC_CONFIG_DIR"); isSet {
+	if envHomedir, isSet := LookupEnv("AKESI_CONFIG_DIR"); isSet {
 		homedir = envHomedir
-	} else if xdgConfigHome, isSet := os.LookupEnv("XDG_CONFIG_HOME"); isSet {
-		homedir = path.Join(xdgConfigHome, "croc")
+		if requireValidPath {
+			err = ensureConfigDir(homedir)
+		}
+		return
+	}
+	var configHome string
+	if xdgConfigHome, isSet := os.LookupEnv("XDG_CONFIG_HOME"); isSet {
+		configHome = xdgConfigHome
 	} else {
-		homedir, err = os.UserHomeDir()
+		configHome, err = os.UserHomeDir()
 		if err != nil {
 			if !requireValidPath {
 				err = nil
@@ -76,15 +86,100 @@ func GetConfigDir(requireValidPath bool) (homedir string, err error) {
 			}
 			return
 		}
-		homedir = path.Join(homedir, ".config", "croc")
+		configHome = path.Join(configHome, ".config")
 	}
-
-	if requireValidPath {
-		if _, err = os.Stat(homedir); os.IsNotExist(err) {
-			err = os.MkdirAll(homedir, 0o700)
+	homedir = path.Join(configHome, "akesi")
+	legacy := path.Join(configHome, "croc")
+	if _, statErr := os.Stat(homedir); errors.Is(statErr, os.ErrNotExist) {
+		if info, legacyErr := os.Stat(legacy); legacyErr == nil && info.IsDir() {
+			if !requireValidPath {
+				return legacy, nil
+			}
+			if migrateErr := migrateConfigDir(legacy, homedir); migrateErr != nil {
+				// Another process may have finished the same migration first.
+				if info, statErr := os.Stat(homedir); statErr == nil && info.IsDir() {
+					return homedir, nil
+				}
+				return legacy, nil
+			}
+			return homedir, nil
 		}
 	}
+	if requireValidPath {
+		err = ensureConfigDir(homedir)
+	}
 	return
+}
+
+func ensureConfigDir(dir string) error {
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return os.MkdirAll(dir, 0o700)
+	}
+	return nil
+}
+
+// migrateConfigDir copies croc's configuration directory to a new akesi one.
+// It builds the copy beside the destination and renames it into place, so an
+// interrupted copy never leaves a partial akesi directory behind.
+func migrateConfigDir(legacy, destination string) error {
+	parent := filepath.Dir(destination)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(parent, ".akesi-migrate-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	if err := copyConfigTree(legacy, staging); err != nil {
+		return err
+	}
+	return os.Rename(staging, destination)
+}
+
+// copyConfigTree copies directories and regular files, keeping each file's
+// permission bits because remembered settings can contain relay passwords.
+// Any other kind of entry fails the copy so the caller keeps using legacy.
+func copyConfigTree(source, destination string) error {
+	return filepath.WalkDir(source, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, name)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(destination, relative)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, 0o700)
+		case info.Mode().IsRegular():
+			return copyConfigFile(name, target, info.Mode().Perm())
+		default:
+			return fmt.Errorf("unsupported entry in configuration directory: %s", name)
+		}
+	})
+}
+
+func copyConfigFile(source, destination string, perm os.FileMode) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(output, input); err != nil {
+		output.Close()
+		return err
+	}
+	return output.Close()
 }
 
 // Exists reports whether the named file or directory exists.
@@ -293,7 +388,7 @@ func IMOHashFile(fname string) (hash []byte, err error) {
 	return
 }
 
-// imoHashV2File returns croc's versioned multi-point progressive digest.
+// imoHashV2File returns akesi's versioned multi-point progressive digest.
 func imoHashV2File(fname string) ([]byte, error) {
 	f, err := os.Open(fname)
 	if err != nil {
@@ -406,9 +501,9 @@ func GenerateRandomPin() string {
 	return s.String()
 }
 
-// GetRandomName returns a random three-word croc code.
+// GetRandomName returns a random three-word akesi code.
 //
-// It retains its historical signature for callers outside croc. New code that
+// It retains its historical signature for callers outside akesi. New code that
 // needs to handle a random-source failure should call codephrase.Generate.
 func GetRandomName() string {
 	name, err := codephrase.Generate()
@@ -803,7 +898,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 	}
 	skipDestination := pathWithin(sourceAbs, destinationAbs)
 	writer := zip.NewWriter(file)
-	// no compression because croc does its compression on the fly
+	// no compression because akesi does its compression on the fly
 	writer.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(out, flate.NoCompression)
 	})
@@ -1037,7 +1132,7 @@ func RejectSymlinkPath(root, target string) error {
 var ErrUnzipSizeLimit = errors.New("zip extraction size limit exceeded")
 
 // UnzipDirectory extracts source into destination. By default, extraction is
-// limited to the archive's on-disk size. Croc-created zip archives use deflate
+// limited to the archive's on-disk size. Akesi-created zip archives use deflate
 // without compression, so their extracted contents fit within this limit.
 func UnzipDirectory(destination string, source string) error {
 	return UnzipDirectoryContext(context.Background(), destination, source)
@@ -1148,7 +1243,7 @@ func unzipDirectoryFromReaderWithLimit(
 			return fmt.Errorf("symlink destination path component in zip entry %q: %w", entry.Path, err)
 		}
 	}
-	staging, err := root.CreateTempDir(".", ".croc-extract-")
+	staging, err := root.CreateTempDir(".", ".akesi-extract-")
 	if err != nil {
 		return fmt.Errorf("create zip staging directory: %w", err)
 	}
@@ -1405,7 +1500,7 @@ var markedFiles = struct {
 }{}
 
 func MarkFileForRemoval(fname string) {
-	// Cleanup is only for temporary files croc creates in its working directory.
+	// Cleanup is only for temporary files akesi creates in its working directory.
 	// Keep the list in memory so a received file cannot replace it and choose
 	// arbitrary paths for deletion.
 	if !filepath.IsLocal(fname) {

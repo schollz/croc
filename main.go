@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/schollz/croc/v11/src/cli"
-	"github.com/schollz/croc/v11/src/utils"
+	"github.com/homura-ai/akesi/src/cli"
+	"github.com/homura-ai/akesi/src/utils"
 )
 
 var runCLIContext = cli.RunContext
@@ -19,7 +19,7 @@ func main() {
 	// "github.com/pkg/profile"
 	// go func() {
 	// 	for {
-	// 		f, err := os.Create("croc.pprof")
+	// 		f, err := os.Create("akesi.pprof")
 	// 		if err != nil {
 	// 			panic(err)
 	// 		}
@@ -49,7 +49,7 @@ func main() {
 		// while the first still gets a bounded graceful-shutdown window.
 		stop()
 		// Commands get a chance to close connections and remove temporary files.
-		// The longer backstop is retained for croc ssh, which may need to restore
+		// The longer backstop is retained for akesi ssh, which may need to restore
 		// terminal state, notify guests, and stop its child process.
 		select {
 		case err = <-errCh:

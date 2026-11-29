@@ -6,15 +6,15 @@ import { fileURLToPath } from "node:url";
 
 const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
 const artifactDirectory = join(webDirectory, ".e2e");
-const binaryName = process.env.CROC_E2E_BINARY_NAME;
-const crocBinaryPath = join(artifactDirectory, binaryName ?? "croc");
-const webBinaryPath = `${crocBinaryPath}-web`;
+const binaryName = process.env.AKESI_E2E_BINARY_NAME;
+const akesiBinaryPath = join(artifactDirectory, binaryName ?? "akesi");
+const webBinaryPath = `${akesiBinaryPath}-web`;
 const storeDirectory = join(
   artifactDirectory,
-  `${binaryName ?? "croc"}-store`,
+  `${binaryName ?? "akesi"}-store`,
 );
-const relayPorts = process.env.CROC_E2E_RELAY_PORTS;
-const vitePort = process.env.CROC_E2E_VITE_PORT;
+const relayPorts = process.env.AKESI_E2E_RELAY_PORTS;
+const vitePort = process.env.AKESI_E2E_VITE_PORT;
 
 if (!relayPorts || !vitePort || !binaryName) {
   throw new Error("The Playwright configuration did not provide E2E ports");
@@ -23,11 +23,11 @@ if (!relayPorts || !vitePort || !binaryName) {
 mkdirSync(artifactDirectory, { recursive: true });
 rmSync(storeDirectory, { recursive: true, force: true });
 mkdirSync(storeDirectory, { recursive: true });
-execFileSync("go", ["build", "-o", crocBinaryPath, ".."], {
+execFileSync("go", ["build", "-o", akesiBinaryPath, ".."], {
   cwd: webDirectory,
   stdio: "inherit",
 });
-execFileSync("go", ["build", "-o", webBinaryPath, "../cmd/croc-web"], {
+execFileSync("go", ["build", "-o", webBinaryPath, "../cmd/akesi-web"], {
   cwd: webDirectory,
   stdio: "inherit",
 });
@@ -118,13 +118,13 @@ process.once("SIGINT", () => shutdown(130));
 process.once("SIGTERM", () => shutdown(0));
 process.once("SIGHUP", () => shutdown(0));
 process.once("exit", () => {
-  rmSync(crocBinaryPath, { force: true });
+  rmSync(akesiBinaryPath, { force: true });
   rmSync(webBinaryPath, { force: true });
   rmSync(storeDirectory, { recursive: true, force: true });
 });
 
 const [controlPort] = relayPorts.split(",");
-start("relay", crocBinaryPath, [
+start("relay", akesiBinaryPath, [
   "--pass",
   "pass123",
   "relay",
@@ -157,7 +157,7 @@ start("server", webBinaryPath, [
   "--store-downloads",
   "3",
   `127.0.0.1:${vitePort}`,
-], process.env.CROC_E2E_PRIVACY === "1" ? {
+], process.env.AKESI_E2E_PRIVACY === "1" ? {
   env: { ...process.env, UMAMI_URL: "https://analytics.example.invalid", UMAMI_WEBSITE_ID: "test-site", GOOGLE_ADSENSE: "ca-pub-test" },
 } : {});
 await waitForHTTP(`http://127.0.0.1:${vitePort}/healthz`);

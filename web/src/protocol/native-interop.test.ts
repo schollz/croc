@@ -22,7 +22,7 @@ const pending: Array<{
   reject(error: Error): void;
 }> = [];
 beforeAll(() => {
-  directory = mkdtempSync(join(tmpdir(), "croc-oracle-"));
+  directory = mkdtempSync(join(tmpdir(), "akesi-oracle-"));
   const binary = join(directory, "oracle");
   execFileSync("go", ["build", "-o", binary, "./testdata/oracle"], {
     cwd: import.meta.dirname + "/../..",

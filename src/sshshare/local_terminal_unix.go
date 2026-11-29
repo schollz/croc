@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	pushHostTerminalTitle = "\x1b[22;0t\x1b]0;croc ssh — hosting\x07"
+	pushHostTerminalTitle = "\x1b[22;0t\x1b]0;akesi ssh — hosting\x07"
 	popHostTerminalTitle  = "\x1b[23;0t"
 )
 
@@ -23,7 +23,7 @@ const (
 // maintaining raw mode and propagating window-size changes.
 func (h *Host) AttachLocalTerminal(ctx context.Context, input *os.File, output io.Writer) error {
 	if input == nil || !term.IsTerminal(int(input.Fd())) {
-		return errors.New("hosting croc ssh interactively requires a terminal (use --headless otherwise)")
+		return errors.New("hosting akesi ssh interactively requires a terminal (use --headless otherwise)")
 	}
 	if outputFile, ok := output.(*os.File); ok &&
 		term.IsTerminal(int(outputFile.Fd())) &&

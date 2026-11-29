@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -10,9 +10,9 @@ import (
 	"net"
 	"time"
 
-	"github.com/schollz/croc/v11/internal/tailcat"
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/tcp"
+	"github.com/homura-ai/akesi/internal/tailcat"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/tcp"
 	gossh "golang.org/x/crypto/ssh"
 	"tailscale.com/types/key"
 	"tailscale.com/wgengine/filter"

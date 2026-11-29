@@ -22,15 +22,15 @@ const test = base.extend({
 });
 
 const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-const crocBinary = join(
+const akesiBinary = join(
   webDirectory,
   ".e2e",
-  process.env.CROC_E2E_BINARY_NAME ?? "croc",
+  process.env.AKESI_E2E_BINARY_NAME ?? "akesi",
 );
-const relayPorts = process.env.CROC_E2E_RELAY_PORTS?.split(",") ?? [];
+const relayPorts = process.env.AKESI_E2E_RELAY_PORTS?.split(",") ?? [];
 const relayAddress =
-  process.env.CROC_E2E_RELAY_ADDRESS ?? `127.0.0.1:${relayPorts[0]}`;
-const webAddress = process.env.CROC_E2E_WEB_ADDRESS ?? "/";
+  process.env.AKESI_E2E_RELAY_ADDRESS ?? `127.0.0.1:${relayPorts[0]}`;
+const webAddress = process.env.AKESI_E2E_WEB_ADDRESS ?? "/";
 const relayPassword = "pass123";
 const transferTimeout = 60_000;
 
@@ -39,7 +39,7 @@ type FixtureSet = {
   contents: Map<string, Buffer>;
 };
 
-type RunningCroc = {
+type RunningAkesi = {
   child: ReturnType<typeof spawn>;
   done: Promise<void>;
   output(): string;
@@ -72,29 +72,29 @@ async function createFixtures(testInfo: TestInfo): Promise<FixtureSet> {
   };
 }
 
-async function createCrocBinaryFixture(): Promise<FixtureSet> {
+async function createAkesiBinaryFixture(): Promise<FixtureSet> {
   return {
-    paths: [process.env.CROC_E2E_PERF_FIXTURE ?? crocBinary],
-    contents: new Map([[basename(process.env.CROC_E2E_PERF_FIXTURE ?? crocBinary), await fs.readFile(process.env.CROC_E2E_PERF_FIXTURE ?? crocBinary)]]),
+    paths: [process.env.AKESI_E2E_PERF_FIXTURE ?? akesiBinary],
+    contents: new Map([[basename(process.env.AKESI_E2E_PERF_FIXTURE ?? akesiBinary), await fs.readFile(process.env.AKESI_E2E_PERF_FIXTURE ?? akesiBinary)]]),
   };
 }
 
-function runCroc(
+function runAkesi(
   args: string[],
   secret: string,
   configDirectory: string,
-  executable = crocBinary,
+  executable = akesiBinary,
   extraEnvironment: NodeJS.ProcessEnv = {},
-): RunningCroc {
+): RunningAkesi {
   let output = "";
   const child = spawn(executable, args, {
     cwd: webDirectory,
     env: {
       ...process.env,
-      CROC_CONFIG_DIR: configDirectory,
-      CROC_SECRET: secret,
+      AKESI_CONFIG_DIR: configDirectory,
+      AKESI_SECRET: secret,
       // Direct WebRTC transfers use host candidates only.
-      CROC_STUN: "none",
+      AKESI_STUN: "none",
       ...extraEnvironment,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -112,7 +112,7 @@ function runCroc(
       else {
         reject(
           new Error(
-            `croc exited with ${signal ?? code ?? "unknown"}\n${output.trim()}`,
+            `akesi exited with ${signal ?? code ?? "unknown"}\n${output.trim()}`,
           ),
         );
       }
@@ -182,7 +182,7 @@ async function prepareWebSender(
 }
 
 async function readGeneratedSecret(panel: Locator) {
-  const code = panel.getByLabel("Croc code");
+  const code = panel.getByLabel("Akesi code");
   await expect(code).toHaveText(/^[a-z]+(?:-[a-z]+){2,5}$/);
   return (await code.textContent())!.trim();
 }
@@ -190,8 +190,8 @@ async function readGeneratedSecret(panel: Locator) {
 async function connectWebReceiver(page: Page, secret: string) {
   await chooseTask(page, "Receive files");
   const panel = page.locator(".receive-panel");
-  await panel.getByLabel("Croc code or stored link").fill(secret);
-  await panel.getByLabel("Croc code or stored link").press("Enter");
+  await panel.getByLabel("Akesi code or stored link").fill(secret);
+  await panel.getByLabel("Akesi code or stored link").press("Enter");
   return panel;
 }
 
@@ -273,21 +273,21 @@ test("publishes rich metadata and project links", async ({ page }) => {
     });
   });
   await page.route(
-    "https://api.github.com/repos/schollz/croc/releases/latest",
+    "https://api.github.com/repos/homura-ai/akesi/releases/latest",
     async (route) => {
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
           tag_name: "v99.0.0",
-          html_url: "https://github.com/schollz/croc/releases/tag/v99.0.0",
+          html_url: "https://github.com/homura-ai/akesi/releases/tag/v99.0.0",
           assets: [
             {
-              name: "croc_v99.0.0_macOS-64bit.tar.gz",
-              browser_download_url: "https://example.test/croc-macos-intel",
+              name: "akesi_v99.0.0_macOS-64bit.tar.gz",
+              browser_download_url: "https://example.test/akesi-macos-intel",
             },
             {
-              name: "croc_v99.0.0_macOS-ARM64.tar.gz",
-              browser_download_url: "https://example.test/croc-macos-arm",
+              name: "akesi_v99.0.0_macOS-ARM64.tar.gz",
+              browser_download_url: "https://example.test/akesi-macos-arm",
             },
           ],
         }),
@@ -301,9 +301,9 @@ test("publishes rich metadata and project links", async ({ page }) => {
   );
   await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
     "content",
-    "croc — fast, simple, secure file transfer",
+    "akesi — fast, simple, secure file transfer",
   );
-  await expect(page).toHaveTitle("croc — fast, simple, secure file transfer");
+  await expect(page).toHaveTitle("akesi — fast, simple, secure file transfer");
   const relayPassword = page.getByLabel("Relay password", { exact: true });
   await expect(relayPassword).toHaveAttribute("autocomplete", "off");
   await expect(relayPassword.locator("xpath=ancestor::form"))
@@ -377,50 +377,50 @@ test("publishes rich metadata and project links", async ({ page }) => {
   ).toBe(true);
   expect(structuredData.review?.slice(0, 3).map((review) => review.reviewBody))
     .toEqual([
-      "I use croc here a lot. Awesome binary for me",
-      "Croc's my most used transfer tool",
-      "Croc for easy file transfer, Linux compatible and it's quicker than ftp/SFTP",
+      "I use akesi here a lot. Awesome binary for me",
+      "Akesi's my most used transfer tool",
+      "Akesi for easy file transfer, Linux compatible and it's quicker than ftp/SFTP",
     ]);
   const additionalReviews = [
-    ["justusthane", "2026-07-12", "I've found croc to be more reliable than MW in across different network architectures"],
-    ["ikeashark", "2025-10", "100% endorse croc"],
+    ["justusthane", "2026-07-12", "I've found akesi to be more reliable than MW in across different network architectures"],
+    ["ikeashark", "2025-10", "100% endorse akesi"],
     ["janandonly", "2025-03-12", "I like https://github.com/schollz/croc"],
-    ["hoppyhoppy2", "2024-08-17", "A similar project with some nice features that I use is croc"],
-    ["robviren", "2024-02-15", "I have gotten a lot of use out of croc."],
+    ["hoppyhoppy2", "2024-08-17", "A similar project with some nice features that I use is akesi"],
+    ["robviren", "2024-02-15", "I have gotten a lot of use out of akesi."],
     ["robviren", "2024-02-15", "Super pain free."],
     ["robviren", "2024-02-15", "sends stuff pretty easily."],
-    ["poopsmithe", "2024-02-15", "croc is like a better magic-wormhole"],
-    ["poopsmithe", "2024-02-15", "croc does it automatically."],
+    ["poopsmithe", "2024-02-15", "akesi is like a better magic-wormhole"],
+    ["poopsmithe", "2024-02-15", "akesi does it automatically."],
     ["dain", "2024-02-15", "Transfer is encrypted, no account needed."],
     ["ytch", "2024-02-15", "I like it too."],
-    ["ytch", "2024-02-15", "Croc is easy to install/use in almost all network environments."],
-    ["outime", "2023-10-19", "I use croc quite a lot"],
+    ["ytch", "2024-02-15", "Akesi is easy to install/use in almost all network environments."],
+    ["outime", "2023-10-19", "I use akesi quite a lot"],
     ["outime", "2023-10-19", "good when sender and receiver are on different networks."],
-    ["pepa65", "2023-09-23", "when I discovered croc, I switched to that"],
+    ["pepa65", "2023-09-23", "when I discovered akesi, I switched to that"],
     ["pepa65", "2023-09-23", "it has been very reliable."],
-    ["jrootabega", "2022-10-25", "I think croc is a superior solution here."],
+    ["jrootabega", "2022-10-25", "I think akesi is a superior solution here."],
     ["jrootabega", "2022-10-25", "Encrypted transfer. Automatic local peer detection. Human speakable commands."],
-    ["bzmrgonz", "2022-07-10", "croc is a more friendly solution"],
+    ["bzmrgonz", "2022-07-10", "akesi is a more friendly solution"],
     ["bzmrgonz", "2022-07-10", "In any event, quick and easy."],
-    ["ntoshev", "2021-03-12", "croc is my favourite way of transferring files between computers I control."],
+    ["ntoshev", "2021-03-12", "akesi is my favourite way of transferring files between computers I control."],
     ["ntoshev", "2021-03-12", "a bit more polished."],
     ["ntoshev", "2021-03-12", "it offers the best possible UX."],
-    ["tptacek", "2021-05-24", "I'm a huge fan of croc!"],
+    ["tptacek", "2021-05-24", "I'm a huge fan of akesi!"],
     ["tptacek", "2021-05-24", "there's so much more to love about it."],
-    ["smusamashah", "2021-05-24", "On Android, you can install croc in Termux"],
-    ["jtbayly", "2020-09-18", "I switched to croc… to send large files."],
+    ["smusamashah", "2021-05-24", "On Android, you can install akesi in Termux"],
+    ["jtbayly", "2020-09-18", "I switched to akesi… to send large files."],
     ["jtbayly", "2020-09-18", "Works great across macOS and Windows."],
     ["jtbayly", "2020-09-18", "quick for large files"],
-    ["greenbush", "2020-06-27", "I've been using croc for a few months and it works perfectly"],
-    ["terrywang", "2020-06-27", "I've been using croc… it's fast and reliable."],
+    ["greenbush", "2020-06-27", "I've been using akesi for a few months and it works perfectly"],
+    ["terrywang", "2020-06-27", "I've been using akesi… it's fast and reliable."],
     ["terrywang", "2020-06-27", "Personally I think it's better than magic-wormhole"],
-    ["BusTrainBus", "2020-09-03", "Croc is fantastic because it solves a problem that no other tool does."],
+    ["BusTrainBus", "2020-09-03", "Akesi is fantastic because it solves a problem that no other tool does."],
     ["BusTrainBus", "2020-09-03", "Magic Wormhole stumbles at the first hurdle (installability)."],
-    ["StartupTree", "2020-09-18", "Croc has binaries for windows available for download"],
-    ["StartupTree", "2020-09-18", "With croc the clients are first party."],
+    ["StartupTree", "2020-09-18", "Akesi has binaries for windows available for download"],
+    ["StartupTree", "2020-09-18", "With akesi the clients are first party."],
     ["fredley", "2020-09-18", "It works on Windows"],
     ["fredley", "2020-09-18", "I can connect with most people in the world."],
-    ["anotherhue", "2024-03-10", "I used to use MW but switched to croc"],
+    ["anotherhue", "2024-03-10", "I used to use MW but switched to akesi"],
     ["anotherhue", "2024-03-10", "the single binary was easier to deploy."],
   ] as const;
   expect(
@@ -467,7 +467,7 @@ test("publishes rich metadata and project links", async ({ page }) => {
   );
   await expect(
     page.locator(".site-footer").getByRole("link", { name: "github", exact: true }),
-  ).toHaveAttribute("href", "https://github.com/schollz/croc");
+  ).toHaveAttribute("href", "https://github.com/homura-ai/akesi");
   await expect(
     page.getByRole("link", { name: /Read all \d+ posts/i }),
   ).toHaveAttribute("href", "/blog");
@@ -500,13 +500,13 @@ test("publishes rich metadata and project links", async ({ page }) => {
     page.getByRole("link", { name: "github", exact: true }),
   ).toHaveAttribute(
     "href",
-    "https://github.com/schollz/croc",
+    "https://github.com/homura-ai/akesi",
   );
   await expect(
     page.getByRole("link", { name: "disco", exact: true }),
   ).toHaveAttribute("href", "https://disco.cloud");
   await expect(
-    page.getByRole("heading", { name: "Download croc for macOS." }),
+    page.getByRole("heading", { name: "Download akesi for macOS." }),
   ).toBeVisible();
   await chooseTask(page, "Receive files");
   const receivePanel = page.locator(".receive-panel");
@@ -515,23 +515,23 @@ test("publishes rich metadata and project links", async ({ page }) => {
   ).toHaveCSS("font-size", "12px");
   await expect(
     receivePanel.getByText(
-      "Enter a croc code or encrypted stored link. Review before saving or displaying.",
+      "Enter an akesi code or encrypted stored link. Review before saving or displaying.",
     ),
   ).toHaveCSS("font-size", "12px");
   await expect(
     page.getByText("Detected macOS. Release assets come directly from GitHub."),
   ).toHaveCount(0);
   await expect(
-    page.locator('a[href="https://example.test/croc-macos-intel"]'),
+    page.locator('a[href="https://example.test/akesi-macos-intel"]'),
   ).toBeVisible();
   await expect(
-    page.locator('a[href="https://example.test/croc-macos-arm"]'),
+    page.locator('a[href="https://example.test/akesi-macos-arm"]'),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Other releases" }),
   ).toHaveAttribute(
     "href",
-    "https://github.com/schollz/croc/releases/latest",
+    "https://github.com/homura-ai/akesi/releases/latest",
   );
 });
 
@@ -548,16 +548,16 @@ test("serves the installer to curl and the app to browsers", async ({
   expect(installer.headers()["vary"]).toBe("User-Agent");
   const installerText = await installer.text();
   expect(installerText).toMatch(
-    /^#!\/bin\/bash[\s\S]*api\.github\.com\/repos\/schollz\/croc\/releases\/latest/,
+    /^#!\/bin\/bash[\s\S]*api\.github\.com\/repos\/schollz\/akesi\/releases\/latest/,
   );
-  expect(installerText).not.toMatch(/croc_version="\d+\.\d+\.\d+"/);
+  expect(installerText).not.toMatch(/akesi_version="\d+\.\d+\.\d+"/);
 
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "croc: end-to-end encrypted transfers." }),
+    page.getByRole("heading", { name: "akesi: end-to-end encrypted transfers." }),
   ).toBeVisible();
   expect((await page.locator("html").textContent()) ?? "").not.toContain(
-    "croc Installer Script",
+    "akesi Installer Script",
   );
 });
 
@@ -567,7 +567,7 @@ test("opens directly without an analytics popover", async ({ page }) => {
     page.getByRole("dialog", { name: "Optional analytics" }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "croc: end-to-end encrypted transfers." }),
+    page.getByRole("heading", { name: "akesi: end-to-end encrypted transfers." }),
   ).toBeVisible();
 });
 
@@ -588,7 +588,7 @@ test("mobile task launcher opens focused screens and preserves selected content"
   await expect(sendPanel.getByRole("button", { name: "Send text", exact: true })).toBeEnabled();
   await chooseTask(page, "Receive files");
   await expect(page.locator(".send-panel")).toHaveCount(0);
-  const input = page.getByLabel("Croc code or stored link");
+  const input = page.getByLabel("Akesi code or stored link");
   await expect(input).toHaveCSS("font-size", "16px");
   await input.fill("acid-acorn-acre");
   await chooseTask(page, "Send live");
@@ -607,7 +607,7 @@ test("receive links open with the Receive panel top edge visible", async ({
   await expect(receivePanel).toBeVisible();
   await expect(page.locator(".send-panel")).toHaveCount(0);
   await expect(receivePanel.locator("#receive-code")).toHaveCount(0);
-  await expect(receivePanel.getByText(/Enter a croc code|Paste or type the code/))
+  await expect(receivePanel.getByText(/Enter an akesi code|Paste or type the code/))
     .toHaveCount(0);
   const panelTop = await receivePanel.evaluate(element=>element.getBoundingClientRect().top);
   expect(panelTop).toBeGreaterThanOrEqual(0);
@@ -618,7 +618,7 @@ test("receive links open with the Receive panel top edge visible", async ({
 
 test("task launcher replaces stacked toggles and keeps secondary controls in the footer", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await page.route("https://api.github.com/repos/schollz/croc/releases/latest", route => route.fulfill({
+  await page.route("https://api.github.com/repos/homura-ai/akesi/releases/latest", route => route.fulfill({
     contentType: "application/json", body: JSON.stringify({ tag_name: "v99.0.0", assets: [] }),
   }));
   await page.goto("/");
@@ -653,18 +653,18 @@ test("task launcher replaces stacked toggles and keeps secondary controls in the
   await expect(page.locator(".receive-panel")).toBeVisible();
   const footer = page.locator(".site-footer");
   await expect(page.locator('a[href="/blog"]').first()).toHaveAttribute("href", "/blog");
-  await expect(footer.getByRole("link", { name: "github", exact: true })).toHaveAttribute("href", "https://github.com/schollz/croc");
+  await expect(footer.getByRole("link", { name: "github", exact: true })).toHaveAttribute("href", "https://github.com/homura-ai/akesi");
   await footer.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator(".receive-panel")).toBeVisible();
 });
 
-test("copying a croc code shows confirmation", async ({ page }) => {
+test("copying an akesi code shows confirmation", async ({ page }) => {
   await configurePage(page);
   await page.evaluate(() => {
     const writes: string[] = [];
-    Object.defineProperty(window, "__crocClipboardWrites", {
+    Object.defineProperty(window, "__akesiClipboardWrites", {
       configurable: true,
       value: writes,
     });
@@ -693,8 +693,8 @@ test("copying a croc code shows confirmation", async ({ page }) => {
   await expect(panel.getByRole("button", { name: "Code copied" })).toHaveClass(
     /copied/,
   );
-  await expect(panel.getByLabel("Croc code", {exact:true})).toHaveClass(/copied/);
-  await expect(panel.getByLabel("Croc code", {exact:true})).toHaveCSS(
+  await expect(panel.getByLabel("Akesi code", {exact:true})).toHaveClass(/copied/);
+  await expect(panel.getByLabel("Akesi code", {exact:true})).toHaveCSS(
     "animation-name",
     "copy-confirmed-code",
   );
@@ -716,8 +716,8 @@ test("copying a croc code shows confirmation", async ({ page }) => {
   expect(
     await page.evaluate(
       () =>
-        (window as typeof window & { __crocClipboardWrites: string[] })
-          .__crocClipboardWrites,
+        (window as typeof window & { __akesiClipboardWrites: string[] })
+          .__akesiClipboardWrites,
     ),
   ).toEqual([code, expectedURL.href]);
 
@@ -743,8 +743,8 @@ test("hashes natively on direct file selection and reveals a mobile-sized code a
   await page.addInitScript(() => {
     const originalStream = Blob.prototype.stream;
     Blob.prototype.stream = function stream() {
-      const state = window as typeof window & { __crocHashReads?: number };
-      state.__crocHashReads = (state.__crocHashReads ?? 0) + 1;
+      const state = window as typeof window & { __akesiHashReads?: number };
+      state.__akesiHashReads = (state.__akesiHashReads ?? 0) + 1;
       return originalStream.call(this);
     };
   });
@@ -760,15 +760,15 @@ test("hashes natively on direct file selection and reveals a mobile-sized code a
   const panel = page.locator(".send-panel");
   const sendButton = panel.getByRole("button", { name: "Send file" });
   await expect(sendButton).toBeDisabled();
-  await expect(panel.getByLabel("Croc code")).toHaveCount(0);
+  await expect(panel.getByLabel("Akesi code")).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Show QR code" })).toHaveCount(0);
   await expect(panel).not.toContainText("Generated codes use");
   await page.waitForTimeout(250);
   expect(wasmRequests).toHaveLength(0);
   const hashReadsBeforeSelection = await page.evaluate(
     () =>
-      (window as typeof window & { __crocHashReads?: number })
-        .__crocHashReads ?? 0,
+      (window as typeof window & { __akesiHashReads?: number })
+        .__akesiHashReads ?? 0,
   );
 
   await panel.locator('input[type="file"]').setInputFiles({
@@ -780,8 +780,8 @@ test("hashes natively on direct file selection and reveals a mobile-sized code a
     .poll(() =>
       page.evaluate(
         () =>
-          (window as typeof window & { __crocHashReads?: number })
-            .__crocHashReads ?? 0,
+          (window as typeof window & { __akesiHashReads?: number })
+            .__akesiHashReads ?? 0,
       ),
     )
     .toBeGreaterThan(hashReadsBeforeSelection);
@@ -789,7 +789,7 @@ test("hashes natively on direct file selection and reveals a mobile-sized code a
   await expect(sendButton).toBeEnabled();
   await sendButton.click();
   await expect(sendButton).toHaveCount(0);
-  const code = panel.getByLabel("Croc code");
+  const code = panel.getByLabel("Akesi code");
   const codeLabel = panel.getByText("Use this code:", { exact: true });
   const copyButton = panel.getByRole("button", { name: "Copy code" });
   await expect(code).toHaveText(/^[a-z]+(?:-[a-z]+){2,5}$/);
@@ -839,21 +839,21 @@ for (const secret of [
     page,
   }, testInfo) => {
     const fixtures = await createFixtures(testInfo);
-    const configDirectory = testInfo.outputPath("croc-config");
+    const configDirectory = testInfo.outputPath("akesi-config");
     await fs.mkdir(configDirectory, { recursive: true });
     await configurePage(page);
     await page.goto(`/?code=${encodeURIComponent(secret)}`);
     await expect(page.locator(".send-panel")).toHaveCount(0);
     const receivePanel = page.locator(".receive-panel");
-    await expect(receivePanel.getByLabel("Croc code")).toHaveCount(0);
+    await expect(receivePanel.getByLabel("Akesi code")).toHaveCount(0);
     await expect(
       receivePanel.getByRole("button", { name: "Cancel receive" }),
     ).toBeVisible();
-    const cli = runCroc(
+    const cli = runAkesi(
       [...commonCLIArgs(), "send", "--no-local", ...fixtures.paths],
       secret,
       configDirectory,
-      process.env.CROC_E2E_SENDER_BINARY,
+      process.env.AKESI_E2E_SENDER_BINARY,
     );
     try {
       const downloads = await acceptAsDownloads(page, receivePanel);
@@ -877,13 +877,13 @@ for (const secret of [
 
 test("CLI → Web transfers directly with a zero direct threshold", async ({ page }, testInfo) => {
   const fixtures = await createFixtures(testInfo);
-  const configDirectory = testInfo.outputPath("croc-config");
+  const configDirectory = testInfo.outputPath("akesi-config");
   const secret = "webrtc-direct-threshold";
   await fs.mkdir(configDirectory, { recursive: true });
   await configurePage(page);
   await page.goto(`/?code=${encodeURIComponent(secret)}`);
   const receivePanel = page.locator(".receive-panel");
-  const cli = runCroc(
+  const cli = runAkesi(
     ["--debug", ...commonCLIArgs(), "send", "--no-local", "--direct-threshold", "0", ...fixtures.paths],
     secret,
     configDirectory,
@@ -896,7 +896,7 @@ test("CLI → Web transfers directly with a zero direct threshold", async ({ pag
     await cli.done;
     await expectDownloads(downloads, fixtures);
     expect(cli.output()).toContain("selected WebRTC data transport");
-    expect(cli.output()).not.toContain("selected croc relay data transport");
+    expect(cli.output()).not.toContain("selected akesi relay data transport");
   } finally {
     cli.stop();
     await cli.done.catch(() => undefined);
@@ -972,7 +972,7 @@ test("CLI → Web preserves nested directory destinations and empty folders", as
     });
   });
   const panel = await connectWebReceiver(page, "1114-nested-folders");
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "send", "--no-local", root],
     "1114-nested-folders",
     config,
@@ -1011,20 +1011,20 @@ test("CLI → Web preserves nested directory destinations and empty folders", as
   }
 });
 
-test("CLI → Web verifies a large croc executable", async ({
+test("CLI → Web verifies a large akesi executable", async ({
   page,
 }, testInfo) => {
   const secret = "1112-large-cli-to-web-e2e";
-  const fixtures = await createCrocBinaryFixture();
-  const configDirectory = testInfo.outputPath("croc-config");
+  const fixtures = await createAkesiBinaryFixture();
+  const configDirectory = testInfo.outputPath("akesi-config");
   await fs.mkdir(configDirectory, { recursive: true });
   await configurePage(page);
   const receivePanel = await connectWebReceiver(page, secret);
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "send", "--no-local", ...fixtures.paths],
     secret,
     configDirectory,
-    process.env.CROC_E2E_SENDER_BINARY,
+    process.env.AKESI_E2E_SENDER_BINARY,
   );
   try {
     const started = performance.now();
@@ -1035,10 +1035,10 @@ test("CLI → Web verifies a large croc executable", async ({
     const verifiedMs = performance.now() - started;
     await cli.done;
     await expectDownloads(downloads, fixtures);
-    if (process.env.CROC_E2E_PERF_OUTPUT) {
+    if (process.env.AKESI_E2E_PERF_OUTPUT) {
       const bytes = [...fixtures.contents.values()].reduce((sum,b)=>sum+b.length,0);
       const elapsedMs = performance.now()-started;
-      await fs.writeFile(process.env.CROC_E2E_PERF_OUTPUT, JSON.stringify({bytes,verifiedMs,verifiedMiBps:bytes/1048576/(verifiedMs/1000),elapsedMs,MiBps:bytes/1048576/(elapsedMs/1000)})+"\n");
+      await fs.writeFile(process.env.AKESI_E2E_PERF_OUTPUT, JSON.stringify({bytes,verifiedMs,verifiedMiBps:bytes/1048576/(verifiedMs/1000),elapsedMs,MiBps:bytes/1048576/(elapsedMs/1000)})+"\n");
     }
   } finally {
     cli.stop();
@@ -1051,7 +1051,7 @@ test("Web → CLI transfers and verifies multiple files", async ({
 }, testInfo) => {
   const fixtures = await createFixtures(testInfo);
   const destination = testInfo.outputPath("received");
-  const configDirectory = testInfo.outputPath("croc-config");
+  const configDirectory = testInfo.outputPath("akesi-config");
   await Promise.all([
     fs.mkdir(destination, { recursive: true }),
     fs.mkdir(configDirectory, { recursive: true }),
@@ -1060,7 +1060,7 @@ test("Web → CLI transfers and verifies multiple files", async ({
   const sendPanel = await prepareWebSender(page, fixtures);
   await sendPanel.getByRole("button", { name: "Send 3 files" }).click();
   const secret = await readGeneratedSecret(sendPanel);
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "--out", destination],
     secret,
     configDirectory,
@@ -1083,7 +1083,7 @@ test("Web → CLI transfers and verifies multiple files", async ({
 test("Web → CLI transfers directly over WebRTC", async ({ page }, testInfo) => {
   const fixtures = await createFixtures(testInfo);
   const destination = testInfo.outputPath("received");
-  const configDirectory = testInfo.outputPath("croc-config");
+  const configDirectory = testInfo.outputPath("akesi-config");
   await Promise.all([
     fs.mkdir(destination, { recursive: true }),
     fs.mkdir(configDirectory, { recursive: true }),
@@ -1092,7 +1092,7 @@ test("Web → CLI transfers directly over WebRTC", async ({ page }, testInfo) =>
   const sendPanel = await prepareWebSender(page, fixtures);
   await sendPanel.getByRole("button", { name: "Send 3 files" }).click();
   const secret = await readGeneratedSecret(sendPanel);
-  const cli = runCroc(
+  const cli = runAkesi(
     ["--debug", ...commonCLIArgs(), "--out", destination],
     secret,
     configDirectory,
@@ -1104,7 +1104,7 @@ test("Web → CLI transfers directly over WebRTC", async ({ page }, testInfo) =>
     await cli.done;
     await expectDirectory(destination, fixtures);
     expect(cli.output()).toContain("selected WebRTC data transport");
-    expect(cli.output()).not.toContain("selected croc relay data transport");
+    expect(cli.output()).not.toContain("selected akesi relay data transport");
   } finally {
     cli.stop();
     await cli.done.catch(() => undefined);
@@ -1114,7 +1114,7 @@ test("Web → CLI transfers directly over WebRTC", async ({ page }, testInfo) =>
 test("Web → CLI sends exact multiline Unicode text", async ({
   page,
 }, testInfo) => {
-  const message = "hello from croc web\nhttps://example.com/🐊\nfinal line";
+  const message = "hello from akesi web\nhttps://example.com/🐊\nfinal line";
   const configDirectory = testInfo.outputPath("text-receiver-config");
   await fs.mkdir(configDirectory, { recursive: true });
   await configurePage(page);
@@ -1123,7 +1123,7 @@ test("Web → CLI sends exact multiline Unicode text", async ({
   await panel.getByLabel("Text to send").fill(message);
   await panel.getByRole("button", { name: "Send text" }).click();
   const secret = await readGeneratedSecret(panel);
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "--quiet"],
     secret,
     configDirectory,
@@ -1157,11 +1157,11 @@ test("CLI → Web reviews, verifies, displays, and copies text without a downloa
   const downloads: Download[] = [];
   page.on("download", (download) => downloads.push(download));
   const panel = await connectWebReceiver(page, secret);
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "send", "--no-local", "--text", message],
     secret,
     configDirectory,
-    process.env.CROC_E2E_SENDER_BINARY,
+    process.env.AKESI_E2E_SENDER_BINARY,
   );
   try {
     await expect(panel.getByText("Incoming text", { exact: true })).toBeVisible();
@@ -1226,7 +1226,7 @@ test("Web stored upload → CLI download consumes the transfer", async ({
 }, testInfo) => {
   const fixtures = await createFixtures(testInfo);
   const destination = testInfo.outputPath("stored-received");
-  const configDirectory = testInfo.outputPath("stored-croc-config");
+  const configDirectory = testInfo.outputPath("stored-akesi-config");
   await Promise.all([
     fs.mkdir(destination, { recursive: true }),
     fs.mkdir(configDirectory, { recursive: true }),
@@ -1244,12 +1244,12 @@ test("Web stored upload → CLI download consumes the transfer", async ({
     timeout: transferTimeout,
   });
   const token = await panel.getByLabel("CLI token").inputValue();
-  const receiver = runCroc(
+  const receiver = runAkesi(
     [...commonCLIArgs(), "--out", destination],
     "unused-for-stored-transfer",
     configDirectory,
-    crocBinary,
-    { CROC_STORE_TOKEN: token },
+    akesiBinary,
+    { AKESI_STORE_TOKEN: token },
   );
   try {
     await receiver.done;
@@ -1289,11 +1289,11 @@ test("CLI stored upload → Web download verifies and consumes files", async ({
   page,
 }, testInfo) => {
   const fixtures = await createFixtures(testInfo);
-  const configDirectory = testInfo.outputPath("stored-croc-config");
+  const configDirectory = testInfo.outputPath("stored-akesi-config");
   await fs.mkdir(configDirectory, { recursive: true });
   await configurePage(page);
   const origin = new URL(page.url()).origin;
-  const sender = runCroc(
+  const sender = runAkesi(
     [
       ...commonCLIArgs(),
       "send",
@@ -1313,8 +1313,8 @@ test("CLI stored upload → Web download verifies and consumes files", async ({
     expect(browserURL, sender.output()).toBeTruthy();
     await chooseTask(page, "Receive files");
     const panel = page.locator(".receive-panel");
-    await panel.getByLabel("Croc code or stored link").fill(browserURL!);
-    await panel.getByLabel("Croc code or stored link").press("Enter");
+    await panel.getByLabel("Akesi code or stored link").fill(browserURL!);
+    await panel.getByLabel("Akesi code or stored link").press("Enter");
     await expect(panel.getByRole("button", { name: "Download files" })).toBeVisible();
     const network = await page.context().newCDPSession(page);
     await network.send("Network.enable");
@@ -1360,7 +1360,7 @@ for (const entry of ["invitation link", "typed invitation"] as const) {
   }, testInfo) => {
     const configDirectory = testInfo.outputPath("ssh-host-config");
     await fs.mkdir(configDirectory, { recursive: true });
-    const host = runCroc(
+    const host = runAkesi(
       [
         "--relay",
         relayAddress,
@@ -1409,10 +1409,10 @@ for (const entry of ["invitation link", "typed invitation"] as const) {
       });
 
       await panel.locator(".xterm-helper-textarea").focus();
-      await page.keyboard.type("printf 'CROC_BROWSER_%s\\n' 'SSH_OK'");
+      await page.keyboard.type("printf 'AKESI_BROWSER_%s\\n' 'SSH_OK'");
       await page.keyboard.press("Enter");
       await expect(panel.locator(".xterm-rows")).toContainText(
-        "CROC_BROWSER_SSH_OK",
+        "AKESI_BROWSER_SSH_OK",
         { timeout: transferTimeout },
       );
       await panel.getByRole("button", { name: "Disconnect" }).click();
@@ -1431,7 +1431,7 @@ test("CLI → Web rejects a wrong password before offering metadata", async ({
   await fs.mkdir(config, { recursive: true });
   await configurePage(page);
   const panel = await connectWebReceiver(page, "1234-wrong-password");
-  const cli = runCroc(
+  const cli = runAkesi(
     [...commonCLIArgs(), "send", "--no-local", ...fixtures.paths],
     "1234-right-password",
     config,

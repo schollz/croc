@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import crocIllustration from "./assets/croc.jpg?inline";
+import akesiIllustration from "./assets/croc.jpg?inline";
 import {
   ArrowLeft,
   ArrowRight,
@@ -147,7 +147,7 @@ function blogStructuredData(post?: BlogPost) {
           ),
           inLanguage: site.language,
           isAccessibleForFree: true,
-          license: "https://github.com/schollz/croc/blob/main/LICENSE",
+          license: "https://github.com/homura-ai/akesi/blob/main/LICENSE",
         },
         {
           "@type": "BreadcrumbList",
@@ -182,7 +182,7 @@ function blogStructuredData(post?: BlogPost) {
         "@type": "Blog",
         "@id": `${siteURL}/blog#blog`,
         url: canonicalURL,
-        name: "croc field notes",
+        name: "akesi field notes",
         description: indexSEO.description,
         inLanguage: site.language,
         author: { "@id": `${site.authorUrl}#person` },
@@ -215,10 +215,10 @@ function blogStructuredData(post?: BlogPost) {
 function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string) {
   useEffect(() => {
     const pageTitle = missing
-      ? "Article not found | croc field notes"
+      ? "Article not found | akesi field notes"
       : post
         ? post.seoTitle === post.title
-          ? `${post.title} | croc field notes`
+          ? `${post.title} | akesi field notes`
           : post.seoTitle
         : indexSEO.title;
     const shareTitle = missing ? pageTitle : post?.seoTitle ?? indexSEO.title;
@@ -230,7 +230,7 @@ function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string)
       ? site.logo
       : post?.socialImage ?? indexSEO.socialImage;
     const imageAlt = missing
-      ? "croc file transfer"
+      ? "akesi file transfer"
       : post?.imageAlt ?? indexSEO.imageAlt;
     const path = post
       ? `/blog/${post.slug}`
@@ -328,7 +328,7 @@ function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string)
       feedLink = document.createElement("link");
       feedLink.rel = "alternate";
       feedLink.type = "application/rss+xml";
-      feedLink.title = "croc field notes";
+      feedLink.title = "akesi field notes";
       document.head.append(feedLink);
     }
     feedLink.href = `${siteURL}/blog/feed.xml`;
@@ -391,9 +391,9 @@ function BlogHeader() {
   return (
     <header className="blog-site-header">
       <div className="blog-site-header-inner">
-        <a className="blog-brand" href="/blog" aria-label="croc field notes home">
+        <a className="blog-brand" href="/blog" aria-label="akesi field notes home">
           <img
-            src={crocIllustration}
+            src={akesiIllustration}
             width="408"
             height="196"
             alt=""
@@ -401,7 +401,7 @@ function BlogHeader() {
           />
           <span>
             <small>Notes and release updates</small>
-            <strong>croc field notes</strong>
+            <strong>akesi field notes</strong>
           </span>
         </a>
         <nav aria-label="Blog navigation">
@@ -430,7 +430,7 @@ function BlogHeader() {
 function BlogFooter() {
   return (
     <footer className="blog-footer">
-      <span>croc field notes · written in the open</span>
+      <span>akesi field notes · written in the open</span>
       <nav aria-label="Blog footer navigation">
         <a href="/">transfer files</a>
         <a href={site.repositoryUrl}>source code</a>
@@ -597,7 +597,7 @@ function DERPVisual() {
       </span>
       <span>
         <ShieldCheck />
-        <small>croc relay</small>
+        <small>akesi relay</small>
         <strong>still works</strong>
       </span>
       <i>croc v11.3 · direct when possible · relay when needed</i>
@@ -836,7 +836,7 @@ function BlogIndex() {
           <section className="blog-notes-section" aria-labelledby="more-notes-title">
             <div className="blog-section-heading">
               <div>
-                <h2 id="more-notes-title">More ways into croc</h2>
+                <h2 id="more-notes-title">More ways into akesi</h2>
               </div>
               <span>{String(morePosts.length).padStart(2, "0")} more notes</span>
             </div>
@@ -869,12 +869,12 @@ function BlogIndex() {
           <span><Check aria-hidden="true" /></span>
           <div>
             <h2>Move the file.</h2>
-            <p>No account. No port forwarding. The browser is already a croc peer.</p>
+            <p>No account. No port forwarding. The browser is already an akesi peer.</p>
           </div>
           <div className="blog-transfer-links">
             <a href="/#send-panel">Send files <ArrowRight /></a>
             <a href="/#receive">Receive files</a>
-            <a href={site.projectUrl}>Install croc</a>
+            <a href={site.projectUrl}>Install akesi</a>
             <a href={site.repositoryUrl}>View source</a>
           </div>
         </section>
@@ -1278,7 +1278,7 @@ function BlogArticle({ post }: { post: BlogPost }) {
                 <div className="article-transfer-actions">
                   <a href="/#send-panel">Send files <ArrowRight /></a>
                   <a href="/#receive">Receive files</a>
-                  <a href={site.projectUrl}>Install croc</a>
+                  <a href={site.projectUrl}>Install akesi</a>
                   <a href={site.repositoryUrl}>Browse source</a>
                 </div>
               </section>

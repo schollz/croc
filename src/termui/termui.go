@@ -1,4 +1,4 @@
-// Package termui provides terminal-safe styling for croc's command-line output.
+// Package termui provides terminal-safe styling for akesi's command-line output.
 package termui
 
 import (
@@ -94,7 +94,7 @@ func PromptChoices(prompt string, enabled bool) string {
 }
 
 // LoggerOutput normalizes the logger's Linux-only ANSI prefixes and applies
-// croc's portable warning and error styles.
+// akesi's portable warning and error styles.
 func LoggerOutput(file *os.File) io.Writer {
 	output, enabled := Output(file)
 	return &loggerWriter{output: output, colorEnabled: enabled}

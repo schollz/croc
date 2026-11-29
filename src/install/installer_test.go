@@ -20,7 +20,7 @@ func TestInstallerDeterminesLatestVersion(t *testing.T) {
 			name: "curl with formatted JSON",
 			tool: "curl",
 			response: `{
-  "url": "https://api.github.com/repos/schollz/croc/releases/1",
+  "url": "https://api.github.com/repos/homura-ai/akesi/releases/1",
   "tag_name": "v11.2.3",
   "draft": false,
   "prerelease": false
@@ -84,18 +84,18 @@ func TestInstallerBuildsReleaseAssetURLsFromDynamicVersion(t *testing.T) {
 	}
 	script := string(contents)
 	for _, fragment := range []string{
-		`croc_file="${croc_bin_name}_v${croc_version}_${croc_os}-${croc_arch}.${croc_dl_ext}"`,
-		`croc_checksum_file="${croc_bin_name}_v${croc_version}_checksums.txt"`,
-		`croc_url="${croc_base_url}/v${croc_version}/${croc_file}"`,
-		`croc_checksum_url="${croc_base_url}/v${croc_version}/${croc_checksum_file}"`,
-		`"${prefix}/${croc_bin_name}" update --register-installer`,
+		`akesi_file="${akesi_bin_name}_v${akesi_version}_${akesi_os}-${akesi_arch}.${akesi_dl_ext}"`,
+		`akesi_checksum_file="${akesi_bin_name}_v${akesi_version}_checksums.txt"`,
+		`akesi_url="${akesi_base_url}/v${akesi_version}/${akesi_file}"`,
+		`akesi_checksum_url="${akesi_base_url}/v${akesi_version}/${akesi_checksum_file}"`,
+		`"${prefix}/${akesi_bin_name}" update --register-installer`,
 	} {
 		if !strings.Contains(script, fragment) {
 			t.Fatalf("installer does not contain URL construction %q", fragment)
 		}
 	}
-	if regexp.MustCompile(`croc_version="[0-9]+\.[0-9]+\.[0-9]+"`).MatchString(script) {
-		t.Fatal("installer still contains a hardcoded croc version")
+	if regexp.MustCompile(`akesi_version="[0-9]+\.[0-9]+\.[0-9]+"`).MatchString(script) {
+		t.Fatal("installer still contains a hardcoded akesi version")
 	}
 }
 
@@ -105,7 +105,7 @@ func TestLinux32BitTargetsRemainInInstallerAndReleaseBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(contents)
-	for _, fragment := range []string{`"armv5l" ) croc_arch="ARMv5"`, `"i386"|"i486"|"i586"|"i686" ) croc_arch="32bit"`} {
+	for _, fragment := range []string{`"armv5l" ) akesi_arch="ARMv5"`, `"i386"|"i486"|"i586"|"i686" ) akesi_arch="32bit"`} {
 		if !strings.Contains(script, fragment) {
 			t.Fatalf("installer does not map Linux target %q", fragment)
 		}

@@ -31,7 +31,11 @@ type upnp struct {
 	noticeOnce         sync.Once
 }
 
-const mappingDescription = "croc relay"
+const mappingDescription = "akesi relay"
+
+// legacyMappingDescription labels forwards created by croc builds, which
+// cleanup also removes.
+const legacyMappingDescription = "croc relay"
 
 // upnpSearches find IGD connection services, in order of preference.
 var upnpSearches = []func(context.Context) ([]igdClient, error){

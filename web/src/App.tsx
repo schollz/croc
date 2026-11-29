@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import crocIllustration from "./assets/croc.jpg?inline";
+import akesiIllustration from "./assets/croc.jpg?inline";
 import {
   trackTransferEvent,
   transferEvents,
@@ -136,7 +136,7 @@ const storeExpiresSeconds =
   storeMaxExpiresSeconds > 0
     ? Math.min(configuredStoreExpiresSeconds, storeMaxExpiresSeconds)
     : configuredStoreExpiresSeconds;
-const crocRepository = "https://github.com/schollz/croc";
+const akesiRepository = "https://github.com/homura-ai/akesi";
 const otherTools = [
   {
     description: "local weather, minus clutter",
@@ -254,11 +254,15 @@ function homeReviewStars(value: number) {
 const defaultSettings: TransferSettings = {
   gatewayURL:
     runtimeSettings.gatewayURL ||
+    import.meta.env.VITE_AKESI_GATEWAY_URL ||
     import.meta.env.VITE_CROC_GATEWAY_URL ||
     "/ws",
   relayAddresses:
     runtimeSettings.relayAddresses?.filter(Boolean) ||
-    import.meta.env.VITE_CROC_RELAY_ADDRESSES?.split(",")
+    (
+      import.meta.env.VITE_AKESI_RELAY_ADDRESSES ||
+      import.meta.env.VITE_CROC_RELAY_ADDRESSES
+    )?.split(",")
       .map((address) => address.trim())
       .filter(Boolean) || [
       "1.getcroc.com:9009",
@@ -268,6 +272,7 @@ const defaultSettings: TransferSettings = {
     ],
   relayPassword:
     runtimeSettings.relayPassword ||
+    import.meta.env.VITE_AKESI_RELAY_PASSWORD ||
     import.meta.env.VITE_CROC_RELAY_PASSWORD ||
     "pass123",
   storeAPI: "/api/v1/store",
@@ -524,7 +529,7 @@ function CliDownload() {
       aria-labelledby="cli-download-title"
     >
       <div>
-        <h2 id="cli-download-title">Download croc for {platformLabel}.</h2>
+        <h2 id="cli-download-title">Download akesi for {platformLabel}.</h2>
         {platform === "other" && (
           <p>Choose the latest build for your device on GitHub.</p>
         )}
@@ -552,7 +557,7 @@ function CliDownload() {
             </span>
           </a>
         ) : (
-          <span className="cli-download-primary loading" aria-label="Loading latest croc release">
+          <span className="cli-download-primary loading" aria-label="Loading latest akesi release">
             <Download aria-hidden="true" />
             <span>
               Finding latest release
@@ -593,8 +598,8 @@ function BlogTeaser() {
         <div>
           <h2 id="home-blog-title">What happens after you press Send?</h2>
           <p>
-            Notes about how croc works, commonly asked questions about croc,
-            and latest information on new updates to croc.
+            Notes about how akesi works, commonly asked questions about akesi,
+            and latest information on new updates to akesi.
           </p>
         </div>
         <a href="/blog">Read all {blogPosts.length} posts <ArrowRight /></a>
@@ -630,7 +635,7 @@ function HomeReviews() {
         <span className="home-reviews-action">read reviews</span>
       </summary>
       <div className="home-reviews-body">
-        <p>Comments from people using croc to move their files.</p>
+        <p>Comments from people using croc, the project akesi builds on, to move their files.</p>
         <ol className="home-review-list">
           {reviews.map((review, index) => (
             <li key={`${review.author.name}-${index}`}>
@@ -841,7 +846,7 @@ export function App() {
     if (!requestedReceiveValue) return;
     if (!isStoredShareValue(requestedReceiveValue) && requestedReceiveValue.length < 6) {
       setReceiveActivity("error");
-      setReceiveStatus("The croc code in this link is too short");
+      setReceiveStatus("The akesi code in this link is too short");
       return;
     }
     void startReceive();
@@ -1267,7 +1272,7 @@ export function App() {
         <div className="donation-copy">
           <Heart aria-hidden="true" />
           <p>
-            <strong>croc is free and supported by donations.</strong>{" "}
+            <strong>akesi builds on croc, which is free and supported by donations.</strong>{" "}
             <span className="donation-detail">
               If just 1% of users donate $1, it will be sustainable.
             </span>
@@ -1283,10 +1288,10 @@ export function App() {
       </aside>
 
       <header className="site-header">
-        <a className="brand-link" href="/" aria-label="Go to croc home">
+        <a className="brand-link" href="/" aria-label="Go to akesi home">
           <img
             className="brand-illustration"
-            src={crocIllustration}
+            src={akesiIllustration}
             width="408"
             height="196"
             alt="Hand-drawn green crocodile floating in blue water"
@@ -1298,7 +1303,7 @@ export function App() {
               ? "Receive files, secured end-to-end."
               : task === "ssh"
                 ? "Join a terminal, secured end-to-end."
-                : "croc: end-to-end encrypted transfers."}
+                : "akesi: end-to-end encrypted transfers."}
           </h1>
         </div>
       </header>
@@ -1465,7 +1470,7 @@ export function App() {
                 <span className="send-code-label">Use this code:</span>
                 <code
                   className={`send-code-value ${codeCopyState}`}
-                  aria-label="Croc code"
+                  aria-label="Akesi code"
                 >
                   {sendCode}
                 </code>
@@ -1673,7 +1678,7 @@ export function App() {
               <h2>Receive</h2>
               {!receiveOnly && (
                 <p>
-                  Enter a croc code or encrypted stored link. Review before saving
+                  Enter an akesi code or encrypted stored link. Review before saving
                   or displaying.
                 </p>
               )}
@@ -1683,7 +1688,7 @@ export function App() {
           {!receiveOnly && (
             <>
               <label className="field-label" htmlFor="receive-code">
-                Croc code or stored link
+                Akesi code or stored link
               </label>
               <input
                 id="receive-code"
@@ -1972,7 +1977,7 @@ export function App() {
           </span>
           <span aria-hidden="true">·</span>
           <a
-            href={crocRepository}
+            href={akesiRepository}
             target="_blank"
             rel="noopener noreferrer"
           >

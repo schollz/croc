@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || windows || darwin || freebsd || openbsd)
 
 package tailcattransport
 
@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/schollz/croc/v11/internal/tailcat"
+	"github.com/homura-ai/akesi/internal/tailcat"
 	go4mem "go4.org/mem"
 	"tailscale.com/types/key"
 )

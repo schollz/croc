@@ -1,4 +1,4 @@
-// Package store implements croc's anonymous, encrypted, download-limited
+// Package store implements akesi's anonymous, encrypted, download-limited
 // temporary storage service. It stores only ciphertext and capability verifiers.
 package store
 
@@ -24,9 +24,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/schollz/croc/v11/src/diskusage"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/storecrypto"
+	"github.com/homura-ai/akesi/src/diskusage"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/storecrypto"
 )
 
 const (

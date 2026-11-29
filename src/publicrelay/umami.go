@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	log "github.com/schollz/croc/v11/src/logger"
+	log "github.com/homura-ai/akesi/src/logger"
 )
 
 const (
@@ -199,7 +199,7 @@ func (r *UmamiReporter) send(event umamiEvent) {
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) croc-relay/"+r.version)
+	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) akesi-relay/"+r.version)
 
 	response, err := r.client.Do(request)
 	if err != nil {

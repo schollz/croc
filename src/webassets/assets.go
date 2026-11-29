@@ -1,5 +1,5 @@
-// Package webassets contains the production croc web client embedded into the
-// standalone croc-web binary.
+// Package webassets contains the production akesi web client embedded into the
+// standalone akesi-web binary.
 package webassets
 
 import (

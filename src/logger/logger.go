@@ -1,6 +1,6 @@
-// Package logger provides the process-wide logging API used by croc.
+// Package logger provides the process-wide logging API used by akesi.
 //
-// It preserves croc's established logging API while keeping the configured
+// It preserves akesi's established logging API while keeping the configured
 // level in an atomic value, so clients and relay servers may adjust logging
 // without racing concurrent log calls.
 package logger

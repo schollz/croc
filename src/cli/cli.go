@@ -14,18 +14,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/croc"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/publicrelay"
-	"github.com/schollz/croc/v11/src/storeclient"
-	"github.com/schollz/croc/v11/src/tcp"
-	"github.com/schollz/croc/v11/src/termui"
-	"github.com/schollz/croc/v11/src/utils"
-	buildversion "github.com/schollz/croc/v11/src/version"
+	"github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/akesi"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/comm"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/models"
+	"github.com/homura-ai/akesi/src/publicrelay"
+	"github.com/homura-ai/akesi/src/storeclient"
+	"github.com/homura-ai/akesi/src/tcp"
+	"github.com/homura-ai/akesi/src/termui"
+	"github.com/homura-ai/akesi/src/utils"
+	buildversion "github.com/homura-ai/akesi/src/version"
 	"github.com/schollz/pake/v3"
 )
 
@@ -38,7 +38,7 @@ func Run() (err error) {
 }
 
 // RunContext runs the command line program and propagates cancellation to
-// context-aware commands such as croc ssh.
+// context-aware commands such as akesi ssh.
 func RunContext(ctx context.Context) (err error) {
 	// use all of the processors
 	runtime.GOMAXPROCS(runtime.NumCPU())
@@ -52,56 +52,56 @@ func RunContext(ctx context.Context) (err error) {
 
 func newApp() *cli.App {
 	app := cli.NewApp()
-	app.Name = "croc"
+	app.Name = "akesi"
 	app.Version = Version
 	app.Compiled = time.Now()
 	app.Usage = "securely transfer files or share a terminal"
-	app.UsageText = `croc [GLOBAL OPTIONS] [COMMAND] [COMMAND OPTIONS] [filename(s) or folder]
+	app.UsageText = `akesi [GLOBAL OPTIONS] [COMMAND] [COMMAND OPTIONS] [filename(s) or folder]
 
    USAGE EXAMPLES:
    Send a file:
-      croc send file.txt
+      akesi send file.txt
 
       -git to respect your .gitignore
    Send multiple files:
-      croc send file1.txt file2.txt file3.txt
+      akesi send file1.txt file2.txt file3.txt
     or
-      croc send *.jpg
+      akesi send *.jpg
 
    Send everything in a folder:
-      croc send example-folder-name
+      akesi send example-folder-name
 
    Send a file with a custom code:
-      croc send --code secret-code file.txt
+      akesi send --code secret-code file.txt
 
    Receive a file using code:
-      croc secret-code
+      akesi secret-code
 
    Store files for later download:
-      croc store --downloads 3 --expiration 3d file.txt
+      akesi store --downloads 3 --expiration 3d file.txt
 
    Share a terminal:
-      croc ssh
+      akesi ssh
 
    Join a shared terminal:
-      CROC_SECRET=six-word-invitation croc ssh`
+      AKESI_SECRET=six-word-invitation akesi ssh`
 	app.Commands = []*cli.Command{
 		{
 			Name:        "cleanup-ports",
-			Usage:       "remove stale unlimited router port forwards created by croc on this computer",
+			Usage:       "remove stale unlimited router port forwards created by akesi on this computer",
 			Description: "run after a crash; keeps unrelated forwarding rules and ports that are still in use",
-			HelpName:    "croc cleanup-ports",
+			HelpName:    "akesi cleanup-ports",
 			Action:      cleanupPorts,
 		},
 		{
 			Name:        "send",
-			Usage:       "send file(s), or folder (see options with croc send -h)",
+			Usage:       "send file(s), or folder (see options with akesi send -h)",
 			Description: "send file(s), or folder",
 			ArgsUsage:   "[filename(s) or folder]",
 			Flags: append([]cli.Flag{
 				&cli.BoolFlag{Name: "zip", Usage: "zip folder before sending"},
 				&cli.StringFlag{Name: "code", Aliases: []string{"c"}, Usage: "codephrase used to connect to relay (at least 6 characters)"},
-				&cli.StringFlag{Name: "transport", Value: string(croc.TransportAuto), Usage: "sender file data transport (auto, derp, direct, relay)"},
+				&cli.StringFlag{Name: "transport", Value: string(akesi.TransportAuto), Usage: "sender file data transport (auto, derp, direct, relay)"},
 				&cli.StringFlag{Name: "direct-threshold", Usage: "smallest transfer that --transport auto sends directly, e.g. 0, 16MiB (default 128MiB)"},
 				&cli.BoolFlag{Name: "address-words", Usage: "keep the original secret and use spoken words for the hosted address (direct mode)"},
 				&cli.StringFlag{Name: "hash", Value: "xxhash", Usage: "hash algorithm (xxhash, imohash, md5, highway)"},
@@ -118,7 +118,7 @@ func newApp() *cli.App {
 				&cli.StringFlag{Name: "connect", Value: "", Usage: "add a http proxy", EnvVars: []string{"HTTP_PROXY"}},
 				&cli.BoolFlag{Name: "store", Usage: "upload encrypted files for a finite lifetime or a limited number of verified downloads"},
 			}, storedUploadFlags("store-")...),
-			HelpName: "croc send",
+			HelpName: "akesi send",
 			Action:   send,
 		},
 		{
@@ -132,7 +132,7 @@ func newApp() *cli.App {
 
 				&cli.BoolFlag{Name: "qrcode", Aliases: []string{"qr"}, Usage: "show the web receive URL as a qrcode"},
 			),
-			HelpName: "croc store",
+			HelpName: "akesi store",
 			Action:   send,
 		},
 		{
@@ -148,41 +148,41 @@ func newApp() *cli.App {
 				&cli.StringFlag{Name: "transport", Value: "auto", Usage: "guest transport (auto, tailcat, relay)"},
 				&cli.StringFlag{Name: "dir", Value: ".", Usage: "working directory for a hosted shell"},
 			},
-			HelpName: "croc ssh",
+			HelpName: "akesi ssh",
 			Action:   sshSession,
 		},
 		{
 			Name:        "update",
 			Aliases:     []string{"upgrade"},
-			Usage:       "check for and safely install a newer croc release",
+			Usage:       "check for and safely install a newer akesi release",
 			Description: "self-update official standalone installs; show package-manager guidance for other installs",
 			Flags: []cli.Flag{
 				&cli.BoolFlag{Name: "check", Usage: "check for a newer release without installing it"},
 				&cli.BoolFlag{Name: "yes", Usage: "install without prompting when self-update is safe"},
 				&cli.BoolFlag{Name: "register-installer", Hidden: true},
 			},
-			HelpName: "croc update",
+			HelpName: "akesi update",
 			Action:   updateCommand,
 		},
 		{
 			Name:        "relay",
 			Usage:       "start your own relay (optional)",
 			Description: "start relay",
-			HelpName:    "croc relay",
+			HelpName:    "akesi relay",
 			Action:      relay,
 			Flags: []cli.Flag{
 				&cli.StringFlag{Name: "host", Usage: "host of the relay"},
-				&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013", Usage: "ports of the relay", EnvVars: []string{"CROC_PORTS"}},
-				&cli.IntFlag{Name: "port", Value: 9009, Usage: "base port for the relay", EnvVars: []string{"CROC_PORT"}},
+				&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013", Usage: "ports of the relay", EnvVars: []string{"AKESI_PORTS", "CROC_PORTS"}},
+				&cli.IntFlag{Name: "port", Value: 9009, Usage: "base port for the relay", EnvVars: []string{"AKESI_PORT", "CROC_PORT"}},
 				&cli.IntFlag{Name: "transfers", Value: 5, Usage: "number of ports to use for relay"},
-				&cli.IntFlag{Name: "max-rooms-open", Value: tcp.DEFAULT_MAX_ROOMS_OPEN, Usage: "maximum waiting rooms per relay port", EnvVars: []string{"CROC_MAX_ROOMS_OPEN"}},
-				&cli.IntFlag{Name: "max-pending-handshakes", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES, Usage: "maximum incomplete handshakes per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES"}},
-				&cli.IntFlag{Name: "max-pending-handshakes-per-source", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES_PER_SOURCE, Usage: "maximum incomplete handshakes per source IP per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE"}},
-				&cli.DurationFlag{Name: "first-message-timeout", Value: tcp.DEFAULT_FIRST_MESSAGE_TIMEOUT, Usage: "maximum time from accepting a connection to its first complete protocol message", EnvVars: []string{"CROC_FIRST_MESSAGE_TIMEOUT"}},
-				&cli.DurationFlag{Name: "handshake-timeout", Value: tcp.DEFAULT_HANDSHAKE_TIMEOUT, Usage: "maximum time for an initial relay handshake", EnvVars: []string{"CROC_HANDSHAKE_TIMEOUT"}},
-				&cli.IntFlag{Name: "source-join-limit", Value: tcp.DEFAULT_SOURCE_JOIN_LIMIT, Usage: "maximum room joins per source IP in the admission window", EnvVars: []string{"CROC_SOURCE_JOIN_LIMIT"}},
-				&cli.IntFlag{Name: "room-join-limit", Value: tcp.DEFAULT_ROOM_JOIN_LIMIT, Usage: "maximum joins per room in the admission window", EnvVars: []string{"CROC_ROOM_JOIN_LIMIT"}},
-				&cli.DurationFlag{Name: "join-limit-window", Value: tcp.DEFAULT_JOIN_LIMIT_WINDOW, Usage: "sliding window for relay admission limits", EnvVars: []string{"CROC_JOIN_LIMIT_WINDOW"}},
+				&cli.IntFlag{Name: "max-rooms-open", Value: tcp.DEFAULT_MAX_ROOMS_OPEN, Usage: "maximum waiting rooms per relay port", EnvVars: []string{"AKESI_MAX_ROOMS_OPEN", "CROC_MAX_ROOMS_OPEN"}},
+				&cli.IntFlag{Name: "max-pending-handshakes", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES, Usage: "maximum incomplete handshakes per relay port", EnvVars: []string{"AKESI_MAX_PENDING_HANDSHAKES", "CROC_MAX_PENDING_HANDSHAKES"}},
+				&cli.IntFlag{Name: "max-pending-handshakes-per-source", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES_PER_SOURCE, Usage: "maximum incomplete handshakes per source IP per relay port", EnvVars: []string{"AKESI_MAX_PENDING_HANDSHAKES_PER_SOURCE", "CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE"}},
+				&cli.DurationFlag{Name: "first-message-timeout", Value: tcp.DEFAULT_FIRST_MESSAGE_TIMEOUT, Usage: "maximum time from accepting a connection to its first complete protocol message", EnvVars: []string{"AKESI_FIRST_MESSAGE_TIMEOUT", "CROC_FIRST_MESSAGE_TIMEOUT"}},
+				&cli.DurationFlag{Name: "handshake-timeout", Value: tcp.DEFAULT_HANDSHAKE_TIMEOUT, Usage: "maximum time for an initial relay handshake", EnvVars: []string{"AKESI_HANDSHAKE_TIMEOUT", "CROC_HANDSHAKE_TIMEOUT"}},
+				&cli.IntFlag{Name: "source-join-limit", Value: tcp.DEFAULT_SOURCE_JOIN_LIMIT, Usage: "maximum room joins per source IP in the admission window", EnvVars: []string{"AKESI_SOURCE_JOIN_LIMIT", "CROC_SOURCE_JOIN_LIMIT"}},
+				&cli.IntFlag{Name: "room-join-limit", Value: tcp.DEFAULT_ROOM_JOIN_LIMIT, Usage: "maximum joins per room in the admission window", EnvVars: []string{"AKESI_ROOM_JOIN_LIMIT", "CROC_ROOM_JOIN_LIMIT"}},
+				&cli.DurationFlag{Name: "join-limit-window", Value: tcp.DEFAULT_JOIN_LIMIT_WINDOW, Usage: "sliding window for relay admission limits", EnvVars: []string{"AKESI_JOIN_LIMIT_WINDOW", "CROC_JOIN_LIMIT_WINDOW"}},
 			},
 		},
 		{
@@ -220,11 +220,11 @@ func newApp() *cli.App {
 		&cli.StringFlag{Name: "multicast", Value: "239.255.255.250", Usage: "multicast address to use for local discovery"},
 		&cli.StringFlag{Name: "curve", Value: "p256", Usage: "choose an encryption curve (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
-		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
-		&cli.StringFlag{Name: "stun", Usage: "comma-separated STUN servers for direct WebRTC transfers with browsers, or none", EnvVars: []string{"CROC_STUN"}},
-		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"CROC_RELAY6"}},
+		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"AKESI_RELAY", "CROC_RELAY"}},
+		&cli.StringFlag{Name: "stun", Usage: "comma-separated STUN servers for direct WebRTC transfers with browsers, or none", EnvVars: []string{"AKESI_STUN", "CROC_STUN"}},
+		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"AKESI_RELAY6", "CROC_RELAY6"}},
 		&cli.StringFlag{Name: "out", Value: ".", Usage: "specify an output folder to receive the file"},
-		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"CROC_PASS"}},
+		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"AKESI_PASS", "CROC_PASS"}},
 		&cli.StringFlag{Name: "socks5", Value: "", Usage: "SOCKS5 proxy address (relay DNS is resolved by the proxy)", EnvVars: []string{"SOCKS5_PROXY"}},
 		&cli.StringFlag{Name: "connect", Value: "", Usage: "add a http proxy", EnvVars: []string{"HTTP_PROXY"}},
 		&cli.StringFlag{Name: "throttleUpload", Value: "", Usage: "throttle the upload speed e.g. 500k"},
@@ -234,7 +234,7 @@ func newApp() *cli.App {
 	app.HideVersion = false
 	app.Action = func(c *cli.Context) error {
 		if c.Args().First() == "serve" {
-			return errors.New("the web server has moved to the standalone croc-web binary")
+			return errors.New("the web server has moved to the standalone akesi-web binary")
 		}
 		if c.IsSet("revoke") {
 			comm.Socks5Proxy = c.String("socks5")
@@ -275,11 +275,11 @@ Do you wish to continue to DISABLE the classic mode? (y/N) `, colorEnabled))
 				if choice == "y" || choice == "yes" {
 					os.Remove(classicFile)
 					fmt.Print("\nClassic mode DISABLED.\n\n")
-					fmt.Print(`To send and receive, export the CROC_SECRET variable with the code phrase:
+					fmt.Print(`To send and receive, export the AKESI_SECRET variable with the code phrase:
 
-  Send:    CROC_SECRET=*** croc send file.txt
+  Send:    AKESI_SECRET=*** akesi send file.txt
 
-  Receive: CROC_SECRET=*** croc` + "\n\n")
+  Receive: AKESI_SECRET=*** akesi` + "\n\n")
 				} else {
 					fmt.Print("\nClassic mode ENABLED.\n")
 
@@ -306,9 +306,9 @@ Do you wish to continue to enable the classic mode? (y/N) `, colorEnabled))
 					os.WriteFile(classicFile, []byte("enabled"), 0o644)
 					fmt.Print(`To send and receive, use the code phrase:
 
-  Send:    croc send --code *** file.txt
+  Send:    akesi send --code *** file.txt
 
-  Receive: croc ***` + "\n\n")
+  Receive: akesi ***` + "\n\n")
 				} else {
 					fmt.Print("\nClassic mode DISABLED.\n")
 				}
@@ -326,7 +326,7 @@ Do you wish to continue to enable the classic mode? (y/N) `, colorEnabled))
 			promptMessage := fmt.Sprintf("Did you mean to send %s? (Y/n) ", strings.Join(fnames, ", "))
 			choice, errInput := utils.GetInputContext(c.Context, promptMessage)
 			if errInput != nil {
-				return fmt.Errorf("could not read confirmation (use 'croc send' to send without one): %w", errInput)
+				return fmt.Errorf("could not read confirmation (use 'akesi send' to send without one): %w", errInput)
 			}
 			choice = strings.ToLower(choice)
 			if choice == "" || choice == "y" || choice == "yes" {
@@ -411,7 +411,7 @@ func resolveSendSharedSecret(sharedSecret, envSecret string) string {
 	return sharedSecret
 }
 
-func usesPublicRelay(c *cli.Context, options croc.Options) bool {
+func usesPublicRelay(c *cli.Context, options akesi.Options) bool {
 	return !c.IsSet("relay") &&
 		!c.IsSet("relay6") &&
 		!options.OnlyLocal &&
@@ -420,7 +420,7 @@ func usesPublicRelay(c *cli.Context, options croc.Options) bool {
 		options.RelayAddress6 == models.DEFAULT_RELAY6
 }
 
-func assignPublicRelay(options *croc.Options, relayIndex int) error {
+func assignPublicRelay(options *akesi.Options, relayIndex int) error {
 	relays := publicrelay.Relays()
 	if relayIndex < 0 || relayIndex >= len(relays) {
 		return codephrase.ErrInvalidRelayIndex
@@ -432,7 +432,7 @@ func assignPublicRelay(options *croc.Options, relayIndex int) error {
 	return nil
 }
 
-func assignPublicRelayForCode(options *croc.Options) error {
+func assignPublicRelayForCode(options *akesi.Options) error {
 	relays := publicrelay.Relays()
 	// A sender-hosted address suffix must not change the relay, so a receiver
 	// that cannot reach the sender's own relay meets it on the same one.
@@ -507,7 +507,7 @@ func clearBestPublicRelay() {
 }
 
 func clearBestPublicRelayOnSendError(generatedPublicCode bool, err error) {
-	if generatedPublicCode && errors.Is(err, croc.ErrRelayConnection) {
+	if generatedPublicCode && errors.Is(err, akesi.ErrRelayConnection) {
 		clearBestPublicRelay()
 	}
 }
@@ -540,7 +540,7 @@ func shouldExitForUnixSendCode(goos string, codeFlagSet, classicInsecureMode boo
 	return goos != "windows" && codeFlagSet && !classicInsecureMode && envSecret == ""
 }
 
-func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
+func applyRememberedSendOptions(c *cli.Context, options *akesi.Options, remembered akesi.Options) {
 	// Update anything that isn't explicitly set.
 	if !c.IsSet("no-local") {
 		options.DisableLocal = remembered.DisableLocal
@@ -594,10 +594,10 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	}
 }
 
-const tailcatRelayFallbackWarning = "Tailcat is unavailable in this build; using the croc relay instead."
+const tailcatRelayFallbackWarning = "Tailcat is unavailable in this build; using the akesi relay instead."
 
-func resolveSendTransport(options *croc.Options) (downgraded bool, err error) {
-	options.Transport, downgraded, err = croc.ResolveTransportMode(string(options.Transport))
+func resolveSendTransport(options *akesi.Options) (downgraded bool, err error) {
+	options.Transport, downgraded, err = akesi.ResolveTransportMode(string(options.Transport))
 	return downgraded, err
 }
 
@@ -628,7 +628,7 @@ func send(c *cli.Context) (err error) {
 	setDebugLevel(c)
 	comm.Socks5Proxy = c.String("socks5")
 	comm.HttpProxy = c.String("connect")
-	transport, err := croc.ParseTransportMode(c.String("transport"))
+	transport, err := akesi.ParseTransportMode(c.String("transport"))
 	if err != nil {
 		return err
 	}
@@ -641,7 +641,7 @@ func send(c *cli.Context) (err error) {
 		directThreshold = &threshold
 	}
 	stored := c.Bool("store") || (c.Command != nil && c.Command.Name == "store")
-	if stored && transport != croc.TransportAuto {
+	if stored && transport != akesi.TransportAuto {
 		return errors.New("--transport must be auto for stored transfers")
 	}
 	if stored {
@@ -676,7 +676,7 @@ func send(c *cli.Context) (err error) {
 		ports[i] = strconv.Itoa(portParam + i)
 	}
 
-	crocOptions := croc.Options{
+	akesiOptions := akesi.Options{
 		SharedSecret:         c.String("code"),
 		IsSender:             true,
 		STUNServers:          stunServers(c),
@@ -712,41 +712,41 @@ func send(c *cli.Context) (err error) {
 		AutoTailcatThreshold: directThreshold,
 		HostedAddressWords:   c.Bool("address-words"),
 	}
-	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
-		crocOptions.RelayAddress6 = ""
-	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
-		crocOptions.RelayAddress = ""
+	if akesiOptions.RelayAddress != models.DEFAULT_RELAY {
+		akesiOptions.RelayAddress6 = ""
+	} else if akesiOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
+		akesiOptions.RelayAddress = ""
 	}
 	b, errOpen := os.ReadFile(getSendConfigFile(false))
 	if errOpen == nil && !c.Bool("remember") {
-		var rememberedOptions croc.Options
+		var rememberedOptions akesi.Options
 		err = json.Unmarshal(b, &rememberedOptions)
 		if err != nil {
 			log.Error(err)
 			return
 		}
-		applyRememberedSendOptions(c, &crocOptions, rememberedOptions)
+		applyRememberedSendOptions(c, &akesiOptions, rememberedOptions)
 	}
 	// Check after remembered options are merged: a remembered relay or derp
 	// transport would otherwise silently ignore an explicit threshold.
-	if c.IsSet("direct-threshold") && crocOptions.Transport != croc.TransportAuto {
+	if c.IsSet("direct-threshold") && akesiOptions.Transport != akesi.TransportAuto {
 		return errors.New("--direct-threshold only applies to --transport auto")
 	}
-	if c.IsSet("address-words") && crocOptions.Transport != croc.TransportDirect {
+	if c.IsSet("address-words") && akesiOptions.Transport != akesi.TransportDirect {
 		return errors.New("--address-words only applies to --transport direct")
 	}
-	if crocOptions.OnlyLocal && crocOptions.Transport != croc.TransportAuto {
+	if akesiOptions.OnlyLocal && akesiOptions.Transport != akesi.TransportAuto {
 		return errors.New("--transport must be auto for local-only transfers")
 	}
-	downgradedTransport, err := resolveSendTransport(&crocOptions)
+	downgradedTransport, err := resolveSendTransport(&akesiOptions)
 	if err != nil {
 		return err
 	}
-	if crocOptions.ShowQrCode && (crocOptions.Transport == croc.TransportDERP || crocOptions.Transport == croc.TransportDirect) {
-		return fmt.Errorf("--transport %s cannot be combined with --qrcode", crocOptions.Transport)
+	if akesiOptions.ShowQrCode && (akesiOptions.Transport == akesi.TransportDERP || akesiOptions.Transport == akesi.TransportDirect) {
+		return fmt.Errorf("--transport %s cannot be combined with --qrcode", akesiOptions.Transport)
 	}
-	writeTailcatRelayFallbackWarning(os.Stderr, crocOptions.Quiet, downgradedTransport)
-	publicRelayMode := usesPublicRelay(c, crocOptions)
+	writeTailcatRelayFallbackWarning(os.Stderr, akesiOptions.Quiet, downgradedTransport)
+	publicRelayMode := usesPublicRelay(c, akesiOptions)
 
 	var fnames []string
 	stdinIsPipe := false
@@ -783,66 +783,66 @@ func send(c *cli.Context) (err error) {
 		fnames = c.Args().Slice()
 	}
 	if len(fnames) == 0 {
-		return errors.New("must specify file: croc send [filename(s) or folder]")
+		return errors.New("must specify file: akesi send [filename(s) or folder]")
 	}
 
 	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
-	envSecret := os.Getenv("CROC_SECRET")
-	crocOptions.SharedSecret = resolveSendSharedSecret(crocOptions.SharedSecret, envSecret)
+	envSecret := utils.Getenv("AKESI_SECRET")
+	akesiOptions.SharedSecret = resolveSendSharedSecret(akesiOptions.SharedSecret, envSecret)
 	if shouldExitForUnixSendCode(runtime.GOOS, c.IsSet("code"), classicInsecureMode, envSecret) {
 		fmt.Printf(`On UNIX systems, to send with a custom code phrase,
-you need to set the environmental variable CROC_SECRET:
+you need to set the environmental variable AKESI_SECRET:
 
-  CROC_SECRET=**** croc send file.txt
+  AKESI_SECRET=**** akesi send file.txt
 
 Or you can have the code phrase automatically generated:
 
-  croc send file.txt
+  akesi send file.txt
 
-Or you can go back to the classic croc behavior by enabling classic mode:
+Or you can go back to the classic akesi behavior by enabling classic mode:
 
-  croc --classic
+  akesi --classic
 
 `)
 		os.Exit(0)
 	}
 
-	generatedPublicCode := len(crocOptions.SharedSecret) == 0 && publicRelayMode
-	if len(crocOptions.SharedSecret) == 0 {
+	generatedPublicCode := len(akesiOptions.SharedSecret) == 0 && publicRelayMode
+	if len(akesiOptions.SharedSecret) == 0 {
 		if publicRelayMode {
 			var relayIndex int
 			relayIndex, err = selectPublicRelay(c.Context, tcp.MeasureServerLatencyContext)
 			if err != nil {
 				return err
 			}
-			crocOptions.SharedSecret, err = codephrase.GenerateForRelay(relayIndex, len(publicrelay.Relays()))
+			akesiOptions.SharedSecret, err = codephrase.GenerateForRelay(relayIndex, len(publicrelay.Relays()))
 			if err == nil {
-				err = assignPublicRelay(&crocOptions, relayIndex)
+				err = assignPublicRelay(&akesiOptions, relayIndex)
 			}
 		} else {
-			crocOptions.SharedSecret, err = codephrase.Generate()
+			akesiOptions.SharedSecret, err = codephrase.Generate()
 		}
 		if err != nil {
 			return fmt.Errorf("could not generate code phrase: %w", err)
 		}
 	} else if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+		if err = assignPublicRelayForCode(&akesiOptions); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
 	}
-	minimalFileInfos, emptyFoldersToTransfer, totalNumberFolders, err := croc.GetFilesInfoWithExactExclusionsContext(c.Context, fnames, crocOptions.ZipFolder, crocOptions.GitIgnore, crocOptions.Exclude, crocOptions.ExcludeFile)
+	minimalFileInfos, emptyFoldersToTransfer, totalNumberFolders, err := akesi.GetFilesInfoWithExactExclusionsContext(c.Context, fnames, akesiOptions.ZipFolder, akesiOptions.GitIgnore, akesiOptions.Exclude, akesiOptions.ExcludeFile)
 	if err != nil {
 		return
 	}
-	if len(crocOptions.Exclude) > 0 {
-		minimalFileInfosInclude := []croc.FileInfo{}
-		emptyFoldersToTransferInclude := []croc.FileInfo{}
+	if len(akesiOptions.Exclude) > 0 {
+		minimalFileInfosInclude := []akesi.FileInfo{}
+		emptyFoldersToTransferInclude := []akesi.FileInfo{}
 		for _, f := range minimalFileInfos {
 			if err = c.Context.Err(); err != nil {
 				return err
 			}
 			exclude := false
-			for _, exclusion := range crocOptions.Exclude {
+			for _, exclusion := range akesiOptions.Exclude {
 				if strings.Contains(path.Join(strings.ToLower(f.FolderRemote), strings.ToLower(f.Name)), exclusion) {
 					exclude = true
 					break
@@ -857,7 +857,7 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 				return err
 			}
 			exclude := false
-			for _, exclusion := range crocOptions.Exclude {
+			for _, exclusion := range akesiOptions.Exclude {
 				if strings.Contains(path.Join(strings.ToLower(f.FolderRemote), strings.ToLower(f.Name)), exclusion) {
 					exclude = true
 					break
@@ -880,13 +880,13 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 		emptyFoldersToTransfer = emptyFoldersToTransferInclude
 	}
 
-	cr, err := croc.NewCtx(c.Context, crocOptions)
+	cr, err := akesi.NewCtx(c.Context, akesiOptions)
 	if err != nil {
 		return
 	}
 
 	// save the config
-	saveConfig(c, crocOptions)
+	saveConfig(c, akesiOptions)
 	err = cr.Send(minimalFileInfos, emptyFoldersToTransfer, totalNumberFolders)
 	clearBestPublicRelayOnSendError(generatedPublicCode, err)
 	return
@@ -977,26 +977,26 @@ func writePrivateConfigFile(name string, data []byte) (err error) {
 	return err
 }
 
-func saveConfig(c *cli.Context, crocOptions croc.Options) {
+func saveConfig(c *cli.Context, akesiOptions akesi.Options) {
 	if c.Bool("remember") {
 		configFile := getSendConfigFile(true)
 		log.Debug("saving config file")
 		var bConfig []byte
 		// if the code wasn't set, don't save it
 		if c.String("code") == "" {
-			crocOptions.SharedSecret = ""
+			akesiOptions.SharedSecret = ""
 		}
 		if c.String("relay") != models.DEFAULT_RELAY {
-			crocOptions.RelayAddress = "non-default: " + c.String("relay")
+			akesiOptions.RelayAddress = "non-default: " + c.String("relay")
 		} else {
-			crocOptions.RelayAddress = "default"
+			akesiOptions.RelayAddress = "default"
 		}
 		if c.String("relay6") != models.DEFAULT_RELAY6 {
-			crocOptions.RelayAddress6 = "non-default: " + c.String("relay6")
+			akesiOptions.RelayAddress6 = "non-default: " + c.String("relay6")
 		} else {
-			crocOptions.RelayAddress6 = "default"
+			akesiOptions.RelayAddress6 = "default"
 		}
-		bConfig, err := json.MarshalIndent(crocOptions, "", "    ")
+		bConfig, err := json.MarshalIndent(akesiOptions, "", "    ")
 		if err != nil {
 			log.Error(err)
 			return
@@ -1016,11 +1016,11 @@ func receive(c *cli.Context) (err error) {
 
 	comm.Socks5Proxy = c.String("socks5")
 	comm.HttpProxy = c.String("connect")
-	if storedToken := strings.TrimSpace(os.Getenv("CROC_STORE_TOKEN")); storedToken != "" {
+	if storedToken := strings.TrimSpace(utils.Getenv("AKESI_STORE_TOKEN")); storedToken != "" {
 		setDebugLevel(c)
 		return receiveStored(c, storedToken)
 	}
-	crocOptions := croc.Options{
+	akesiOptions := akesi.Options{
 		SharedSecret:      c.String("code"),
 		IsSender:          false,
 		STUNServers:       stunServers(c),
@@ -1041,40 +1041,40 @@ func receive(c *cli.Context) (err error) {
 		Quiet:             c.Bool("quiet"),
 		DisableClipboard:  c.Bool("disable-clipboard"),
 		ExtendedClipboard: c.Bool("extended-clipboard"),
-		Transport:         croc.TransportAuto,
+		Transport:         akesi.TransportAuto,
 	}
-	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
-		crocOptions.RelayAddress6 = ""
-	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
-		crocOptions.RelayAddress = ""
+	if akesiOptions.RelayAddress != models.DEFAULT_RELAY {
+		akesiOptions.RelayAddress6 = ""
+	} else if akesiOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
+		akesiOptions.RelayAddress = ""
 	}
 
 	switch c.Args().Len() {
 	case 1:
-		crocOptions.SharedSecret = c.Args().First()
+		akesiOptions.SharedSecret = c.Args().First()
 	case 3:
 		fallthrough
 	case 4:
 		var phrase []string
 		phrase = append(phrase, c.Args().First())
 		phrase = append(phrase, c.Args().Tail()...)
-		crocOptions.SharedSecret = strings.Join(phrase, "-")
+		akesiOptions.SharedSecret = strings.Join(phrase, "-")
 	}
-	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
+	if storeclient.IsStoredValue(akesiOptions.SharedSecret) {
 		setDebugLevel(c)
 		if runtime.GOOS != "windows" && !utils.Exists(getClassicConfigFile(true)) {
 			fmt.Print(`For security, stored-transfer links are not accepted as command-line
 arguments on UNIX systems because their decryption key would be visible in
 the process list.
 
-Run croc with no argument and paste the link at the prompt, or use:
+Run akesi with no argument and paste the link at the prompt, or use:
 
-  CROC_STORE_TOKEN='croc-store-v1....' croc
+  AKESI_STORE_TOKEN='croc-store-v1....' akesi
 
 `)
 			return nil
 		}
-		return receiveStored(c, crocOptions.SharedSecret)
+		return receiveStored(c, akesiOptions.SharedSecret)
 	}
 
 	// load options here
@@ -1087,7 +1087,7 @@ Run croc with no argument and paste the link at the prompt, or use:
 	}
 	b, errOpen := os.ReadFile(configFile)
 	if errOpen == nil && !doRemember {
-		var rememberedOptions croc.Options
+		var rememberedOptions akesi.Options
 		err = json.Unmarshal(b, &rememberedOptions)
 		if err != nil {
 			log.Error(err)
@@ -1095,62 +1095,62 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 		// update anything that isn't explicitly Globally set
 		if !c.IsSet("yes") {
-			crocOptions.NoPrompt = rememberedOptions.NoPrompt
+			akesiOptions.NoPrompt = rememberedOptions.NoPrompt
 		}
-		if crocOptions.SharedSecret == "" {
-			crocOptions.SharedSecret = rememberedOptions.SharedSecret
+		if akesiOptions.SharedSecret == "" {
+			akesiOptions.SharedSecret = rememberedOptions.SharedSecret
 		}
 		if !c.IsSet("pass") && rememberedOptions.RelayPassword != "" {
-			crocOptions.RelayPassword = rememberedOptions.RelayPassword
+			akesiOptions.RelayPassword = rememberedOptions.RelayPassword
 		}
 		if !c.IsSet("overwrite") {
-			crocOptions.Overwrite = rememberedOptions.Overwrite
+			akesiOptions.Overwrite = rememberedOptions.Overwrite
 		}
 		if !c.IsSet("rename") {
-			crocOptions.Rename = rememberedOptions.Rename
+			akesiOptions.Rename = rememberedOptions.Rename
 		}
 		if !c.IsSet("curve") && rememberedOptions.Curve != "" {
-			crocOptions.Curve = rememberedOptions.Curve
+			akesiOptions.Curve = rememberedOptions.Curve
 		}
 		if !c.IsSet("local") {
-			crocOptions.OnlyLocal = rememberedOptions.OnlyLocal
+			akesiOptions.OnlyLocal = rememberedOptions.OnlyLocal
 		}
 		if !c.IsSet("relay") && strings.HasPrefix(rememberedOptions.RelayAddress, "non-default:") {
 			var rememberedAddr = strings.TrimPrefix(rememberedOptions.RelayAddress, "non-default:")
 			rememberedAddr = strings.TrimSpace(rememberedAddr)
-			crocOptions.RelayAddress = rememberedAddr
+			akesiOptions.RelayAddress = rememberedAddr
 		}
 		if !c.IsSet("relay6") && strings.HasPrefix(rememberedOptions.RelayAddress6, "non-default:") {
 			var rememberedAddr = strings.TrimPrefix(rememberedOptions.RelayAddress6, "non-default:")
 			rememberedAddr = strings.TrimSpace(rememberedAddr)
-			crocOptions.RelayAddress6 = rememberedAddr
+			akesiOptions.RelayAddress6 = rememberedAddr
 		}
 	}
-	publicRelayMode := usesPublicRelay(c, crocOptions)
+	publicRelayMode := usesPublicRelay(c, akesiOptions)
 
 	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
-	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if !(runtime.GOOS == "windows") && crocOptions.SharedSecret != "" && !classicInsecureMode {
-		commandLineSecret := crocOptions.SharedSecret
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-		if crocOptions.SharedSecret == "" {
+	if akesiOptions.SharedSecret == "" && utils.Getenv("AKESI_SECRET") != "" {
+		akesiOptions.SharedSecret = utils.Getenv("AKESI_SECRET")
+	} else if !(runtime.GOOS == "windows") && akesiOptions.SharedSecret != "" && !classicInsecureMode {
+		commandLineSecret := akesiOptions.SharedSecret
+		akesiOptions.SharedSecret = utils.Getenv("AKESI_SECRET")
+		if akesiOptions.SharedSecret == "" {
 			output, colorEnabled := termui.Output(os.Stdout)
 			fmt.Fprint(output, formatUnixReceiveCodeMessage(commandLineSecret, colorEnabled))
 			return nil
 		}
 	}
-	if crocOptions.SharedSecret == "" {
-		crocOptions.SharedSecret, err = utils.GetInputContext(c.Context, "Enter receive code: ")
+	if akesiOptions.SharedSecret == "" {
+		akesiOptions.SharedSecret, err = utils.GetInputContext(c.Context, "Enter receive code: ")
 		if err != nil {
 			return fmt.Errorf("could not read receive code: %w", err)
 		}
 	}
-	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
-		return receiveStored(c, crocOptions.SharedSecret)
+	if storeclient.IsStoredValue(akesiOptions.SharedSecret) {
+		return receiveStored(c, akesiOptions.SharedSecret)
 	}
 	if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+		if err = assignPublicRelayForCode(&akesiOptions); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
 	}
@@ -1160,7 +1160,7 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 	}
 
-	cr, err := croc.NewCtx(c.Context, crocOptions)
+	cr, err := akesi.NewCtx(c.Context, akesiOptions)
 	if err != nil {
 		return
 	}
@@ -1170,16 +1170,16 @@ Run croc with no argument and paste the link at the prompt, or use:
 		log.Debug("saving config file")
 		var bConfig []byte
 		if c.String("relay") != models.DEFAULT_RELAY {
-			crocOptions.RelayAddress = "non-default: " + c.String("relay")
+			akesiOptions.RelayAddress = "non-default: " + c.String("relay")
 		} else {
-			crocOptions.RelayAddress = "default"
+			akesiOptions.RelayAddress = "default"
 		}
 		if c.String("relay6") != models.DEFAULT_RELAY6 {
-			crocOptions.RelayAddress6 = "non-default: " + c.String("relay6")
+			akesiOptions.RelayAddress6 = "non-default: " + c.String("relay6")
 		} else {
-			crocOptions.RelayAddress6 = "default"
+			akesiOptions.RelayAddress6 = "default"
 		}
-		bConfig, err = json.MarshalIndent(crocOptions, "", "    ")
+		bConfig, err = json.MarshalIndent(akesiOptions, "", "    ")
 		if err != nil {
 			log.Error(err)
 			return
@@ -1197,7 +1197,7 @@ Run croc with no argument and paste the link at the prompt, or use:
 }
 
 func relay(c *cli.Context) (err error) {
-	log.Infof("starting croc relay version %v", Version)
+	log.Infof("starting akesi relay version %v", Version)
 	maxRoomsOpen := c.Int("max-rooms-open")
 	if maxRoomsOpen <= 0 {
 		return fmt.Errorf("--max-rooms-open must be positive")
@@ -1334,7 +1334,7 @@ func relay(c *cli.Context) (err error) {
 	)
 }
 
-// stunServers returns the --stun servers, or nil to use croc's defaults.
+// stunServers returns the --stun servers, or nil to use akesi's defaults.
 // "none" disables STUN.
 func stunServers(c *cli.Context) []string {
 	if !c.IsSet("stun") {

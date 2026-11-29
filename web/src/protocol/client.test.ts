@@ -21,19 +21,19 @@ import {
   prepareText,
   requirePakeVersion,
 } from "./client";
-import type { CrocSocket } from "./transport";
+import type { AkesiSocket } from "./transport";
 import type { OfferedFile, ReceiveSink } from "./types";
 
-function failingSocket(error: Error): CrocSocket {
+function failingSocket(error: Error): AkesiSocket {
   return {
     receive: () => Promise.reject(error),
-  } as unknown as CrocSocket;
+  } as unknown as AkesiSocket;
 }
 
-function neverSocket(): CrocSocket {
+function neverSocket(): AkesiSocket {
   return {
     receive: () => new Promise<Uint8Array>(() => {}),
-  } as unknown as CrocSocket;
+  } as unknown as AkesiSocket;
 }
 
 const key = new Uint8Array(32);
@@ -77,7 +77,7 @@ describe("DataReceiver failure handling", () => {
     let reject: (error: Error) => void = () => {};
     const socket = {
       receive: () => new Promise<Uint8Array>((_, r) => (reject = r)),
-    } as unknown as CrocSocket;
+    } as unknown as AkesiSocket;
     const receiver = new DataReceiver([socket], key, true);
     const pending = receiver.receive(file, sink, () => {});
     reject(new Error("relay closed mid-transfer"));
@@ -105,7 +105,7 @@ describe("DataReceiver failure handling", () => {
         .fn()
         .mockResolvedValueOnce(encrypted)
         .mockImplementation(() => new Promise<Uint8Array>(() => {})),
-    } as unknown as CrocSocket;
+    } as unknown as AkesiSocket;
     const receiver = new DataReceiver([socket], key, false);
 
     await receiver.receive(file, sink, () => {});
@@ -142,7 +142,7 @@ describe("DataReceiver pipelining", () => {
         sent < count
           ? Promise.resolve(new Uint8Array([sent++]))
           : new Promise<Uint8Array>(() => {}),
-    } as unknown as CrocSocket;
+    } as unknown as AkesiSocket;
     const written: number[] = [];
     const recordingSink = { ...sink, writeAt: async (position: number) => void written.push(position) };
     const receiver = new DataReceiver([socket], key, true);
@@ -162,7 +162,7 @@ describe("DataReceiver pipelining", () => {
     const socket = {
       receive: () =>
         sent++ < 3 ? Promise.resolve(new Uint8Array([1])) : new Promise<Uint8Array>(() => {}),
-    } as unknown as CrocSocket;
+    } as unknown as AkesiSocket;
     const receiver = new DataReceiver([socket], key, true);
     await expect(
       receiver.receive({ ...file, size: 4 * CHUNK }, sink, () => {}),
@@ -172,7 +172,7 @@ describe("DataReceiver pipelining", () => {
 
 describe("outgoing file preparation", () => {
   it("reuses a hash that was started before Send", async () => {
-    const file = new File(["croc"], "croc.txt", {
+    const file = new File(["croc"], "akesi.txt", {
       lastModified: 1_723_420_800_000,
     });
     const digest = Uint8Array.of(1, 2, 3, 4);
@@ -183,7 +183,7 @@ describe("outgoing file preparation", () => {
     expect(hashProvider).toHaveBeenCalledWith(file);
     expect(prepared).toMatchObject({
       file,
-      name: "croc.txt",
+      name: "akesi.txt",
       size: 4,
       hash: digest,
     });

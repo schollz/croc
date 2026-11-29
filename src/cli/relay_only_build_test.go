@@ -1,20 +1,20 @@
-//go:build croc_no_tailcat
+//go:build akesi_no_tailcat || croc_no_tailcat
 
 package cli
 
 import (
 	"testing"
 
-	"github.com/schollz/croc/v11/src/croc"
+	"github.com/homura-ai/akesi/src/akesi"
 )
 
 func TestRelayOnlySendTransportNormalizesRememberedDERP(t *testing.T) {
-	options := croc.Options{Transport: croc.TransportDERP}
+	options := akesi.Options{Transport: akesi.TransportDERP}
 	downgraded, err := resolveSendTransport(&options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if options.Transport != croc.TransportRelay || !downgraded {
+	if options.Transport != akesi.TransportRelay || !downgraded {
 		t.Fatalf("resolved transport = (%q, %t); want (relay, true)", options.Transport, downgraded)
 	}
 }

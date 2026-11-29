@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FrameDecoder, MAX_FRAME_SIZE, encodeFrame } from "./framing";
 
-describe("croc framing", () => {
+describe("akesi framing", () => {
   it("decodes a frame split across WebSocket messages", () => {
     const frame = encodeFrame(new Uint8Array([1, 2, 3, 4]));
     const decoder = new FrameDecoder();
@@ -27,7 +27,7 @@ describe("croc framing", () => {
   it("rejects invalid magic bytes", () => {
     const frame = encodeFrame(new Uint8Array([1]));
     frame[0] = 0;
-    expect(() => new FrameDecoder().push(frame)).toThrow(/croc framing/i);
+    expect(() => new FrameDecoder().push(frame)).toThrow(/akesi framing/i);
   });
 
   it("rejects oversized writes and advertised reads", () => {

@@ -1,4 +1,4 @@
-// Package sshshare implements croc's authenticated, reconnectable SSH sharing
+// Package sshshare implements akesi's authenticated, reconnectable SSH sharing
 // protocol and shared-terminal lifecycle.
 package sshshare
 

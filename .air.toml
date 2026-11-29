@@ -3,7 +3,7 @@ tmp_dir = "tmp"
 
 [build]
 cmd = "make build-web"
-entrypoint = ["./croc-web"]
+entrypoint = ["./akesi-web"]
 include_ext = [
   "go",
   "html",

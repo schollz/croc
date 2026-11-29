@@ -1,4 +1,4 @@
-// Package tailcattransport binds croc's authenticated session key to an
+// Package tailcattransport binds akesi's authenticated session key to an
 // in-process Tailcat data plane.
 package tailcattransport
 

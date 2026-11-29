@@ -9,7 +9,7 @@ describe("background file hashing", () => {
       () => new Promise<Uint8Array>((resolve) => (finishHash = resolve)),
     );
     const cache = new FileHashCache(hashFile);
-    const file = new File(["croc"], "croc.txt");
+    const file = new File(["croc"], "akesi.txt");
 
     cache.prime([file], "xxhash");
     const first = cache.hash(file, "xxhash");
@@ -37,7 +37,7 @@ describe("background file hashing", () => {
       },
     );
     const cache = new FileHashCache(hashFile);
-    const file = new File(["croc"], "croc.txt");
+    const file = new File(["croc"], "akesi.txt");
 
     cache.prime([file], "sha256");
     await Promise.resolve();

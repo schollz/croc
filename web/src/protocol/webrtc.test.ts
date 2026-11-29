@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CrocSocket } from "./transport";
+import type { AkesiSocket } from "./transport";
 import { answerWebRTC, DataChannelSocket, offerWebRTC } from "./webrtc";
 
 const control = vi.hoisted(() => ({
@@ -173,7 +173,7 @@ describe("WebRTC negotiation", () => {
   it("falls back to the relay when the answer never arrives", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("RTCPeerConnection", FakePeerConnection);
-    const result = offerWebRTC({} as CrocSocket, new Uint8Array(32), []);
+    const result = offerWebRTC({} as AkesiSocket, new Uint8Array(32), []);
     await vi.advanceTimersByTimeAsync(13_000);
     await expect(result).resolves.toBeUndefined();
     expect(control.sent.map((message) => message.t)).toEqual(["webrtc-offer"]);
@@ -189,7 +189,7 @@ describe("WebRTC negotiation", () => {
         }
       },
     );
-    await expect(offerWebRTC({} as CrocSocket, new Uint8Array(32), [])).resolves.toBeUndefined();
+    await expect(offerWebRTC({} as AkesiSocket, new Uint8Array(32), [])).resolves.toBeUndefined();
     expect(control.sent).toEqual([]);
   });
 
@@ -202,7 +202,7 @@ describe("WebRTC negotiation", () => {
         }
       },
     );
-    await expect(offerWebRTC({} as CrocSocket, new Uint8Array(32), [])).resolves.toBeUndefined();
+    await expect(offerWebRTC({} as AkesiSocket, new Uint8Array(32), [])).resolves.toBeUndefined();
     expect(control.sent).toEqual([]);
     expect(FakePeerConnection.last?.closed).toBe(true);
   });
@@ -213,7 +213,7 @@ describe("WebRTC negotiation", () => {
     control.sendError = error;
     await expect(
       answerWebRTC(
-        {} as CrocSocket,
+        {} as AkesiSocket,
         new Uint8Array(32),
         { t: "webrtc-offer", m: "v=0 offer", n: 2 },
         [],
@@ -227,7 +227,7 @@ describe("WebRTC negotiation", () => {
     vi.stubGlobal("RTCPeerConnection", FakePeerConnection);
     const abort = new AbortController();
     const answered = await answerWebRTC(
-      {} as CrocSocket,
+      {} as AkesiSocket,
       new Uint8Array(32),
       { t: "webrtc-offer", m: "v=0 offer", n: 2 },
       [],

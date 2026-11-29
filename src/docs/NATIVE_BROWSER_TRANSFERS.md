@@ -7,7 +7,7 @@ unchanged.
 
 ## Implementation
 
-`web/src/protocol/engine.ts` exposes `CrocProtocolEngine`. Code generation,
+`web/src/protocol/engine.ts` exposes `AkesiProtocolEngine`. Code generation,
 compatibility parsing, and SHA-256 relay selection stay on the calling thread;
 none starts a worker. A module worker starts on the first protocol operation
 and owns PAKE, AES-GCM cipher, compression, and incremental XXH64 contexts.
@@ -28,7 +28,7 @@ uses the exact received wire bytes, including their representation.
 Web Crypto supplies PBKDF2-SHA-256 with 100 iterations and 32-byte relay keys,
 HMAC-SHA-256, SHA-256, and AES-GCM. Peer keys use the existing identity-bound
 HKDF schedule and role-specific confirmation tags. Some Web Crypto providers
-cap HKDF's `info` argument at 1024 bytes, below croc's transcript size. The
+cap HKDF's `info` argument at 1024 bytes, below akesi's transcript size. The
 adapter therefore performs RFC 5869 extract and expand with Web Crypto HMAC;
 it neither truncates nor hashes the transcript before expansion. The Go
 oracle verifies identical traffic keys and confirmations.
@@ -67,11 +67,11 @@ go test ./... ./web/testdata/oracle
 Run from `web/` after embedding:
 
 ```sh
-CROC_E2E_PRIVACY=1 npx playwright test
+AKESI_E2E_PRIVACY=1 npx playwright test
 ```
 
 The frontend suite builds a test-only Go JSON-lines oracle against the pinned
-PAKE dependency and croc packages. Live exchanges cover JavaScript in both
+PAKE dependency and akesi packages. Live exchanges cover JavaScript in both
 roles on every curve, unbound relay exchanges, all three identity-bound
 purposes, exact wire serialization, and derived keys and confirmations.
 Additional cases cover empty, short, and long password scalars; altered rooms
@@ -154,9 +154,9 @@ node scripts/benchmark-engine.mjs --output=.e2e/native.json
 The baseline option reads historical files with `git show`, builds them in an
 ignored temporary directory, and serves them only to the benchmark. It does
 not change the checkout or add a production fallback. For transfer timing,
-set `CROC_E2E_PERF_FIXTURE` to an absolute file path and
-`CROC_E2E_PERF_OUTPUT` to an absolute JSON output path, then run the Chromium
-`large croc executable` Playwright test. Capturing the old transfer baseline
+set `AKESI_E2E_PERF_FIXTURE` to an absolute file path and
+`AKESI_E2E_PERF_OUTPUT` to an absolute JSON output path, then run the Chromium
+`large akesi executable` Playwright test. Capturing the old transfer baseline
 requires the original engine build; the saved baseline is included above.
 The output's `verifiedMs` stops when the page reports the files received and
 verified; `elapsedMs` also includes Playwright saving the downloads.

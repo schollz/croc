@@ -10,19 +10,19 @@ import {
 
 const assets: ReleaseAsset[] = [
   {
-    name: "croc_v10.5.0_macOS-64bit.tar.gz",
+    name: "akesi_v10.5.0_macOS-64bit.tar.gz",
     browser_download_url: "https://example.test/mac-intel",
   },
   {
-    name: "croc_v10.5.0_macOS-ARM64.tar.gz",
+    name: "akesi_v10.5.0_macOS-ARM64.tar.gz",
     browser_download_url: "https://example.test/mac-arm",
   },
   {
-    name: "croc_v10.5.0_Windows-64bit.zip",
+    name: "akesi_v10.5.0_Windows-64bit.zip",
     browser_download_url: "https://example.test/windows",
   },
   {
-    name: "croc-web_v10.5.0_Linux-amd64.tar.gz",
+    name: "akesi-web_v10.5.0_Linux-amd64.tar.gz",
     browser_download_url: "https://example.test/server",
   },
 ];

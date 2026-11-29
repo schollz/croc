@@ -15,10 +15,10 @@ for line in $CONFIG; do
   eval "$line"
 done
 
-owner="schollz"
-repo="croc"
+owner="homura-ai"
+repo="akesi"
 tag="v${VERSION}"
-filename="dist/croc_${VERSION}_src.tar.gz"
+filename="dist/akesi_${VERSION}_src.tar.gz"
 
 # Define variables.
 GH_API="https://api.github.com"

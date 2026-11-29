@@ -7,7 +7,7 @@ import (
 	"net"
 	"sync"
 
-	log "github.com/schollz/croc/v11/src/logger"
+	log "github.com/homura-ai/akesi/src/logger"
 )
 
 // stop manages graceful shutdown of the TCP server

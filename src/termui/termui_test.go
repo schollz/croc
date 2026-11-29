@@ -25,10 +25,10 @@ func TestProgressTheme(t *testing.T) {
 
 func TestProgressDescription(t *testing.T) {
 	t.Setenv("COLUMNS", "100")
-	if got := ProgressDescription("", "  croc.txt  ", false); got != "  croc.txt  " {
+	if got := ProgressDescription("", "  akesi.txt  ", false); got != "  akesi.txt  " {
 		t.Fatalf("plain progress description = %q", got)
 	}
-	if got := ProgressDescription("Hashing ", "croc.txt", true); got != "Hashing "+Bold+"croc.txt"+Reset {
+	if got := ProgressDescription("Hashing ", "akesi.txt", true); got != "Hashing "+Bold+"akesi.txt"+Reset {
 		t.Fatalf("styled progress description = %q", got)
 	}
 	if got := ProgressDescription("", "   ", true); got != "   " {
@@ -47,7 +47,7 @@ func TestColoredProgressUsesCyanThenGreen(t *testing.T) {
 	var output strings.Builder
 	bar := NewProgress(ProgressConfig{
 		Max:          2,
-		Description:  ProgressDescription("", "croc.txt ", true),
+		Description:  ProgressDescription("", "akesi.txt ", true),
 		Writer:       &output,
 		ColorEnabled: true,
 	})
@@ -74,7 +74,7 @@ func TestDeterminateProgressUsesMainTransferFormat(t *testing.T) {
 	var output strings.Builder
 	bar := NewProgress(ProgressConfig{
 		Max:         200,
-		Description: "Hashing croc.txt ",
+		Description: "Hashing akesi.txt ",
 		Writer:      &output,
 	})
 	output.Reset()
@@ -94,7 +94,7 @@ func TestProgressSpinnerUsesSharedStyling(t *testing.T) {
 	var output strings.Builder
 	bar := NewProgress(ProgressConfig{
 		Max:           -1,
-		Description:   ProgressDescription("Sampling ", "croc.txt", true),
+		Description:   ProgressDescription("Sampling ", "akesi.txt", true),
 		Writer:        &output,
 		ColorEnabled:  true,
 		ClearOnFinish: true,
@@ -103,7 +103,7 @@ func TestProgressSpinnerUsesSharedStyling(t *testing.T) {
 		t.Fatalf("render progress spinner: %v", err)
 	}
 	got := output.String()
-	if !strings.Contains(got, "Sampling "+Bold+"croc.txt"+Reset) || !strings.Contains(got, Cyan) {
+	if !strings.Contains(got, "Sampling "+Bold+"akesi.txt"+Reset) || !strings.Contains(got, Cyan) {
 		t.Fatalf("spinner does not use shared styling: %q", got)
 	}
 	if strings.Contains(got, "%") || strings.Contains(got, "/s") {
@@ -129,7 +129,7 @@ func TestTransientProgressClearsCompletion(t *testing.T) {
 	var output strings.Builder
 	bar := NewProgress(ProgressConfig{
 		Max:           2,
-		Description:   "Checking croc.txt ",
+		Description:   "Checking akesi.txt ",
 		Writer:        &output,
 		ClearOnFinish: true,
 	})
@@ -211,9 +211,9 @@ func TestPromptChoices(t *testing.T) {
 }
 
 func TestPlainRemovesTerminalStyles(t *testing.T) {
-	styled := Filename("croc.txt", true) + " " + Success("done", true)
-	if got := Plain(styled); got != "croc.txt done" {
-		t.Fatalf("plain text = %q; want %q", got, "croc.txt done")
+	styled := Filename("akesi.txt", true) + " " + Success("done", true)
+	if got := Plain(styled); got != "akesi.txt done" {
+		t.Fatalf("plain text = %q; want %q", got, "akesi.txt done")
 	}
 }
 

@@ -17,8 +17,14 @@ def members():
         entries.append(entry)
     for name in sorted(verify.FILES):
         entry = tarfile.TarInfo(f"./{name}")
-        entry.mode = 0o755 if name == "usr/bin/croc" else 0o644
+        entry.mode = 0o755 if name == "usr/bin/akesi" else 0o644
         entry.size = len(b"payload")
+        entries.append(entry)
+    for name, target in sorted(verify.SYMLINKS.items()):
+        entry = tarfile.TarInfo(f"./{name}")
+        entry.type = tarfile.SYMTYPE
+        entry.linkname = target
+        entry.mode = 0o777
         entries.append(entry)
     return entries
 
@@ -43,17 +49,20 @@ class PayloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             destination = Path(temp) / "extracted"
             verify.extract_payload(payload(members()), "test package", destination)
-            actual = {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()}
+            actual = {p.relative_to(destination).as_posix() for p in destination.rglob("*")
+                      if p.is_file() and not p.is_symlink()}
             self.assertEqual(actual, verify.FILES)
+            for name, target in verify.SYMLINKS.items():
+                self.assertEqual((destination / name).readlink().as_posix(), target)
             for name in verify.FILES:
                 self.assertEqual((destination / name).read_bytes(), b"payload")
                 self.assertEqual((destination / name).stat().st_mode & 0o777,
-                                 0o755 if name == "usr/bin/croc" else 0o644)
+                                 0o755 if name == "usr/bin/akesi" else 0o644)
 
     def test_invalid_entries_are_rejected_before_extraction(self):
         for attribute, value, message in (
             ("name", "../outside", "unexpected file"),
-            ("name", "/usr/bin/croc", "unexpected file"),
+            ("name", "/usr/bin/akesi", "unexpected file"),
             ("name", "./usr/bin/other", "unexpected file"),
             ("type", tarfile.SYMTYPE, "unexpected file"),
             ("type", tarfile.LNKTYPE, "unexpected file"),
@@ -63,7 +72,7 @@ class PayloadTests(unittest.TestCase):
         ):
             with self.subTest(attribute=attribute, value=value):
                 entries = members()
-                entry = next(m for m in entries if m.name == "./usr/bin/croc")
+                entry = next(m for m in entries if m.name == "./usr/bin/akesi")
                 setattr(entry, attribute, value)
                 entry.linkname = "../outside"
                 self.reject(entries, message)

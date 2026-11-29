@@ -67,8 +67,10 @@ func cleanupEntry(port uint16) mappingEntry {
 	return mappingEntry{externalPort: port, protocol: "TCP", internalPort: port, internalClient: "192.168.1.20", description: mappingDescription}
 }
 
-func TestCleanupRemovesOnlyUnlimitedCrocForwardsForThisHost(t *testing.T) {
-	f := &cleanupIGD{entries: []mappingEntry{cleanupEntry(9009), cleanupEntry(9010)}}
+func TestCleanupRemovesOnlyUnlimitedAkesiForwardsForThisHost(t *testing.T) {
+	legacy := cleanupEntry(9010)
+	legacy.description = legacyMappingDescription
+	f := &cleanupIGD{entries: []mappingEntry{cleanupEntry(9009), legacy}}
 	for _, change := range []func(*mappingEntry){
 		func(m *mappingEntry) { m.description = "another application" },
 		func(m *mappingEntry) { m.internalClient = "192.168.1.21" },

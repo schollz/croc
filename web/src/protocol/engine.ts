@@ -13,7 +13,7 @@ type Pending = {
   reject(reason: Error): void;
 };
 
-export class CrocProtocolEngine {
+export class AkesiProtocolEngine {
   private worker?: Worker;
   private nextID = 1;
   private pending = new Map<number, Pending>();
@@ -55,7 +55,7 @@ export class CrocProtocolEngine {
       this.attach(
         new Worker(new URL("./engine-worker.ts", import.meta.url), {
           type: "module",
-          name: "croc-protocol",
+          name: "akesi-protocol",
         }),
       );
     return this.worker!;
@@ -263,9 +263,9 @@ export class CrocProtocolEngine {
   }
 }
 
-let shared: CrocProtocolEngine | undefined;
+let shared: AkesiProtocolEngine | undefined;
 
 export function protocolEngine() {
-  if (!shared || shared.closed) shared = new CrocProtocolEngine();
+  if (!shared || shared.closed) shared = new AkesiProtocolEngine();
   return shared;
 }

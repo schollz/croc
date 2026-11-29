@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/schollz/croc/v11/src/termui"
+	"github.com/homura-ai/akesi/src/termui"
 )
 
 func formatUnixReceiveCodeMessage(secret string, colorEnabled bool) string {
 	shellSecret := strings.ReplaceAll(secret, "'", `'\''`)
-	environmentCommand := termui.Color("CROC_SECRET='", termui.Cyan, colorEnabled) +
+	environmentCommand := termui.Color("AKESI_SECRET='", termui.Cyan, colorEnabled) +
 		termui.Secret(shellSecret, colorEnabled) +
-		termui.Color("' croc", termui.Cyan, colorEnabled)
+		termui.Color("' akesi", termui.Cyan, colorEnabled)
 
 	return fmt.Sprintf(`%s
 
@@ -29,10 +29,10 @@ To allow command-line codes again, enable classic mode:
   %s
 
 `,
-		"For security, croc does not accept receive codes on the UNIX\ncommand line because they can appear in the process list.",
+		"For security, akesi does not accept receive codes on the UNIX\ncommand line because they can appear in the process list.",
 		environmentCommand,
-		termui.Color("croc", termui.Cyan, colorEnabled),
+		termui.Color("akesi", termui.Cyan, colorEnabled),
 		termui.Secret(secret, colorEnabled),
-		termui.Color("croc --classic", termui.Cyan, colorEnabled),
+		termui.Color("akesi --classic", termui.Cyan, colorEnabled),
 	)
 }

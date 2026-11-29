@@ -1,6 +1,6 @@
 # SSH terminal sharing
 
-`croc ssh` creates one persistent, collaborative terminal without exposing the
+`akesi ssh` creates one persistent, collaborative terminal without exposing the
 host's normal SSH service. It is intended for pair debugging, support sessions,
 demos, and incident response where participants should be able to join with a
 short-lived invitation and no prearranged account.
@@ -10,14 +10,14 @@ short-lived invitation and no prearranged account.
 Start an attached session on Linux, macOS, FreeBSD, or OpenBSD:
 
 ```bash
-croc ssh
+akesi ssh
 ```
 
 The host prints two independently generated invitations:
 
 ```text
-Read/write: CROC_SECRET='...' croc ssh
-Read-only:  CROC_SECRET='...' croc ssh
+Read/write: AKESI_SECRET='...' akesi ssh
+Read-only:  AKESI_SECRET='...' akesi ssh
 Browser read/write: https://getcroc.com/#ssh?code=...
 Browser read-only:  https://getcroc.com/#ssh?code=...
 ```
@@ -25,19 +25,19 @@ Browser read-only:  https://getcroc.com/#ssh?code=...
 Both roles see the same PTY and its existing transcript. Read/write clients and
 the attached host may type. Input from a read-only client is consumed without
 being sent to the PTY. Any number of clients may attach, subject to the selected
-croc relay and the host's resources.
+akesi relay and the host's resources.
 
 Useful host options:
 
 ```bash
-croc ssh --headless
-croc ssh --duration 30m
-croc ssh --dir /path/to/project
+akesi ssh --headless
+akesi ssh --duration 30m
+akesi ssh --dir /path/to/project
 ```
 
 `--headless` keeps the session available without attaching the host terminal.
 The attached host prints a prominent entry banner and temporarily changes the
-terminal title to `croc ssh — hosting`. The title is restored on exit. The
+terminal title to `akesi ssh — hosting`. The title is restored on exit. The
 default lifetime is 12 hours. `Ctrl-]` intentionally detaches an attached host
 or guest while leaving the shared shell alive; `Ctrl-C` in the hosting process
 stops the session. A command typed inside the shared terminal, including `exit`,
@@ -49,28 +49,28 @@ For guests, `Ctrl-C` remains normal terminal input and interrupts the foreground
 program in the shared shell. Only the locally attached hosting process treats
 it as the stop-session shortcut.
 
-Global `--relay` and `--pass` options select a self-hosted croc relay. The host
+Global `--relay` and `--pass` options select a self-hosted akesi relay. The host
 includes non-default relay settings in both printed join commands, so guests do
 not have to reconstruct them separately.
 
-On Unix, pass invitations in `CROC_SECRET` or paste one at the prompt so it does
-not appear in the process list. Classic mode permits `croc ssh word-...`, and
+On Unix, pass invitations in `AKESI_SECRET` or paste one at the prompt so it does
+not appear in the process list. Classic mode permits `akesi ssh word-...`, and
 Windows accepts that spelling directly. Hosting requires a PTY-capable platform
 (Linux, macOS, FreeBSD, or OpenBSD). Those platforms and Windows can join.
 Relay-only builds and other targets report that SSH sharing is unsupported.
 
 ### Join from a browser
 
-The `croc-web` homepage has a top-level **Files / SSH** switch. SSH mode accepts
+The `akesi-web` homepage has a top-level **Files / SSH** switch. SSH mode accepts
 either printed invitation, reports the authenticated role, and opens the shared
 PTY in an xterm.js terminal. `Ctrl-C` is sent to the shared shell normally;
 **Disconnect** or `Ctrl-]` leaves the session. Browser input is disabled for a
 read-only invitation in addition to the host-side enforcement.
 
-The browser is join-only. It uses the ordinary croc relay path rather than
+The browser is join-only. It uses the ordinary akesi relay path rather than
 Tailcat, cannot host a terminal, and cannot connect to an arbitrary SSH server.
-For self-hosting, `croc-web` must use the same ordered relay pool and relay
-password as the `croc ssh` host. Role-specific browser links carry the
+For self-hosting, `akesi-web` must use the same ordered relay pool and relay
+password as the `akesi ssh` host. Role-specific browser links carry the
 invitation after the URL's `#`, so it is not sent to the web server. The page
 reads the fragment, removes the invitation from the address bar, and keeps it
 in memory only while it is needed for the initial connection or reconnection.
@@ -89,20 +89,20 @@ client to run PAKE again, authorize a fresh transport, verify the SSH host key
 again, and reattach to the same PTY. The default retry window is two minutes:
 
 ```bash
-croc ssh --reconnect-window 10m
-croc ssh --no-reconnect
+akesi ssh --reconnect-window 10m
+akesi ssh --no-reconnect
 ```
 
 Transport selection defaults to `auto`: try Tailcat (direct UDP with DERP
-fallback), then reauthenticate over the ordinary croc relay only if Tailcat was
+fallback), then reauthenticate over the ordinary akesi relay only if Tailcat was
 authorized but could not attach the SSH connection. Relay admission limits are
 reported explicitly and reconnect attempts wait at least five seconds before
 trying again. Transport selection can be constrained for diagnostics or network
 policy:
 
 ```bash
-croc ssh --transport tailcat
-croc ssh --transport relay
+akesi ssh --transport tailcat
+akesi ssh --transport relay
 ```
 
 There is only one local-terminal reader across reconnects, so an abandoned SSH
@@ -119,7 +119,7 @@ emulator before the host replays retained output.
 
 Each invitation contains six EFF words. The first two derive an opaque relay
 room identifier; the remaining four are the PAKE secret. The host and guest run
-purpose- and room-bound PAKE with mutual key confirmation over a normal croc
+purpose- and room-bound PAKE with mutual key confirmation over a normal akesi
 relay room. Relay keepalives are transport frames and are ignored by this
 exchange.
 
@@ -143,8 +143,8 @@ Tailcat supplies an accountless userspace WireGuard network. It begins through
 a DERP server and upgrades to a direct UDP path when NAT traversal succeeds. If
 Tailcat itself cannot establish the SSH connection, the guest performs a fresh
 PAKE exchange requesting `relay`; after the authenticated offer, both sides
-switch that ordinary croc relay room from framed control messages to the raw,
-pinned SSH stream. This fallback works through the same croc relay selected by
+switch that ordinary akesi relay room from framed control messages to the raw,
+pinned SSH stream. This fallback works through the same akesi relay selected by
 the invitation and is identified in the guest's connection message.
 
 The embedded SSH layer provides terminal channel semantics and an independently
@@ -157,7 +157,7 @@ port forwarding, or arbitrary destination ports.
 
 ## Security properties and limits
 
-- The croc relay cannot read the invitation secret, Tailcat authorization, SSH
+- The akesi relay cannot read the invitation secret, Tailcat authorization, SSH
   host key, or terminal stream. It can observe connection timing, the opaque
   rendezvous room, the fixed SSH protocol marker, and—when used as the data
   fallback—the volume and timing of SSH ciphertext. A DERP fallback can
@@ -176,5 +176,5 @@ port forwarding, or arbitrary destination ports.
   or sensitive screen contents. Read-only participants can still see and record
   everything displayed.
 - The remote side operates with the privileges of the user who started
-  `croc ssh`. The feature does not add a sandbox, container, audit log, or command
+  `akesi ssh`. The feature does not add a sandbox, container, audit log, or command
   policy. Use a suitably constrained account or environment when that matters.

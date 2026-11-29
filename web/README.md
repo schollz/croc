@@ -1,12 +1,12 @@
-# croc web
+# akesi web
 
-The croc web client is a React/Vite app that sends and receives files, joins
-shared `croc ssh` terminals, and exchanges short direct text messages with
-ordinary `croc` CLI peers. Its production build and SSH WebAssembly runtime are embedded in
-the separate `croc-web` binary. `croc-web` serves the website, runtime
+The akesi web client is a React/Vite app that sends and receives files, joins
+shared `akesi ssh` terminals, and exchanges short direct text messages with
+ordinary `akesi` CLI peers. Its production build and SSH WebAssembly runtime are embedded in
+the separate `akesi-web` binary. `akesi-web` serves the website, runtime
 configuration, health check, and opaque WebSocket-to-TCP bridge from one HTTP
 address. File metadata and contents remain encrypted between the browser and
-the other croc client.
+the other akesi client.
 
 When the server is started with `--store-dir`, the UI also offers an explicit
 stored mode with a sender-selected finite lifetime. It encrypts file names,
@@ -21,11 +21,11 @@ stored files use no WebAssembly. Direct files and text also run without
 WebAssembly; only SSH transport uses the Go runtime.
 
 Both send modes can display a QR code for the browser receive URL. Direct-mode
-codes open the receive page with the croc code filled in and connecting, while
+codes open the receive page with the akesi code filled in and connecting, while
 stored-mode codes contain the complete encrypted share link.
 
 Direct mode also offers a secondary text composer compatible with
-`croc send --text`. Text is reviewed before display, verified in memory, and is
+`akesi send --text`. Text is reviewed before display, verified in memory, and is
 never downloaded or placed in temporary storage. Text payloads are limited to
 1 MiB of UTF-8 content.
 
@@ -47,7 +47,7 @@ oracle and shared vectors live in `testdata/`; `npm test` builds the oracle
 with the repository's pinned Go dependencies.
 
 SSH mode accepts a pasted six-word invitation and joins through the ordinary
-croc relay fallback. Shared PAKE authentication uses the native engine; the
+akesi relay fallback. Shared PAKE authentication uses the native engine; the
 pinned SSH client runs in browser WASM, while
 the terminal uses xterm.js. The SSH UI, xterm.js, and the separate
 `croc-ssh.wasm` module are loaded only after SSH mode is selected. A host's
@@ -71,7 +71,7 @@ npm run dev:stack
 This builds and embeds the complete client, then runs:
 
 ```bash
-croc-web localhost:5173
+akesi-web localhost:5173
 ```
 
 The local shortcut binds directly to `localhost:5173`; both the website and
@@ -96,11 +96,11 @@ go test ./...
 `npm run embed` builds only SSH WASM and the Vite client and copies the result
 into
 the ignored `src/webassets/dist` directory, where Go's embed package includes
-it only in `croc-web`. The generated files are not committed. A deployed
-`croc-web` binary does not need this directory or any external static files.
+it only in `akesi-web`. The generated files are not committed. A deployed
+`akesi-web` binary does not need this directory or any external static files.
 
-The Playwright suite builds real `croc` and `croc-web` binaries, starts an
-isolated local croc relay and unified embedded server on temporary ports, then
+The Playwright suite builds real `akesi` and `akesi-web` binaries, starts an
+isolated local akesi relay and unified embedded server on temporary ports, then
 verifies file transfers byte-for-byte and a real CLI-hosted SSH session through
 the browser. Install the browsers once with
 `npx playwright install chromium firefox webkit`. Files, text, and Store run
@@ -108,10 +108,10 @@ in Chromium, Firefox, and mobile-sized WebKit with WebAssembly disabled in
 pages and workers and all WASM/Go glue requests blocked. SSH integration runs
 separately in Chromium with WASM enabled. To test Store with ads and analytics
 configured, run
-`CROC_E2E_PRIVACY=1 npx playwright test stored-native.spec.ts` after `npm run embed`.
+`AKESI_E2E_PRIVACY=1 npx playwright test stored-native.spec.ts` after `npm run embed`.
 Test processes use an isolated
-`CROC_CONFIG_DIR` and storage directory and do not read or change remembered
-croc settings.
+`AKESI_CONFIG_DIR` and storage directory and do not read or change remembered
+akesi settings.
 
 ## Custom relay
 
@@ -120,7 +120,7 @@ The server fixes an ordered upstream host list and allowlists every TCP port so
 pool can be configured with:
 
 ```bash
-croc-web --pass YOUR_RELAY_PASSWORD \
+akesi-web --pass YOUR_RELAY_PASSWORD \
   --bind 127.0.0.1:9014 \
   --relays relay.example.com \
   --ports 9009,9010,9011,9012,9013,9014,9015,9016,9017 \
@@ -151,10 +151,10 @@ The unified server exposes:
 
 ## Production topology
 
-Run `croc-web` behind an HTTPS reverse proxy:
+Run `akesi-web` behind an HTTPS reverse proxy:
 
 ```bash
-croc-web --bind 127.0.0.1:9014 getcroc.com
+akesi-web --bind 127.0.0.1:9014 getcroc.com
 ```
 
 Optional Umami analytics are enabled only when both runtime variables are set:
@@ -162,7 +162,7 @@ Optional Umami analytics are enabled only when both runtime variables are set:
 ```bash
 UMAMI_URL=https://umami.schollz.com \
 UMAMI_WEBSITE_ID=website-uuid \
-croc-web --bind 127.0.0.1:9014 getcroc.com
+akesi-web --bind 127.0.0.1:9014 getcroc.com
 ```
 
 Successful browser transfers emit the custom events `send-direct`,
@@ -177,7 +177,7 @@ pageviews, and custom activity events remove query strings and fragments from
 the reported URL. The server also emits the `installer-curl` event after
 successfully serving the installer script for a curl `GET /`; wget downloads
 and HEAD requests are not counted. This server-side event reports only the site
-hostname, `/` path, event name, and croc version.
+hostname, `/` path, event name, and akesi version.
 
 Proxy the complete origin—including WebSocket upgrades—to
 `127.0.0.1:9014`, preserving the original `Host` header. The server returns the
@@ -188,9 +188,9 @@ proxy.
 Temporary storage is disabled unless a directory is explicitly configured:
 
 ```bash
-croc-web \
+akesi-web \
   --bind 127.0.0.1:9014 \
-  --store-dir /var/lib/croc/store \
+  --store-dir /var/lib/akesi/store \
   --store-max-transfer 1GiB \
   --store-quota 5GiB \
   --store-min-free 512MiB \
@@ -199,7 +199,7 @@ croc-web \
 ```
 
 The store directory is locked to one server process and should be persistent,
-private, writable only by the croc service account, and excluded from backups.
+private, writable only by the akesi service account, and excluded from backups.
 If a trusted reverse proxy supplies `X-Forwarded-For`, identify its network
 with repeatable `--store-trusted-proxy CIDR` flags; untrusted forwarding
 headers are ignored. See

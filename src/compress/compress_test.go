@@ -31,7 +31,7 @@ The crocodile harrumphed in agreement and sat, thinking, for a while. "Well, if 
 
 "Now why would I let the snakes get you? I think they're a terrible nuisance with all their hissing and slithering! The river would be much better off without them altogether! Anyway, if you're so worried that I might eat you, you can ride on my tail."
 
-The frog considered his offer. He did want to get to dry ground very badly, and there didn't seem to be any other way across the river. He looked at the crocodile from his short, squat buggy eyes and wondered about the crocodile's motives. But if he rode on the tail, the croc couldn't eat him anyway. And he was right about the snakes--no self-respecting crocodile would give a meal to the snakes.
+The frog considered his offer. He did want to get to dry ground very badly, and there didn't seem to be any other way across the river. He looked at the crocodile from his short, squat buggy eyes and wondered about the crocodile's motives. But if he rode on the tail, the akesi couldn't eat him anyway. And he was right about the snakes--no self-respecting crocodile would give a meal to the snakes.
 
 "Okay, it sounds like a good plan to me. Turn around so I can hop on your tail."
 
@@ -62,7 +62,7 @@ func BenchmarkCompressLevelMinusTwoBinary(b *testing.B) {
 }
 
 func BenchmarkTransferChunkCompression(b *testing.B) {
-	data := bytes.Repeat([]byte("croc-transfer-data-"), 2048)
+	data := bytes.Repeat([]byte("akesi-transfer-data-"), 2048)
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data)))
 	b.Run("legacy-new-writer-per-chunk", func(b *testing.B) {
@@ -84,7 +84,7 @@ func BenchmarkTransferChunkCompression(b *testing.B) {
 }
 
 func BenchmarkTransferChunkDecompression(b *testing.B) {
-	data := bytes.Repeat([]byte("croc-transfer-data-"), 2048)
+	data := bytes.Repeat([]byte("akesi-transfer-data-"), 2048)
 	compressed := Compress(data)
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data)))

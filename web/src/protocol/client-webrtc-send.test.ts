@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CrocMessage } from "./types";
+import type { AkesiMessage } from "./types";
 
 const control = vi.hoisted(() => ({
-  messages: [] as CrocMessage[],
-  sent: [] as CrocMessage[],
+  messages: [] as AkesiMessage[],
+  sent: [] as AkesiMessage[],
   failAt: "" as string,
   error: new Error("Relay signaling write failed"),
   close: vi.fn(),
@@ -43,7 +43,7 @@ vi.mock("./relay", async (importOriginal) => ({
     if (!message) throw new Error("Unexpected control read");
     return message;
   },
-  sendControl: async (_socket: unknown, message: CrocMessage) => {
+  sendControl: async (_socket: unknown, message: AkesiMessage) => {
     control.sent.push(message);
     if (message.t === control.failAt) throw control.error;
   },

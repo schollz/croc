@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/models"
+	"github.com/homura-ai/akesi/src/utils"
 	"github.com/magisterquis/connectproxy"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/utils"
 	"golang.org/x/net/proxy"
 )
 
@@ -28,7 +28,7 @@ var MAGIC_BYTES = []byte("croc")
 const maxReadMessageSize = 64 * 1024 * 1024
 
 // ErrMessageTooLarge indicates that a framed message exceeds the allocation
-// limit accepted by croc peers.
+// limit accepted by akesi peers.
 var ErrMessageTooLarge = errors.New("message too large")
 
 // ErrPartialFrame indicates that a frame started arriving but did not finish,

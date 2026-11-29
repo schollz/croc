@@ -21,12 +21,12 @@ vi.mock("./webrtc", async (importOriginal) => ({
 }));
 
 import { openReceiverData } from "./client";
-import type { CrocSocket } from "./transport";
+import type { AkesiSocket } from "./transport";
 import { WEBRTC_FEATURE } from "./webrtc";
 
 function negotiate() {
   return openReceiverData(
-    {} as CrocSocket,
+    {} as AkesiSocket,
     new Uint8Array(32),
     [WEBRTC_FEATURE],
     {} as Parameters<typeof openReceiverData>[3],

@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	internalcli "github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/utils"
+	internalcli "github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/utils"
 )
 
 const (
-	latestReleaseEndpoint  = "https://api.github.com/repos/schollz/croc/releases/latest"
+	latestReleaseEndpoint  = "https://api.github.com/repos/homura-ai/akesi/releases/latest"
 	versionCheckCacheName  = "version-check.json"
 	versionCheckInterval   = 24 * time.Hour
 	versionCheckTimeout    = 2 * time.Second
@@ -169,7 +169,7 @@ func (checker transferVersionChecker) fetchLatest(ctx context.Context) (string, 
 		return "", err
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "croc/"+checker.currentVersion)
+	request.Header.Set("User-Agent", "akesi/"+checker.currentVersion)
 
 	response, err := checker.client.Do(request)
 	if err != nil {
@@ -246,7 +246,7 @@ func defaultTransferVersionChecker() (transferVersionChecker, error) {
 }
 
 func forceTransferVersionCheck() bool {
-	return os.Getenv("CROC_DO_CHECK") == "1"
+	return utils.Getenv("AKESI_DO_CHECK") == "1"
 }
 
 func startTransferVersionCheck(c *internalcli.Context) func() {
@@ -283,7 +283,7 @@ func writeTransferVersionNotice(c *internalcli.Context, checker transferVersionC
 	if newerRelease(result.latestVersion, checker.currentVersion) {
 		_, _ = fmt.Fprintf(
 			writer,
-			"A newer croc version is available: v%s (current: v%s).\nRun: croc update\n",
+			"A newer akesi version is available: v%s (current: v%s).\nRun: akesi update\n",
 			result.latestVersion,
 			checker.currentVersion,
 		)
@@ -293,12 +293,12 @@ func writeTransferVersionNotice(c *internalcli.Context, checker transferVersionC
 		return
 	}
 	if result.latestVersion == "" {
-		_, _ = fmt.Fprintf(writer, "Could not check for a newer croc version (current: v%s).\n", checker.currentVersion)
+		_, _ = fmt.Fprintf(writer, "Could not check for a newer akesi version (current: v%s).\n", checker.currentVersion)
 		return
 	}
 	_, _ = fmt.Fprintf(
 		writer,
-		"No newer croc version is available (current: v%s, latest: v%s).\n",
+		"No newer akesi version is available (current: v%s, latest: v%s).\n",
 		checker.currentVersion,
 		result.latestVersion,
 	)

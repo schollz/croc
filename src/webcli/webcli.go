@@ -1,4 +1,4 @@
-// Package webcli implements the standalone croc-web server command.
+// Package webcli implements the standalone akesi-web server command.
 package webcli
 
 import (
@@ -13,18 +13,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schollz/croc/v11/internal/cli"
-	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/publicrelay"
-	storeapi "github.com/schollz/croc/v11/src/store"
-	"github.com/schollz/croc/v11/src/utils"
-	buildversion "github.com/schollz/croc/v11/src/version"
-	"github.com/schollz/croc/v11/src/webassets"
-	"github.com/schollz/croc/v11/src/webrelay"
+	"github.com/homura-ai/akesi/internal/cli"
+	log "github.com/homura-ai/akesi/src/logger"
+	"github.com/homura-ai/akesi/src/models"
+	"github.com/homura-ai/akesi/src/publicrelay"
+	storeapi "github.com/homura-ai/akesi/src/store"
+	"github.com/homura-ai/akesi/src/utils"
+	buildversion "github.com/homura-ai/akesi/src/version"
+	"github.com/homura-ai/akesi/src/webassets"
+	"github.com/homura-ai/akesi/src/webrelay"
 )
 
-// Version specifies the version reported by croc-web.
+// Version specifies the version reported by akesi-web.
 var Version = buildversion.Value
 
 // Run parses args, runs the web server, and stops it when ctx is cancelled.
@@ -34,24 +34,24 @@ func Run(ctx context.Context, args []string) error {
 		ctx = context.Background()
 	}
 	if len(args) == 0 {
-		args = []string{"croc-web"}
+		args = []string{"akesi-web"}
 	}
 	return newApp(ctx).Run(args)
 }
 
 func newApp(ctx context.Context) *cli.App {
 	app := cli.NewApp()
-	app.Name = "croc-web"
+	app.Name = "akesi-web"
 	app.Version = Version
 	app.Compiled = time.Now()
-	app.Usage = "serve the croc website and browser relay"
-	app.UsageText = "croc-web [OPTIONS] [public-host[:port]]"
+	app.Usage = "serve the akesi website and browser relay"
+	app.UsageText = "akesi-web [OPTIONS] [public-host[:port]]"
 	app.ArgsUsage = "[public-host[:port]]"
 	app.Flags = []cli.Flag{
 		&cli.StringFlag{Name: "bind", Value: "127.0.0.1:9014", Usage: "local HTTP bind address"},
-		&cli.StringFlag{Name: "relays", Aliases: []string{"relay"}, Value: strings.Join(publicrelay.Relays(), ","), Usage: "ordered comma-separated upstream croc relay hosts"},
+		&cli.StringFlag{Name: "relays", Aliases: []string{"relay"}, Value: strings.Join(publicrelay.Relays(), ","), Usage: "ordered comma-separated upstream relay hosts"},
 		&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013,9014,9015,9016,9017", Usage: "allowed upstream relay ports"},
-		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"CROC_PASS"}},
+		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"AKESI_PASS", "CROC_PASS"}},
 		&cli.StringFlag{Name: "stun", Value: defaultSTUNServers, Usage: "comma-separated STUN servers that browsers use for direct WebRTC transfers (empty disables STUN)"},
 		&cli.BoolFlag{Name: "debug", Usage: "enable debug logging"},
 		&cli.StringFlag{Name: "store-dir", Usage: "enable encrypted temporary storage in this directory"},
@@ -59,12 +59,12 @@ func newApp(ctx context.Context) *cli.App {
 		&cli.StringFlag{Name: "store-quota", Value: "5GiB", Usage: "maximum managed stored-transfer bytes"},
 		&cli.StringFlag{Name: "store-min-free", Value: "512MiB", Usage: "disk space to keep free"},
 		&cli.IntFlag{Name: "store-max-files", Value: 100, Usage: "maximum files per stored transfer"},
-		&cli.IntFlag{Name: "store-downloads", Value: 1, Usage: "maximum verified downloads per stored transfer", EnvVars: []string{"CROC_STORE_DOWNLOADS"}},
-		&cli.StringFlag{Name: "store-max-expiration", Value: "0", Usage: "maximum stored lifetime (m, h, d, or w; 0 is unlimited)", EnvVars: []string{"CROC_STORE_MAX_EXPIRATION"}},
-		&cli.IntFlag{Name: "store-create-rate", Value: storeapi.DefaultCreatePerHour, Usage: "stored transfers created per client IP per hour", EnvVars: []string{"CROC_STORE_CREATE_RATE"}},
-		&cli.IntFlag{Name: "store-active-uploads", Value: storeapi.DefaultActiveUploads, Usage: "concurrent uploads per client IP", EnvVars: []string{"CROC_STORE_ACTIVE_UPLOADS"}},
-		&cli.DurationFlag{Name: "store-upload-timeout", Value: storeapi.DefaultUploadTimeout, Usage: "maximum time to read each stored-transfer request body", EnvVars: []string{"CROC_STORE_UPLOAD_TIMEOUT"}},
-		&cli.StringSliceFlag{Name: "store-trusted-proxy", Usage: "trusted reverse-proxy CIDR for client IP forwarding", EnvVars: []string{"CROC_STORE_TRUSTED_PROXY"}},
+		&cli.IntFlag{Name: "store-downloads", Value: 1, Usage: "maximum verified downloads per stored transfer", EnvVars: []string{"AKESI_STORE_DOWNLOADS", "CROC_STORE_DOWNLOADS"}},
+		&cli.StringFlag{Name: "store-max-expiration", Value: "0", Usage: "maximum stored lifetime (m, h, d, or w; 0 is unlimited)", EnvVars: []string{"AKESI_STORE_MAX_EXPIRATION", "CROC_STORE_MAX_EXPIRATION"}},
+		&cli.IntFlag{Name: "store-create-rate", Value: storeapi.DefaultCreatePerHour, Usage: "stored transfers created per client IP per hour", EnvVars: []string{"AKESI_STORE_CREATE_RATE", "CROC_STORE_CREATE_RATE"}},
+		&cli.IntFlag{Name: "store-active-uploads", Value: storeapi.DefaultActiveUploads, Usage: "concurrent uploads per client IP", EnvVars: []string{"AKESI_STORE_ACTIVE_UPLOADS", "CROC_STORE_ACTIVE_UPLOADS"}},
+		&cli.DurationFlag{Name: "store-upload-timeout", Value: storeapi.DefaultUploadTimeout, Usage: "maximum time to read each stored-transfer request body", EnvVars: []string{"AKESI_STORE_UPLOAD_TIMEOUT", "CROC_STORE_UPLOAD_TIMEOUT"}},
+		&cli.StringSliceFlag{Name: "store-trusted-proxy", Usage: "trusted reverse-proxy CIDR for client IP forwarding", EnvVars: []string{"AKESI_STORE_TRUSTED_PROXY", "CROC_STORE_TRUSTED_PROXY"}},
 	}
 	app.HideHelp = false
 	app.HideVersion = false
@@ -76,7 +76,7 @@ func newApp(ctx context.Context) *cli.App {
 
 func serve(ctx context.Context, c *cli.Context) error {
 	if c.Args().Len() > 1 {
-		return errors.New("croc-web accepts one public website address")
+		return errors.New("akesi-web accepts one public website address")
 	}
 	if c.Bool("debug") {
 		log.SetLevel("debug")
@@ -245,7 +245,7 @@ func resolveServeAddress(publicAddress, bindAddress string, bindExplicit bool) (
 }
 
 // defaultSTUNServers matches webrtctransport.DefaultSTUNServers, repeated here
-// so croc-web does not link pion just for the list.
+// so akesi-web does not link pion just for the list.
 const defaultSTUNServers = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
 
 func parseSTUNServers(value string) []string {

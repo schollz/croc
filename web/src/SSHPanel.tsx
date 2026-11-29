@@ -242,12 +242,12 @@ export default function SSHPanel({
             }}
           >
             <div className="ssh-invitation-field">
-              <label htmlFor="croc-ssh-invitation">SSH invitation</label>
+              <label htmlFor="akesi-ssh-invitation">SSH invitation</label>
               <span className="ssh-code-input">
                 <input
-                  id="croc-ssh-invitation"
+                  id="akesi-ssh-invitation"
                   type={showCode ? "text" : "password"}
-                  name="croc-ssh-invitation"
+                  name="akesi-ssh-invitation"
                   autoComplete="off"
                   autoCapitalize="none"
                   autoCorrect="off"

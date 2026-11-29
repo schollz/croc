@@ -7,8 +7,8 @@ import {
   textDecoder,
   textEncoder,
 } from "./bytes";
-import { CrocSocket } from "./transport";
-import type { CrocMessage, TransferSettings } from "./types";
+import { AkesiSocket } from "./transport";
+import type { AkesiMessage, TransferSettings } from "./types";
 import { protocolEngine } from "./engine";
 
 const CONTROL_PORT = "9009";
@@ -17,7 +17,7 @@ const RELAY_PONG = textEncoder.encode("pong");
 const WEAK_RELAY_KEY = new Uint8Array([1, 2, 3]);
 
 export type RelayConnection = {
-  socket: CrocSocket;
+  socket: AkesiSocket;
   banner: string;
   externalIP: string;
 };
@@ -59,10 +59,10 @@ export async function connectRelay(
 ) {
   checkProtocolCapabilities();
   const engine = protocolEngine();
-  let socket: CrocSocket | undefined;
+  let socket: AkesiSocket | undefined;
   let pakeHandle: number | undefined;
   try {
-    socket = await CrocSocket.connect(
+    socket = await AkesiSocket.connect(
       settings.gatewayURL,
       relayIndex,
       port,
@@ -101,7 +101,7 @@ export async function connectRelay(
     if (signal?.aborted) throw error;
     if (error instanceof RelayConnectionError) throw error;
     throw new RelayConnectionError(
-      `Could not establish the croc relay connection: ${errorMessage(error)}`,
+      `Could not establish the akesi relay connection: ${errorMessage(error)}`,
       error,
     );
   } finally {
@@ -121,10 +121,10 @@ export async function measureRelayLatency(
   signal?.addEventListener("abort", abort, { once: true });
   const timer = window.setTimeout(abort, timeoutMs);
   const started = performance.now();
-  let socket: CrocSocket | undefined;
+  let socket: AkesiSocket | undefined;
   try {
     const address = relayAddress(settings, relayIndex);
-    socket = await CrocSocket.connect(
+    socket = await AkesiSocket.connect(
       settings.gatewayURL,
       relayIndex,
       controlPort(address),
@@ -144,15 +144,15 @@ export async function measureRelayLatency(
 }
 
 export async function sendControl(
-  socket: CrocSocket,
-  message: CrocMessage,
+  socket: AkesiSocket,
+  message: AkesiMessage,
   key?: Uint8Array,
 ) {
   await socket.send(await encodeMessage(protocolEngine(), message, key));
 }
 
 export async function receiveControl(
-  socket: CrocSocket,
+  socket: AkesiSocket,
   key?: Uint8Array,
   maxSize?: number,
 ) {

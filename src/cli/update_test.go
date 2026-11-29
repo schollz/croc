@@ -29,7 +29,7 @@ func TestStandaloneUpdateVerifiesAndReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive := updateTestArchive(t, "#!/bin/sh\nprintf 'croc version 11.4.1\\n'\n")
+	archive := updateTestArchive(t, "#!/bin/sh\nprintf 'akesi version 11.4.1\\n'\n")
 	digest := sha256.Sum256(archive)
 	validChecksums := []byte(fmt.Sprintf("%x  %s\n", digest, asset))
 
@@ -42,8 +42,8 @@ func TestStandaloneUpdateVerifiesAndReplaces(t *testing.T) {
 		{name: "checksum mismatch", checksums: []byte(strings.Repeat("0", 64) + "  " + asset + "\n"), wantError: "checksum verification failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			target := filepath.Join(t.TempDir(), "croc")
-			const original = "#!/bin/sh\nprintf 'croc version 11.4.0\\n'\n"
+			target := filepath.Join(t.TempDir(), "akesi")
+			const original = "#!/bin/sh\nprintf 'akesi version 11.4.0\\n'\n"
 			if err := os.WriteFile(target, []byte(original), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestUpdateAssetNameForPlatform(t *testing.T) {
 	} {
 		t.Run(test.goos+"/"+test.goarch+"/"+test.goarm, func(t *testing.T) {
 			got, err := updateAssetNameForPlatform("11.5.2", test.goos, test.goarch, test.goarm)
-			if want := "croc_v11.5.2_" + test.want; err != nil || got != want {
+			if want := "akesi_v11.5.2_" + test.want; err != nil || got != want {
 				t.Fatalf("asset = %q, error = %v; want %q", got, err, want)
 			}
 		})
@@ -134,7 +134,7 @@ func TestStandaloneUpdateRejectsUnsupportedPlatformBeforeDownload(t *testing.T) 
 		{"freebsd", "386"}, {"unknown", "amd64"},
 	} {
 		t.Run(test.goos+"/"+test.goarch, func(t *testing.T) {
-			target := filepath.Join(t.TempDir(), "croc")
+			target := filepath.Join(t.TempDir(), "akesi")
 			const original = "original executable"
 			if err := os.WriteFile(target, []byte(original), 0o755); err != nil {
 				t.Fatal(err)
@@ -148,7 +148,7 @@ func TestStandaloneUpdateRejectsUnsupportedPlatformBeforeDownload(t *testing.T) 
 				return updateAssetNameForPlatform(version, test.goos, test.goarch, "")
 			}
 			err := applyStandaloneUpdateWithAssetName(t.Context(), target, "11.5.2", client, assetName)
-			wantError := "croc releases do not contain an update for " + test.goos + "/" + test.goarch
+			wantError := "akesi releases do not contain an update for " + test.goos + "/" + test.goarch
 			if err == nil || err.Error() != wantError || requested {
 				t.Fatalf("error=%v, requested=%v; want %q without a download", err, requested, wantError)
 			}
@@ -165,8 +165,8 @@ func TestStandaloneUpdateRejectsUnsupportedPlatformBeforeDownload(t *testing.T) 
 }
 
 func TestUpdateGuidanceForUnmanagedInstallations(t *testing.T) {
-	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
-	target := filepath.Join(t.TempDir(), "croc")
+	t.Setenv("AKESI_CONFIG_DIR", t.TempDir())
+	target := filepath.Join(t.TempDir(), "akesi")
 	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +179,9 @@ func TestUpdateGuidanceForUnmanagedInstallations(t *testing.T) {
 		path string
 		want string
 	}{
-		{path: "/opt/homebrew/Cellar/croc/11.4.0/bin/croc", want: "brew upgrade croc"},
-		{path: "/nix/store/hash-croc/bin/croc", want: "Nix"},
-		{path: "/usr/bin/croc", want: "system package manager"},
+		{path: "/opt/homebrew/Cellar/akesi/11.4.0/bin/akesi", want: "brew upgrade akesi"},
+		{path: "/nix/store/hash-akesi/bin/akesi", want: "Nix"},
+		{path: "/usr/bin/akesi", want: "system package manager"},
 	} {
 		if got := updateGuidance(test.path); !strings.Contains(got, test.want) {
 			t.Errorf("updateGuidance(%q) = %q, want containing %q", test.path, got, test.want)
@@ -195,8 +195,8 @@ func TestPackageManagedUpdateRejectsStaleRegistration(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux package locations")
 	}
-	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
-	for _, target := range []string{"/usr/bin/croc", "/bin/croc", "/nix/store/hash-croc/bin/croc"} {
+	t.Setenv("AKESI_CONFIG_DIR", t.TempDir())
+	for _, target := range []string{"/usr/bin/akesi", "/bin/akesi", "/nix/store/hash-akesi/bin/akesi"} {
 		path, err := installManifestPath(true)
 		if err != nil {
 			t.Fatal(err)
@@ -219,7 +219,7 @@ func TestPackageManagedUpdateRejectsStaleRegistration(t *testing.T) {
 			t.Fatalf("%s: unexpected update error: %v", target, err)
 		}
 	}
-	if packageManagedLocation("/usr/local/bin/croc") {
+	if packageManagedLocation("/usr/local/bin/akesi") {
 		t.Fatal("standalone installer location must remain eligible")
 	}
 }
@@ -234,7 +234,7 @@ func updateTestArchive(t *testing.T, executable string) []byte {
 	gzipWriter := gzip.NewWriter(&archive)
 	tarWriter := tar.NewWriter(gzipWriter)
 	if err := tarWriter.WriteHeader(&tar.Header{
-		Name: "croc", Mode: 0o755, Size: int64(len(executable)), Typeflag: tar.TypeReg,
+		Name: "akesi", Mode: 0o755, Size: int64(len(executable)), Typeflag: tar.TypeReg,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/receivefs"
+	"github.com/homura-ai/akesi/src/codephrase"
+	"github.com/homura-ai/akesi/src/receivefs"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -85,7 +85,7 @@ func bigFile() {
 }
 
 func benchmarkHashFile() string {
-	if filename := os.Getenv("CROC_BENCH_FILE"); filename != "" {
+	if filename := os.Getenv("AKESI_BENCH_FILE"); filename != "" {
 		return filename
 	}
 	bigFile()
@@ -214,7 +214,7 @@ func TestRemoveMarkedFilesIgnoresTransferredCleanupFile(t *testing.T) {
 		assert.NoError(t, os.WriteFile(target, []byte("keep"), 0o600))
 	}
 
-	transferredCleanupFile := filepath.Join(receiverDir, "croc-marked-files.txt")
+	transferredCleanupFile := filepath.Join(receiverDir, "akesi-marked-files.txt")
 	contents := fmt.Sprintf("secret.txt\n../victim-sibling.txt\n%s\n", absoluteTarget)
 	assert.NoError(t, os.WriteFile(transferredCleanupFile, []byte(contents), 0o600))
 
@@ -238,7 +238,7 @@ func TestRemoveMarkedFilesRemovesOnlyLocalMarkedFiles(t *testing.T) {
 	assert.NoError(t, os.Mkdir(workingDir, 0o755))
 	t.Chdir(workingDir)
 
-	localTarget := filepath.Join(workingDir, "croc-temp-file")
+	localTarget := filepath.Join(workingDir, "akesi-temp-file")
 	parentTarget := filepath.Join(root, "parent-file")
 	assert.NoError(t, os.WriteFile(localTarget, []byte("remove"), 0o600))
 	assert.NoError(t, os.WriteFile(parentTarget, []byte("keep"), 0o600))
@@ -886,7 +886,7 @@ func TestResolveUnzipPathRejectsNonLocalEntries(t *testing.T) {
 	}{
 		{
 			name:  "absolute path",
-			entry: filepath.Join(string(os.PathSeparator), "tmp", "croc-absolute-escape.txt"),
+			entry: filepath.Join(string(os.PathSeparator), "tmp", "akesi-absolute-escape.txt"),
 		},
 		{
 			name:  "parent directory",
@@ -894,11 +894,11 @@ func TestResolveUnzipPathRejectsNonLocalEntries(t *testing.T) {
 		},
 		{
 			name:  "parent traversal",
-			entry: filepath.Join("..", "croc-relative-escape.txt"),
+			entry: filepath.Join("..", "akesi-relative-escape.txt"),
 		},
 		{
 			name:  "nested parent traversal",
-			entry: filepath.Join("safe", "..", "..", "croc-relative-escape.txt"),
+			entry: filepath.Join("safe", "..", "..", "akesi-relative-escape.txt"),
 		},
 		{
 			name:  "empty path",

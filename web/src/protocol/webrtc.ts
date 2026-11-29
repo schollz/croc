@@ -1,13 +1,13 @@
 import { FrameDecoder, encodeFrame } from "./framing";
 import { receiveControl, sendControl } from "./relay";
-import type { CrocSocket } from "./transport";
-import type { CrocMessage } from "./types";
+import type { AkesiSocket } from "./transport";
+import type { AkesiMessage } from "./types";
 
 // WebRTC gives the browser its only direct path to a peer. When both sides
 // advertise WEBRTC_FEATURE, the sender ends negotiation with a
 // transport-select message: "webrtc" after an offer/answer exchange on the
 // encrypted control channel, or "relay". Only STUN is configured, so a
-// failed connection falls back to the croc relay rather than to a TURN relay.
+// failed connection falls back to the akesi relay rather than to a TURN relay.
 export const WEBRTC_FEATURE = "webrtc-v1";
 export const TRANSPORT_WEBRTC = "webrtc";
 export const TRANSPORT_RELAY = "relay";
@@ -24,7 +24,7 @@ const HIGH_WATER = 4 * 1024 * 1024;
 const LOW_WATER = 1024 * 1024;
 const LABEL_PREFIX = "croc-";
 
-// DataSocket is what file transfers need from a data stream; CrocSocket and
+// DataSocket is what file transfers need from a data stream; AkesiSocket and
 // DataChannelSocket both provide it.
 export interface DataSocket {
   send(payload: Uint8Array): Promise<void>;
@@ -53,7 +53,7 @@ type DataChannelLike = Pick<
   | "removeEventListener"
 >;
 
-// DataChannelSocket carries croc's framed messages over a data channel as a
+// DataChannelSocket carries akesi's framed messages over a data channel as a
 // byte stream, split into MAX_MESSAGE_SIZE messages, with bufferedAmount
 // backpressure.
 export class DataChannelSocket implements DataSocket {
@@ -255,7 +255,7 @@ function newPeerConnection(stunServers: string[]) {
 // sockets, or undefined when no direct path appeared; the caller then selects
 // the relay.
 export async function offerWebRTC(
-  control: CrocSocket,
+  control: AkesiSocket,
   key: Uint8Array,
   stunServers: string[],
   signal?: AbortSignal,
@@ -283,7 +283,7 @@ export async function offerWebRTC(
     // No offer was sent, so the receiver is still waiting for a selection.
     return undefined;
   }
-  let answer: CrocMessage;
+  let answer: AkesiMessage;
   try {
     await sendControl(
       control,
@@ -337,9 +337,9 @@ export interface WebRTCAnswer {
 // answerWebRTC answers the sender's offer. An answer it cannot create is sent
 // empty, so the sender selects the relay instead of waiting.
 export async function answerWebRTC(
-  control: CrocSocket,
+  control: AkesiSocket,
   key: Uint8Array,
-  offer: CrocMessage,
+  offer: AkesiMessage,
   stunServers: string[],
   signal?: AbortSignal,
 ): Promise<WebRTCAnswer | undefined> {

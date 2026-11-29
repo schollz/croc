@@ -253,7 +253,7 @@ func ShowCommandCompletions(ctx *Context, command string) {
 
 // printHelpCustom renders the framework's built-in help without text/template.
 // Dynamic template method calls prevent the Go linker from eliminating unused
-// methods throughout the entire binary. croc only uses the built-in layouts, so
+// methods throughout the entire binary. akesi only uses the built-in layouts, so
 // a direct renderer keeps the same output while allowing method dead-code
 // elimination. templ is still used to distinguish app and subcommand layouts;
 // custom templates and functions are intentionally unsupported by this fork.

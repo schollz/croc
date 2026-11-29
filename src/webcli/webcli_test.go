@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	internalcli "github.com/schollz/croc/v11/internal/cli"
+	internalcli "github.com/homura-ai/akesi/internal/cli"
 )
 
 func TestStoreUploadEnvironmentConfiguration(t *testing.T) {
@@ -27,8 +27,8 @@ func TestStoreUploadEnvironmentConfiguration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for key, value := range map[string]string{
-				"CROC_STORE_CREATE_RATE": "60", "CROC_STORE_ACTIVE_UPLOADS": "10",
-				"CROC_STORE_UPLOAD_TIMEOUT": "2m", "CROC_STORE_TRUSTED_PROXY": "10.0.1.3/32, ::1/128",
+				"AKESI_STORE_CREATE_RATE": "60", "AKESI_STORE_ACTIVE_UPLOADS": "10",
+				"AKESI_STORE_UPLOAD_TIMEOUT": "2m", "AKESI_STORE_TRUSTED_PROXY": "10.0.1.3/32, ::1/128",
 			} {
 				t.Setenv(key, value)
 				if !tc.env {
@@ -53,7 +53,7 @@ func TestStoreUploadEnvironmentConfiguration(t *testing.T) {
 				}
 				return nil
 			}
-			if err := app.Run(append([]string{"croc-web"}, tc.args...)); err != nil {
+			if err := app.Run(append([]string{"akesi-web"}, tc.args...)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -71,7 +71,7 @@ func TestStoreUploadConfigurationValidation(t *testing.T) {
 		{"store-trusted-proxy", "10.0.1.3", "invalid --store-trusted-proxy"},
 	} {
 		t.Run(tc.flag+"="+tc.value, func(t *testing.T) {
-			err := newApp(context.Background()).Run([]string{"croc-web", "--store-dir", t.TempDir(), "--" + tc.flag, tc.value})
+			err := newApp(context.Background()).Run([]string{"akesi-web", "--store-dir", t.TempDir(), "--" + tc.flag, tc.value})
 			if err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -81,10 +81,10 @@ func TestStoreUploadConfigurationValidation(t *testing.T) {
 
 func TestAppIdentityAndArguments(t *testing.T) {
 	app := newApp(context.Background())
-	if app.Name != "croc-web" {
-		t.Fatalf("app name = %q, want croc-web", app.Name)
+	if app.Name != "akesi-web" {
+		t.Fatalf("app name = %q, want akesi-web", app.Name)
 	}
-	if err := app.Run([]string{"croc-web", "one.example", "two.example"}); err == nil {
+	if err := app.Run([]string{"akesi-web", "one.example", "two.example"}); err == nil {
 		t.Fatal("multiple public addresses unexpectedly succeeded")
 	}
 }
@@ -95,11 +95,11 @@ func TestStoreDownloadsFlagParsing(t *testing.T) {
 		args []string
 		want int
 	}{
-		{name: "default", args: []string{"croc-web"}, want: 1},
-		{name: "custom", args: []string{"croc-web", "--store-downloads", "6"}, want: 6},
+		{name: "default", args: []string{"akesi-web"}, want: 1},
+		{name: "custom", args: []string{"akesi-web", "--store-downloads", "6"}, want: 6},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			t.Setenv("CROC_STORE_DOWNLOADS", "")
+			t.Setenv("AKESI_STORE_DOWNLOADS", "")
 			app := newApp(context.Background())
 			var got int
 			app.Action = func(ctx *internalcli.Context) error {
@@ -117,14 +117,14 @@ func TestStoreDownloadsFlagParsing(t *testing.T) {
 }
 
 func TestStoreDownloadsEnvironmentConfiguration(t *testing.T) {
-	t.Setenv("CROC_STORE_DOWNLOADS", "12")
+	t.Setenv("AKESI_STORE_DOWNLOADS", "12")
 	app := newApp(context.Background())
 	var got int
 	app.Action = func(ctx *internalcli.Context) error {
 		got = ctx.Int("store-downloads")
 		return nil
 	}
-	if err := app.Run([]string{"croc-web"}); err != nil {
+	if err := app.Run([]string{"akesi-web"}); err != nil {
 		t.Fatalf("parse store downloads environment: %v", err)
 	}
 	if got != 12 {
@@ -134,7 +134,7 @@ func TestStoreDownloadsEnvironmentConfiguration(t *testing.T) {
 
 func TestStoreDownloadsMustBePositiveWhenStorageIsEnabled(t *testing.T) {
 	err := newApp(context.Background()).Run([]string{
-		"croc-web",
+		"akesi-web",
 		"--store-dir", t.TempDir(),
 		"--store-downloads", "0",
 	})
@@ -145,8 +145,8 @@ func TestStoreDownloadsMustBePositiveWhenStorageIsEnabled(t *testing.T) {
 
 func TestStoreMaxExpirationConfiguration(t *testing.T) {
 	t.Run("default is unlimited", func(t *testing.T) {
-		t.Setenv("CROC_STORE_MAX_EXPIRATION", "")
-		if err := os.Unsetenv("CROC_STORE_MAX_EXPIRATION"); err != nil {
+		t.Setenv("AKESI_STORE_MAX_EXPIRATION", "")
+		if err := os.Unsetenv("AKESI_STORE_MAX_EXPIRATION"); err != nil {
 			t.Fatal(err)
 		}
 		app := newApp(context.Background())
@@ -155,7 +155,7 @@ func TestStoreMaxExpirationConfiguration(t *testing.T) {
 			got = ctx.String("store-max-expiration")
 			return nil
 		}
-		if err := app.Run([]string{"croc-web"}); err != nil {
+		if err := app.Run([]string{"akesi-web"}); err != nil {
 			t.Fatal(err)
 		}
 		if got != "0" {
@@ -164,14 +164,14 @@ func TestStoreMaxExpirationConfiguration(t *testing.T) {
 	})
 
 	t.Run("environment", func(t *testing.T) {
-		t.Setenv("CROC_STORE_MAX_EXPIRATION", "2w")
+		t.Setenv("AKESI_STORE_MAX_EXPIRATION", "2w")
 		app := newApp(context.Background())
 		var got string
 		app.Action = func(ctx *internalcli.Context) error {
 			got = ctx.String("store-max-expiration")
 			return nil
 		}
-		if err := app.Run([]string{"croc-web"}); err != nil {
+		if err := app.Run([]string{"akesi-web"}); err != nil {
 			t.Fatal(err)
 		}
 		if got != "2w" {
@@ -180,14 +180,14 @@ func TestStoreMaxExpirationConfiguration(t *testing.T) {
 	})
 
 	t.Run("flag overrides environment", func(t *testing.T) {
-		t.Setenv("CROC_STORE_MAX_EXPIRATION", "2w")
+		t.Setenv("AKESI_STORE_MAX_EXPIRATION", "2w")
 		app := newApp(context.Background())
 		var got string
 		app.Action = func(ctx *internalcli.Context) error {
 			got = ctx.String("store-max-expiration")
 			return nil
 		}
-		if err := app.Run([]string{"croc-web", "--store-max-expiration", "3d"}); err != nil {
+		if err := app.Run([]string{"akesi-web", "--store-max-expiration", "3d"}); err != nil {
 			t.Fatal(err)
 		}
 		if got != "3d" {
@@ -200,7 +200,7 @@ func TestStoreMaxExpirationValidation(t *testing.T) {
 	for _, value := range []string{"30s", "0m", "-1h"} {
 		t.Run(value, func(t *testing.T) {
 			err := newApp(context.Background()).Run([]string{
-				"croc-web",
+				"akesi-web",
 				"--store-dir", t.TempDir(),
 				"--store-max-expiration", value,
 			})

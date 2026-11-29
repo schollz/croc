@@ -14,7 +14,7 @@ export type MessageType =
   | "webrtc-answer"
   | "transport-select";
 
-export interface CrocMessage {
+export interface AkesiMessage {
   t: MessageType;
   v?: number;
   m?: string;

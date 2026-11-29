@@ -1,4 +1,4 @@
-//go:build !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
+//go:build !akesi_no_tailcat && !croc_no_tailcat && (linux || darwin || freebsd || openbsd)
 
 package sshshare
 
@@ -142,7 +142,7 @@ func terminalCommand(command []string, directory string) (*exec.Cmd, error) {
 		}
 		cmd.Dir = absolute
 	}
-	cmd.Env = append(os.Environ(), "CROC_SSH_SESSION=1")
+	cmd.Env = append(os.Environ(), "AKESI_SSH_SESSION=1", "CROC_SSH_SESSION=1")
 	if os.Getenv("TERM") == "" {
 		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	}

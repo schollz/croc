@@ -1,5 +1,14 @@
 # Repository instructions
 
+## Project name
+
+The project is named akesi. Use `akesi` (and `akesi-web`, `AKESI_*`) in new
+code, docs and user-facing text. Say `croc` only for the upstream project,
+croc interoperability, and the `CROC_*` compatibility fallbacks. Keep wire
+protocol strings (room and PAKE names, magic bytes, the stored-transfer
+format, `X-Croc-*` headers) unchanged so akesi keeps working with croc
+clients and relays.
+
 ## Version control with Git
 
 Use Git for all version-control operations.
@@ -28,7 +37,7 @@ Never poll with `pgrep -f PATTERN` (or `ps | grep PATTERN`) from a shell whose
 own command line contains PATTERN. The wait loop then matches itself and never
 sees the job end.
 
-## Releasing croc
+## Releasing akesi
 
 Releases are prepared by the **Prepare Release** GitHub Actions workflow. Do not
 create or move a release tag manually: source-based package managers such as
@@ -47,7 +56,7 @@ rerun with the same tag while the release is absent or still a draft; the
 workflow rejects a mismatched tag or a release that has already been published.
 
 Before publishing, verify that the workflow's native binary checks report both
-`croc version X.Y.Z` and `croc-web version X.Y.Z` for the requested tag.
+`akesi version X.Y.Z` and `akesi-web version X.Y.Z` for the requested tag.
 
 ### Command-line release with `gh`
 
@@ -83,7 +92,7 @@ After correcting a transient problem, either run
 rerun is permitted only while the release is absent or still a draft.
 
 After a successful run, verify that the release is a draft and contains 34
-assets: 19 `croc` platform archives, the `croc-web` archive, the source archive,
+assets: 19 `akesi` platform archives, the `akesi-web` archive, the source archive,
 the twelve Linux DEB/RPM packages, and the checksum file.
 
 ```bash

@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	log "github.com/schollz/croc/v11/src/logger"
+	log "github.com/homura-ai/akesi/src/logger"
 	"github.com/schollz/pake/v3"
 
-	"github.com/schollz/croc/v11/src/comm"
-	"github.com/schollz/croc/v11/src/crypt"
-	"github.com/schollz/croc/v11/src/message"
-	"github.com/schollz/croc/v11/src/redact"
+	"github.com/homura-ai/akesi/src/comm"
+	"github.com/homura-ai/akesi/src/crypt"
+	"github.com/homura-ai/akesi/src/message"
+	"github.com/homura-ai/akesi/src/redact"
 )
 
 type server struct {
@@ -808,7 +808,7 @@ func PingServer(address string) (err error) {
 	return err
 }
 
-// MeasureServerLatency performs a complete croc ping/pong exchange within one
+// MeasureServerLatency performs a complete akesi ping/pong exchange within one
 // overall deadline and returns its elapsed duration.
 func MeasureServerLatency(address string, timeout time.Duration) (duration time.Duration, err error) {
 	return MeasureServerLatencyContext(context.Background(), address, timeout)

@@ -1,5 +1,5 @@
-BINARY := croc
-WEB_BINARY := croc-web
+BINARY := akesi
+WEB_BINARY := akesi-web
 AIR_VERSION := v1.65.1
 BUILD_FLAGS := -buildvcs=false -trimpath -tags netgo,osusergo
 LDFLAGS := -s -w -buildid=
@@ -15,7 +15,7 @@ web-assets:
 	cd web && if [ ! -d node_modules ]; then npm install; fi && npm run embed
 
 build-web: web-assets
-	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(WEB_BINARY) ./cmd/croc-web
+	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(WEB_BINARY) ./cmd/akesi-web
 
 serve:
 	go run github.com/air-verse/air@$(AIR_VERSION) -c .air.toml -- --bind 0.0.0.0:9014 --store-dir "$(STORE_DIR)" --store-downloads "$(STORE_DOWNLOADS)"

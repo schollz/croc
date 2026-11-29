@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_AKESI_GATEWAY_URL?: string;
+  readonly VITE_AKESI_RELAY_ADDRESSES?: string;
+  readonly VITE_AKESI_RELAY_PASSWORD?: string;
   readonly VITE_CROC_GATEWAY_URL?: string;
   readonly VITE_CROC_RELAY_ADDRESSES?: string;
   readonly VITE_CROC_RELAY_PASSWORD?: string;

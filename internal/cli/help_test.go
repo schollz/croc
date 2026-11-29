@@ -8,8 +8,8 @@ import (
 
 func TestDirectHelpRenderer(t *testing.T) {
 	app := NewApp()
-	app.Name = "croc"
-	app.HelpName = "croc"
+	app.Name = "akesi"
+	app.HelpName = "akesi"
 	app.Usage = "transfer files"
 	app.Version = "1.2.3"
 	app.Commands = []*Command{{
@@ -31,7 +31,7 @@ func TestDirectHelpRenderer(t *testing.T) {
 
 	help := output.String()
 	for _, expected := range []string{
-		"croc - transfer files",
+		"akesi - transfer files",
 		"VERSION:\n   1.2.3",
 		"send files",
 		"--quiet",
@@ -48,7 +48,7 @@ func TestDirectHelpRenderer(t *testing.T) {
 
 func TestDirectFishCompletionRenderer(t *testing.T) {
 	app := NewApp()
-	app.Name = "croc"
+	app.Name = "akesi"
 	app.Commands = []*Command{{Name: "send", Usage: "send files"}}
 	app.Flags = []Flag{&BoolFlag{Name: "quiet", Usage: "disable output"}}
 	app.Setup()
@@ -58,7 +58,7 @@ func TestDirectFishCompletionRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, expected := range []string{
-		"# croc fish shell completion",
+		"# akesi fish shell completion",
 		"if contains -- $i send help h",
 		"-l quiet -d 'disable output'",
 		"-a 'send' -d 'send files'",

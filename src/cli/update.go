@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	internalcli "github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/utils"
+	internalcli "github.com/homura-ai/akesi/internal/cli"
+	"github.com/homura-ai/akesi/src/utils"
 )
 
 const (
@@ -34,7 +34,7 @@ const (
 	maxUpdateArchiveSize     = 256 << 20
 	maxUpdateBinarySize      = 256 << 20
 	maxUpdateChecksumsSize   = 1 << 20
-	releaseDownloadURLFormat = "https://github.com/schollz/croc/releases/download/v%s/%s"
+	releaseDownloadURLFormat = "https://github.com/homura-ai/akesi/releases/download/v%s/%s"
 )
 
 type installManifest struct {
@@ -52,7 +52,7 @@ func updateCommand(c *internalcli.Context) error {
 	if !c.Bool("check") {
 		target, err := runningExecutable()
 		if err != nil {
-			return fmt.Errorf("locate running croc executable: %w", err)
+			return fmt.Errorf("locate running akesi executable: %w", err)
 		}
 		if packageManagedLocation(target) {
 			writer := io.Writer(os.Stdout)
@@ -64,7 +64,7 @@ func updateCommand(c *internalcli.Context) error {
 		}
 	}
 	if _, ok := parseReleaseVersion(Version); !ok {
-		return fmt.Errorf("cannot update development build %q; install a stable croc release first", Version)
+		return fmt.Errorf("cannot update development build %q; install a stable akesi release first", Version)
 	}
 	checker := transferVersionChecker{
 		currentVersion: Version,
@@ -74,27 +74,27 @@ func updateCommand(c *internalcli.Context) error {
 	var err error
 	latest, err := checker.fetchLatest(c.Context)
 	if err != nil {
-		return fmt.Errorf("check for a newer croc release: %w", err)
+		return fmt.Errorf("check for a newer akesi release: %w", err)
 	}
 	writer := io.Writer(os.Stdout)
 	if c.App != nil && c.App.Writer != nil {
 		writer = c.App.Writer
 	}
 	if !newerRelease(latest, Version) {
-		_, _ = fmt.Fprintf(writer, "croc v%s is up to date.\n", Version)
+		_, _ = fmt.Fprintf(writer, "akesi v%s is up to date.\n", Version)
 		return nil
 	}
-	_, _ = fmt.Fprintf(writer, "croc v%s is available (current: v%s).\n", latest, Version)
+	_, _ = fmt.Fprintf(writer, "akesi v%s is available (current: v%s).\n", latest, Version)
 	if c.Bool("check") {
 		return nil
 	}
 
 	target, err := runningExecutable()
 	if err != nil {
-		return fmt.Errorf("locate running croc executable: %w", err)
+		return fmt.Errorf("locate running akesi executable: %w", err)
 	}
 	if executableInvocationUsesSymlink(target) {
-		_, _ = fmt.Fprintf(writer, "The running croc command resolves through a symlink and will not be overwritten.\n%s\n", updateGuidance(target))
+		_, _ = fmt.Fprintf(writer, "The running akesi command resolves through a symlink and will not be overwritten.\n%s\n", updateGuidance(target))
 		return nil
 	}
 	eligible, reason := registeredWritableTarget(target)
@@ -103,7 +103,7 @@ func updateCommand(c *internalcli.Context) error {
 		return nil
 	}
 	if !c.Bool("yes") {
-		choice, promptErr := utils.GetInputContext(c.Context, fmt.Sprintf("Update croc from v%s to v%s? (y/N) ", Version, latest))
+		choice, promptErr := utils.GetInputContext(c.Context, fmt.Sprintf("Update akesi from v%s to v%s? (y/N) ", Version, latest))
 		if promptErr != nil {
 			if ctxErr := c.Context.Err(); ctxErr != nil {
 				return ctxErr
@@ -118,7 +118,7 @@ func updateCommand(c *internalcli.Context) error {
 	if err = applyStandaloneUpdate(c.Context, target, latest, newUpdateHTTPClient(updateDownloadTimeout)); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(writer, "Updated croc from v%s to v%s.\n", Version, latest)
+	_, _ = fmt.Fprintf(writer, "Updated akesi from v%s to v%s.\n", Version, latest)
 	return nil
 }
 
@@ -176,7 +176,7 @@ func installManifestPath(create bool) (string, error) {
 		return "", err
 	}
 	if directory == "" {
-		return "", errors.New("croc configuration directory is unavailable")
+		return "", errors.New("akesi configuration directory is unavailable")
 	}
 	return filepath.Join(directory, installManifestName), nil
 }
@@ -235,7 +235,7 @@ func registeredWritableTarget(target string) (bool, string) {
 		return false, "The running executable is not writable without privilege escalation or may be immutable."
 	}
 	_ = writable.Close()
-	probe, err := os.CreateTemp(filepath.Dir(target), ".croc-update-probe-*")
+	probe, err := os.CreateTemp(filepath.Dir(target), ".akesi-update-probe-*")
 	if err != nil {
 		return false, "The executable directory is not writable without privilege escalation."
 	}
@@ -250,34 +250,34 @@ func packageManagedLocation(target string) bool {
 		return false
 	}
 	target = filepath.Clean(target)
-	return target == "/usr/bin/croc" || target == "/bin/croc" || strings.HasPrefix(target, "/nix/store/")
+	return target == "/usr/bin/akesi" || target == "/bin/akesi" || strings.HasPrefix(target, "/nix/store/")
 }
 
 func updateGuidance(target string) string {
 	normalized := filepath.ToSlash(strings.ToLower(target))
 	switch {
-	case strings.Contains(normalized, "/cellar/croc/") || strings.Contains(normalized, "/linuxbrew/"):
-		return "Upgrade with Homebrew: brew upgrade croc"
+	case strings.Contains(normalized, "/cellar/akesi/") || strings.Contains(normalized, "/linuxbrew/"):
+		return "Upgrade with Homebrew: brew upgrade akesi"
 	case strings.HasPrefix(normalized, "/nix/store/"):
-		return "Upgrade croc through the Nix profile or NixOS configuration that owns it."
-	case strings.Contains(normalized, "/scoop/apps/croc/"):
-		return "Upgrade with Scoop: scoop update croc"
+		return "Upgrade akesi through the Nix profile or NixOS configuration that owns it."
+	case strings.Contains(normalized, "/scoop/apps/akesi/"):
+		return "Upgrade with Scoop: scoop update akesi"
 	case strings.Contains(normalized, "/chocolatey/"):
-		return "Upgrade with Chocolatey: choco upgrade croc"
+		return "Upgrade with Chocolatey: choco upgrade akesi"
 	case strings.Contains(normalized, "/conda/") || strings.Contains(normalized, "/miniconda") || strings.Contains(normalized, "/anaconda"):
-		return "Upgrade with Conda: conda update --channel conda-forge croc"
-	case normalized == "/opt/local/bin/croc":
-		return "Upgrade with MacPorts: sudo port selfupdate && sudo port upgrade croc"
-	case strings.Contains(normalized, "/com.termux/files/usr/bin/croc"):
-		return "Upgrade with Termux pkg: pkg upgrade croc"
-	case runtime.GOOS == "freebsd" && normalized == "/usr/local/bin/croc":
-		return "Upgrade with FreeBSD pkg: pkg upgrade croc (or rerun the official installer if it owns this file)"
-	case normalized == "/usr/bin/croc" || normalized == "/bin/croc":
-		return "Upgrade croc with the system package manager that installed it (for example apt, dnf, zypper, pacman, or apk)."
-	case strings.HasSuffix(normalized, "/go/bin/croc"):
-		return "Upgrade the Go installation: go install github.com/schollz/croc/v11@latest"
+		return "Upgrade with Conda: conda update --channel conda-forge akesi"
+	case normalized == "/opt/local/bin/akesi":
+		return "Upgrade with MacPorts: sudo port selfupdate && sudo port upgrade akesi"
+	case strings.Contains(normalized, "/com.termux/files/usr/bin/akesi"):
+		return "Upgrade with Termux pkg: pkg upgrade akesi"
+	case runtime.GOOS == "freebsd" && normalized == "/usr/local/bin/akesi":
+		return "Upgrade with FreeBSD pkg: pkg upgrade akesi (or rerun the official installer if it owns this file)"
+	case normalized == "/usr/bin/akesi" || normalized == "/bin/akesi":
+		return "Upgrade akesi with the system package manager that installed it (for example apt, dnf, zypper, pacman, or apk)."
+	case strings.HasSuffix(normalized, "/go/bin/akesi"):
+		return "Upgrade the Go installation: go install github.com/homura-ai/akesi@latest"
 	case runtime.GOOS == "windows":
-		return "Download the latest release from https://github.com/schollz/croc/releases/latest"
+		return "Download the latest release from https://github.com/homura-ai/akesi/releases/latest"
 	default:
 		prefix := shellQuote(filepath.Dir(target))
 		return "Upgrade with the official installer: curl https://getcroc.com | bash -s -- -p " + prefix
@@ -301,15 +301,15 @@ func applyStandaloneUpdateWithAssetName(ctx context.Context, target, version str
 		return err
 	}
 	archiveURL := fmt.Sprintf(releaseDownloadURLFormat, version, asset)
-	checksumsName := fmt.Sprintf("croc_v%s_checksums.txt", version)
+	checksumsName := fmt.Sprintf("akesi_v%s_checksums.txt", version)
 	checksumsURL := fmt.Sprintf(releaseDownloadURLFormat, version, checksumsName)
 	archive, err := downloadUpdate(ctx, client, archiveURL, maxUpdateArchiveSize)
 	if err != nil {
-		return fmt.Errorf("download croc update: %w", err)
+		return fmt.Errorf("download akesi update: %w", err)
 	}
 	checksums, err := downloadUpdate(ctx, client, checksumsURL, maxUpdateChecksumsSize)
 	if err != nil {
-		return fmt.Errorf("download croc checksums: %w", err)
+		return fmt.Errorf("download akesi checksums: %w", err)
 	}
 	if err = verifyUpdateChecksum(asset, archive, checksums); err != nil {
 		return err
@@ -321,9 +321,9 @@ func applyStandaloneUpdateWithAssetName(ctx context.Context, target, version str
 	if !current.Mode().IsRegular() || current.Mode()&os.ModeSymlink != 0 {
 		return errors.New("refusing to replace a non-regular or symlinked executable")
 	}
-	staged, err := os.CreateTemp(filepath.Dir(target), ".croc-update-*")
+	staged, err := os.CreateTemp(filepath.Dir(target), ".akesi-update-*")
 	if err != nil {
-		return fmt.Errorf("stage croc update: %w", err)
+		return fmt.Errorf("stage akesi update: %w", err)
 	}
 	stagedName := staged.Name()
 	defer os.Remove(stagedName)
@@ -337,17 +337,17 @@ func applyStandaloneUpdateWithAssetName(ctx context.Context, target, version str
 		err = closeErr
 	}
 	if err != nil {
-		return fmt.Errorf("stage croc update: %w", err)
+		return fmt.Errorf("stage akesi update: %w", err)
 	}
 	verification, err := exec.CommandContext(ctx, stagedName, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("verify staged croc executable: %w", err)
+		return fmt.Errorf("verify staged akesi executable: %w", err)
 	}
-	if got, want := strings.TrimSpace(string(verification)), "croc version "+version; got != want {
-		return fmt.Errorf("staged croc reports %q; expected %q", got, want)
+	if got, want := strings.TrimSpace(string(verification)), "akesi version "+version; got != want {
+		return fmt.Errorf("staged akesi reports %q; expected %q", got, want)
 	}
 	if err = os.Rename(stagedName, target); err != nil {
-		return fmt.Errorf("replace croc executable: %w", err)
+		return fmt.Errorf("replace akesi executable: %w", err)
 	}
 	return nil
 }
@@ -357,7 +357,7 @@ func downloadUpdate(ctx context.Context, client *http.Client, url string, limit 
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", "croc/"+Version)
+	request.Header.Set("User-Agent", "akesi/"+Version)
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
@@ -396,7 +396,7 @@ func verifyUpdateChecksum(asset string, archive, checksums []byte) error {
 	}
 	got := sha256.Sum256(archive)
 	if !bytes.Equal(got[:], decoded) {
-		return errors.New("croc update checksum verification failed")
+		return errors.New("akesi update checksum verification failed")
 	}
 	return nil
 }
@@ -408,7 +408,7 @@ func extractUpdateBinary(asset string, archive []byte, destination io.Writer) er
 			return err
 		}
 		for _, file := range reader.File {
-			if file.Name != "croc.exe" {
+			if file.Name != "akesi.exe" {
 				continue
 			}
 			if file.UncompressedSize64 > maxUpdateBinarySize {
@@ -424,11 +424,11 @@ func extractUpdateBinary(asset string, archive []byte, destination io.Writer) er
 				return err
 			}
 			if written != int64(file.UncompressedSize64) || written > maxUpdateBinarySize {
-				return errors.New("update archive contains a truncated or oversized croc executable")
+				return errors.New("update archive contains a truncated or oversized akesi executable")
 			}
 			return nil
 		}
-		return errors.New("update archive does not contain croc.exe")
+		return errors.New("update archive does not contain akesi.exe")
 	}
 	gzipReader, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
@@ -444,22 +444,22 @@ func extractUpdateBinary(asset string, archive []byte, destination io.Writer) er
 		if nextErr != nil {
 			return nextErr
 		}
-		if header.Name != "croc" {
+		if header.Name != "akesi" {
 			continue
 		}
 		if !header.FileInfo().Mode().IsRegular() || header.Size < 0 || header.Size > maxUpdateBinarySize {
-			return errors.New("update archive contains an invalid croc executable")
+			return errors.New("update archive contains an invalid akesi executable")
 		}
 		written, copyErr := io.Copy(destination, io.LimitReader(tarReader, maxUpdateBinarySize+1))
 		if copyErr != nil {
 			return copyErr
 		}
 		if written != header.Size {
-			return errors.New("update archive contains a truncated croc executable")
+			return errors.New("update archive contains a truncated akesi executable")
 		}
 		return nil
 	}
-	return errors.New("update archive does not contain croc")
+	return errors.New("update archive does not contain akesi")
 }
 
 func updateAssetName(version string) (string, error) {
@@ -478,7 +478,7 @@ func updateAssetName(version string) (string, error) {
 
 func updateAssetNameForPlatform(version, goos, goarch, goarm string) (string, error) {
 	if parsed, ok := parseReleaseVersion(version); !ok || parsed.String() != version {
-		return "", fmt.Errorf("invalid croc update version %q", version)
+		return "", fmt.Errorf("invalid akesi update version %q", version)
 	}
 	supported := map[string]map[string]bool{
 		"windows":   {"amd64": true, "386": true, "arm64": true},
@@ -490,7 +490,7 @@ func updateAssetNameForPlatform(version, goos, goarch, goarm string) (string, er
 		"openbsd":   {"amd64": true, "arm64": true},
 	}
 	if !supported[goos][goarch] {
-		return "", fmt.Errorf("croc releases do not contain an update for %s/%s", goos, goarch)
+		return "", fmt.Errorf("akesi releases do not contain an update for %s/%s", goos, goarch)
 	}
 	arch := map[string]string{
 		"amd64":   "64bit",
@@ -505,7 +505,7 @@ func updateAssetNameForPlatform(version, goos, goarch, goarm string) (string, er
 		}
 	}
 	if arch == "" {
-		return "", fmt.Errorf("croc releases do not contain an update for %s/%s", goos, goarch)
+		return "", fmt.Errorf("akesi releases do not contain an update for %s/%s", goos, goarch)
 	}
 	osName := map[string]string{
 		"darwin":    "macOS",
@@ -517,11 +517,11 @@ func updateAssetNameForPlatform(version, goos, goarch, goarm string) (string, er
 		"dragonfly": "DragonFlyBSD",
 	}[goos]
 	if osName == "" {
-		return "", fmt.Errorf("croc releases do not contain an update for %s/%s", goos, goarch)
+		return "", fmt.Errorf("akesi releases do not contain an update for %s/%s", goos, goarch)
 	}
 	extension := ".tar.gz"
 	if goos == "windows" {
 		extension = ".zip"
 	}
-	return fmt.Sprintf("croc_v%s_%s-%s%s", version, osName, arch, extension), nil
+	return fmt.Sprintf("akesi_v%s_%s-%s%s", version, osName, arch, extension), nil
 }

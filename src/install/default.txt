@@ -7,20 +7,20 @@
 #                 OR
 #                wget -qO- https://getcroc.com | bash
 # 
-#   DESCRIPTION: croc Installer Script.
+#   DESCRIPTION: akesi Installer Script.
 #
-#                This script installs croc into a specified prefix.
+#                This script installs akesi into a specified prefix.
 #                Default prefix = /usr/local/bin
 #
 #       OPTIONS: -p, --prefix "${INSTALL_PREFIX}"
-#                      Prefix to install croc into.  Defaults to /usr/local/bin
+#                      Prefix to install akesi into.  Defaults to /usr/local/bin
 #  REQUIREMENTS: bash, uname, tar/unzip, curl/wget, sudo/doas (if not run
 #                as root), install, mktemp, sha256sum/shasum/sha256
 #
 #          BUGS: ...hopefully not.  Please report.
 #
-#         NOTES: Homepage: https://schollz.com/software/croc
-#                  Issues: https://github.com/schollz/croc/issues
+#         NOTES: Homepage: https://github.com/homura-ai/akesi
+#                  Issues: https://github.com/homura-ai/akesi/issues
 #
 #       CREATED: 08/10/2019 16:41
 #      REVISION: 0.9.2
@@ -79,10 +79,10 @@ print_help() {
   local help_header
   local help_message
 
-  help_header="croc Installer Script"
+  help_header="akesi Installer Script"
   help_message="Usage:
   -p INSTALL_PREFIX
-      Prefix to install croc into.  Directory must already exist.
+      Prefix to install akesi into.  Directory must already exist.
       Default = /usr/local/bin ('\${PREFIX}/bin' on Termux for Android)
   
   -h
@@ -264,7 +264,7 @@ download_file() {
 
 #---  FUNCTION  ----------------------------------------------------------------
 #          NAME:  determine_latest_version
-#   DESCRIPTION:  Queries GitHub for the latest stable croc release. Attempts
+#   DESCRIPTION:  Queries GitHub for the latest stable akesi release. Attempts
 #                 to use curl, then wget. The response is parsed without jq.
 #    PARAMETERS:  none
 #       RETURNS:  0 = Version detected. Prints the version without its v prefix.
@@ -277,17 +277,17 @@ determine_latest_version() {
   local response
   local tag
 
-  api_url="https://api.github.com/repos/schollz/croc/releases/latest"
+  api_url="https://api.github.com/repos/homura-ai/akesi/releases/latest"
 
   if command -v curl >/dev/null 2>&1; then
     response="$(curl -fsSL \
       -H "Accept: application/vnd.github+json" \
-      -H "User-Agent: croc-installer" \
+      -H "User-Agent: akesi-installer" \
       "${api_url}")" || return 1
   elif command -v wget >/dev/null 2>&1; then
     response="$(wget --quiet \
       --header="Accept: application/vnd.github+json" \
-      --header="User-Agent: croc-installer" \
+      --header="User-Agent: akesi-installer" \
       -O - "${api_url}")" || return 1
   else
     return 20
@@ -542,7 +542,7 @@ install_file_linux() {
 #          NAME:  install_file_cygwin
 #   DESCRIPTION:  Installs a file into a location using 'install'.  If EUID not
 #                 0, then attempt to use sudo/doas (run_as).
-#                 Not really 100% sure this is how to install croc in cygwin.
+#                 Not really 100% sure this is how to install akesi in cygwin.
 #    PARAMETERS:  $1 = file to install
 #                 $2 = location to install file into
 #       RETURNS:  0 = File Installed
@@ -579,17 +579,17 @@ main() {
   local prefix
   local tmpdir
   local tmpdir_rcode
-  local croc_arch
-  local croc_arch_rcode
-  local croc_os
-  local croc_os_rcode
-  local croc_base_url
-  local croc_url
-  local croc_file
-  local croc_checksum_file
-  local croc_bin_name
-  local croc_version
-  local croc_dl_ext
+  local akesi_arch
+  local akesi_arch_rcode
+  local akesi_os
+  local akesi_os_rcode
+  local akesi_base_url
+  local akesi_url
+  local akesi_file
+  local akesi_checksum_file
+  local akesi_bin_name
+  local akesi_version
+  local akesi_dl_ext
   local download_file_rcode
   local download_checksum_file_rcode
   local checksum_check_rcode
@@ -602,9 +602,9 @@ main() {
   local zsh_autocomplete_prefix
   local autocomplete_install_rcode
 
-  croc_bin_name="croc"
-  croc_dl_ext="tar.gz"
-  croc_base_url="https://github.com/schollz/croc/releases/download"
+  akesi_bin_name="akesi"
+  akesi_dl_ext="tar.gz"
+  akesi_base_url="https://github.com/homura-ai/akesi/releases/download"
   prefix="${1}"
   bash_autocomplete_file="bash_autocomplete"
   bash_autocomplete_prefix="/etc/bash_completion.d"
@@ -614,20 +614,20 @@ main() {
   print_banner
   print_message "== Install prefix set to ${prefix}" "info"
 
-  croc_version="$(determine_latest_version)"
+  akesi_version="$(determine_latest_version)"
   case "${?}" in
-    "0" ) print_message "== Latest croc release is v${croc_version}" "info";;
-    "1" ) print_message "== Failed to query the latest croc release from the GitHub API. Check network access or GitHub API rate limits." "error"
+    "0" ) print_message "== Latest akesi release is v${akesi_version}" "info";;
+    "1" ) print_message "== Failed to query the latest akesi release from the GitHub API. Check network access or GitHub API rate limits." "error"
           exit 1;;
-    "2" ) print_message "== GitHub API response did not contain a valid vMAJOR.MINOR.PATCH croc release tag." "error"
+    "2" ) print_message "== GitHub API response did not contain a valid vMAJOR.MINOR.PATCH akesi release tag." "error"
           exit 1;;
     "20" ) print_message "== Failed to locate curl or wget" "error"
            exit 1;;
-       * ) print_message "== Failed to determine the latest croc release" "error"
+       * ) print_message "== Failed to determine the latest akesi release" "error"
            exit 1;;
   esac
   
-  tmpdir="$(make_tempdir "${croc_bin_name}")"
+  tmpdir="$(make_tempdir "${akesi_bin_name}")"
   tmpdir_rcode="${?}"
   if [[ "${tmpdir_rcode}" == "0" ]]; then
     print_message "== Created temp dir at ${tmpdir}" "info"
@@ -638,11 +638,11 @@ main() {
     exit 1
   fi
 
-  croc_arch="$(determine_arch)"
-  croc_arch_rcode="${?}"
-  if [[ "${croc_arch_rcode}" == "0" ]]; then
-    print_message "== Architecture detected as ${croc_arch}" "info"
-  elif [[ "${croc_arch_rcode}" == "1" ]]; then
+  akesi_arch="$(determine_arch)"
+  akesi_arch_rcode="${?}"
+  if [[ "${akesi_arch_rcode}" == "0" ]]; then
+    print_message "== Architecture detected as ${akesi_arch}" "info"
+  elif [[ "${akesi_arch_rcode}" == "1" ]]; then
     print_message "== Architecture not detected" "error"
     exit 1
   else
@@ -650,11 +650,11 @@ main() {
     exit 1
   fi
 
-  croc_os="$(determine_os)"
-  croc_os_rcode="${?}"
-  if [[ "${croc_os_rcode}" == "0" ]]; then
-    print_message "== OS detected as ${croc_os}" "info"
-  elif [[ "${croc_os_rcode}" == "1" ]]; then
+  akesi_os="$(determine_os)"
+  akesi_os_rcode="${?}"
+  if [[ "${akesi_os_rcode}" == "0" ]]; then
+    print_message "== OS detected as ${akesi_os}" "info"
+  elif [[ "${akesi_os_rcode}" == "1" ]]; then
     print_message "== OS not detected" "error"
     exit 1
   else
@@ -662,41 +662,41 @@ main() {
     exit 1
   fi
 
-  case "${croc_os}" in
-     "Darwin" ) croc_os="macOS";;
+  case "${akesi_os}" in
+     "Darwin" ) akesi_os="macOS";;
     *"BusyBox"* )
-        croc_os="Linux"
+        akesi_os="Linux"
         ;;
-    "MINGW"* ) croc_os="Windows";
-                croc_dl_ext="zip";;
-    "CYGWIN"* ) croc_os="Windows";
-                croc_dl_ext="zip";
+    "MINGW"* ) akesi_os="Windows";
+                akesi_dl_ext="zip";;
+    "CYGWIN"* ) akesi_os="Windows";
+                akesi_dl_ext="zip";
                 print_message "== Cygwin is currently unsupported." "error";
                 exit 1;;
   esac
 
-  case "${croc_arch}" in
-     "x86_64" ) croc_arch="64bit";;
-      "amd64" ) croc_arch="64bit";;
-    "aarch64" ) croc_arch="ARM64";;
-      "arm64" ) croc_arch="ARM64";;
-     "armv5l" ) croc_arch="ARMv5";;
-     "armv6l"|"armv7l"|"armv8l"|"armv9l" ) croc_arch="ARM";;
-       "i386"|"i486"|"i586"|"i686" ) croc_arch="32bit";;
-    "riscv64" ) croc_arch="RISCV64";;
-            * ) croc_arch="unknown";;
+  case "${akesi_arch}" in
+     "x86_64" ) akesi_arch="64bit";;
+      "amd64" ) akesi_arch="64bit";;
+    "aarch64" ) akesi_arch="ARM64";;
+      "arm64" ) akesi_arch="ARM64";;
+     "armv5l" ) akesi_arch="ARMv5";;
+     "armv6l"|"armv7l"|"armv8l"|"armv9l" ) akesi_arch="ARM";;
+       "i386"|"i486"|"i586"|"i686" ) akesi_arch="32bit";;
+    "riscv64" ) akesi_arch="RISCV64";;
+            * ) akesi_arch="unknown";;
   esac
-  croc_file="${croc_bin_name}_v${croc_version}_${croc_os}-${croc_arch}.${croc_dl_ext}"
-  croc_checksum_file="${croc_bin_name}_v${croc_version}_checksums.txt"
-  croc_url="${croc_base_url}/v${croc_version}/${croc_file}"
-  croc_checksum_url="${croc_base_url}/v${croc_version}/${croc_checksum_file}"
-  echo "${croc_url}" "${tmpdir}" "${croc_file}"
-  download_file "${croc_url}" "${tmpdir}" "${croc_file}"
+  akesi_file="${akesi_bin_name}_v${akesi_version}_${akesi_os}-${akesi_arch}.${akesi_dl_ext}"
+  akesi_checksum_file="${akesi_bin_name}_v${akesi_version}_checksums.txt"
+  akesi_url="${akesi_base_url}/v${akesi_version}/${akesi_file}"
+  akesi_checksum_url="${akesi_base_url}/v${akesi_version}/${akesi_checksum_file}"
+  echo "${akesi_url}" "${tmpdir}" "${akesi_file}"
+  download_file "${akesi_url}" "${tmpdir}" "${akesi_file}"
   download_file_rcode="${?}"
   if [[ "${download_file_rcode}" == "0" ]]; then
-    print_message "== Downloaded croc archive into ${tmpdir}" "info"
+    print_message "== Downloaded akesi archive into ${tmpdir}" "info"
   elif [[ "${download_file_rcode}" == "1" ]]; then
-    print_message "== Failed to download croc archive" "error"
+    print_message "== Failed to download akesi archive" "error"
     exit 1
   elif [[ "${download_file_rcode}" == "20" ]]; then
     print_message "== Failed to locate curl or wget" "error"
@@ -705,12 +705,12 @@ main() {
     print_message "== Return code of download tool returned an unexpected value of ${download_file_rcode}" "error"
     exit 1
   fi
-  download_file "${croc_checksum_url}" "${tmpdir}" "${croc_checksum_file}"
+  download_file "${akesi_checksum_url}" "${tmpdir}" "${akesi_checksum_file}"
   download_checksum_file_rcode="${?}"
   if [[ "${download_checksum_file_rcode}" == "0" ]]; then
-    print_message "== Downloaded croc checksums file into ${tmpdir}" "info"
+    print_message "== Downloaded akesi checksums file into ${tmpdir}" "info"
   elif [[ "${download_checksum_file_rcode}" == "1" ]]; then
-    print_message "== Failed to download croc checksums" "error"
+    print_message "== Failed to download akesi checksums" "error"
     exit 1
   elif [[ "${download_checksum_file_rcode}" == "20" ]]; then
     print_message "== Failed to locate curl or wget" "error"
@@ -720,12 +720,12 @@ main() {
     exit 1
   fi
 
-  checksum_check "${tmpdir}/${croc_checksum_file}" "${tmpdir}/${croc_file}" "${tmpdir}"
+  checksum_check "${tmpdir}/${akesi_checksum_file}" "${tmpdir}/${akesi_file}" "${tmpdir}"
   checksum_check_rcode="${?}"
   if [[ "${checksum_check_rcode}" == "0" ]]; then
-    print_message "== Checksum of ${tmpdir}/${croc_file} verified" "ok"
+    print_message "== Checksum of ${tmpdir}/${akesi_file} verified" "ok"
   elif [[ "${checksum_check_rcode}" == "1" ]]; then
-    print_message "== Failed to verify checksum of ${tmpdir}/${croc_file}" "error"
+    print_message "== Failed to verify checksum of ${tmpdir}/${akesi_file}" "error"
     exit 1
   elif [[ "${checksum_check_rcode}" == "20" ]]; then
     print_message "== Failed to find tool to verify sha256 sums" "error"
@@ -734,16 +734,16 @@ main() {
     print_message "== Failed to change into working directory ${tmpdir}" "error"
     exit 1
   else
-    print_message "== Unknown return code returned while checking checksum of ${tmpdir}/${croc_file}. Returned ${checksum_check_rcode}" "error"
+    print_message "== Unknown return code returned while checking checksum of ${tmpdir}/${akesi_file}. Returned ${checksum_check_rcode}" "error"
     exit 1
   fi
 
-  extract_file "${tmpdir}/${croc_file}" "${tmpdir}/" "${croc_dl_ext}"
+  extract_file "${tmpdir}/${akesi_file}" "${tmpdir}/" "${akesi_dl_ext}"
   extract_file_rcode="${?}"
   if [[ "${extract_file_rcode}" == "0" ]]; then
-    print_message "== Extracted ${croc_file} to ${tmpdir}/" "info"
+    print_message "== Extracted ${akesi_file} to ${tmpdir}/" "info"
   elif [[ "${extract_file_rcode}" == "1" ]]; then
-    print_message "== Failed to extract ${croc_file}" "error"
+    print_message "== Failed to extract ${akesi_file}" "error"
     exit 1
   elif [[ "${extract_file_rcode}" == "20" ]]; then
     print_message "== Failed to determine which extraction tool to use" "error"
@@ -778,27 +778,43 @@ main() {
     print_message "== Install prefix already exists. No need to create it." "info"
   fi
 
-  [ ! -d "${bash_autocomplete_prefix}/croc" ] && mkdir -p "${bash_autocomplete_prefix}/croc" >/dev/null 2>&1
-  case "${croc_os}" in
-    "Linux" ) install_file_linux "${tmpdir}/${croc_bin_name}" "${prefix}/";
+  [ ! -d "${bash_autocomplete_prefix}/akesi" ] && mkdir -p "${bash_autocomplete_prefix}/akesi" >/dev/null 2>&1
+  case "${akesi_os}" in
+    "Linux" ) install_file_linux "${tmpdir}/${akesi_bin_name}" "${prefix}/";
               install_file_rcode="${?}";;
-  "FreeBSD" ) install_file_freebsd "${tmpdir}/${croc_bin_name}" "${prefix}/";
+  "FreeBSD" ) install_file_freebsd "${tmpdir}/${akesi_bin_name}" "${prefix}/";
               install_file_rcode="${?}";;
-    "macOS" ) install_file_freebsd "${tmpdir}/${croc_bin_name}" "${prefix}/";
+    "macOS" ) install_file_freebsd "${tmpdir}/${akesi_bin_name}" "${prefix}/";
               install_file_rcode="${?}";;
-  "Windows" ) install_file_cygwin "${tmpdir}/${croc_bin_name}" "${prefix}/";
+  "Windows" ) install_file_cygwin "${tmpdir}/${akesi_bin_name}" "${prefix}/";
               install_file_rcode="${?}";;
   esac
 
   if [[ "${install_file_rcode}" == "0" ]] ; then
-    print_message "== Installed ${croc_bin_name} to ${prefix}/" "ok"
-    if "${prefix}/${croc_bin_name}" update --register-installer >/dev/null 2>&1; then
+    print_message "== Installed ${akesi_bin_name} to ${prefix}/" "ok"
+    if "${prefix}/${akesi_bin_name}" update --register-installer >/dev/null 2>&1; then
       print_message "== Registered this standalone installation for safe self-updates" "ok"
     else
       print_message "== Could not register this installation for self-updates" "warn"
     fi
+    # Keep the croc command name working for scripts written for croc, without
+    # replacing a separate croc installation.
+    if [[ "${akesi_os}" != "Windows" ]]; then
+      if [[ -L "${prefix}/croc" && "$(readlink "${prefix}/croc")" == "${akesi_bin_name}" ]]; then
+        print_message "== ${prefix}/croc already runs ${akesi_bin_name}" "info"
+      elif [[ ! -e "${prefix}/croc" && ! -L "${prefix}/croc" ]]; then
+        if { [[ -w "${prefix}" ]] && ln -s "${akesi_bin_name}" "${prefix}/croc"; } >/dev/null 2>&1 || \
+          run_as ln -s "${akesi_bin_name}" "${prefix}/croc" >/dev/null 2>&1; then
+          print_message "== Linked ${prefix}/croc to ${akesi_bin_name}" "ok"
+        else
+          print_message "== Could not link ${prefix}/croc to ${akesi_bin_name}" "warn"
+        fi
+      else
+        print_message "== Left the existing ${prefix}/croc in place" "info"
+      fi
+    fi
   elif [[ "${install_file_rcode}" == "1" ]]; then
-    print_message "== Failed to install ${croc_bin_name}" "error"
+    print_message "== Failed to install ${akesi_bin_name}" "error"
     exit 1
   elif [[ "${install_file_rcode}" == "20" ]]; then
     print_message "== Failed to locate 'install' command" "error"
@@ -812,12 +828,12 @@ main() {
   fi
 
   # case "$(basename ${SHELL})" in
-  #   "bash" ) install_file_linux "${tmpdir}/${bash_autocomplete_file}" "${bash_autocomplete_prefix}/croc";
+  #   "bash" ) install_file_linux "${tmpdir}/${bash_autocomplete_file}" "${bash_autocomplete_prefix}/akesi";
   #            autocomplete_install_rcode="${?}";;
-  #    "zsh" ) install_file_linux "${tmpdir}/${zsh_autocomplete_file}" "${zsh_autocomplete_prefix}/zsh_autocomplete_croc";
+  #    "zsh" ) install_file_linux "${tmpdir}/${zsh_autocomplete_file}" "${zsh_autocomplete_prefix}/zsh_autocomplete_akesi";
   #            autocomplete_install_rcode="${?}";
   #            print_message "== You will need to add the following to your ~/.zshrc to enable autocompletion" "info";
-  #            print_message "\nPROG=croc\n_CLI_ZSH_AUTOCOMPLETE_HACK=1\nsource /etc/zsh/zsh_autocomplete_croc\n" "info";;
+  #            print_message "\nPROG=akesi\n_CLI_ZSH_AUTOCOMPLETE_HACK=1\nsource /etc/zsh/zsh_autocomplete_akesi\n" "info";;
   #    *)      autocomplete_install_rcode="1";;
   # esac
 

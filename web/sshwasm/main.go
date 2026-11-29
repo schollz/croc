@@ -12,7 +12,7 @@ import (
 	"syscall/js"
 	"time"
 
-	internalssh "github.com/schollz/croc/v11/internal/sshclient"
+	internalssh "github.com/homura-ai/akesi/internal/sshclient"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -477,7 +477,7 @@ func (c *browserConn) Close() error {
 }
 
 func (c *browserConn) LocalAddr() net.Addr  { return browserAddr("browser") }
-func (c *browserConn) RemoteAddr() net.Addr { return browserAddr("croc-ssh") }
+func (c *browserConn) RemoteAddr() net.Addr { return browserAddr("akesi-ssh") }
 
 func (c *browserConn) SetDeadline(deadline time.Time) error {
 	c.deadlineMu.Lock()

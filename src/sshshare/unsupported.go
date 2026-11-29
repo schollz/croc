@@ -1,6 +1,6 @@
-//go:build croc_no_tailcat || (!linux && !windows && !darwin && !freebsd && !openbsd)
+//go:build akesi_no_tailcat || croc_no_tailcat || (!linux && !windows && !darwin && !freebsd && !openbsd)
 
-// Package sshshare provides croc's collaborative terminal feature. This file
+// Package sshshare provides akesi's collaborative terminal feature. This file
 // preserves the CLI and library surface in builds that intentionally omit the
 // Tailcat transport or target a platform Tailcat does not support.
 package sshshare
@@ -12,7 +12,7 @@ import (
 	"os"
 )
 
-var errUnsupported = errors.New("croc ssh is not supported in this build")
+var errUnsupported = errors.New("akesi ssh is not supported in this build")
 
 type Host struct{}
 

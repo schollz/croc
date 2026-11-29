@@ -51,7 +51,7 @@ jobs:
       - name: Test reserved relay listener lifecycle
         run: |
           go test ./src/tcp -run '^TestRunWithListener'
-          go test ./src/croc -run '^TestLocalRelay(Reservation|Startup)'
+          go test ./src/akesi -run '^TestLocalRelay(Reservation|Startup)'
 
       - name: Test SSH sharing protocol and lifecycle regressions
         run: |
@@ -60,7 +60,7 @@ jobs:
           go test ./src/message -run 'TestDecodeWithLimit'
 
       - name: Test malicious peer and historical protocol regressions
-        run: go test ./src/croc -run 'Test(HostilePortable|MarkedArchive|UnmarkedArchive|LocalIPExchange|FailedPakeConfirmation|ClientErrorsRedact)'
+        run: go test ./src/akesi -run 'Test(HostilePortable|MarkedArchive|UnmarkedArchive|LocalIPExchange|FailedPakeConfirmation|ClientErrorsRedact)'
 
   security-race-tests:
     name: Security race tests
@@ -88,7 +88,7 @@ jobs:
       - name: Race-test reserved relay listener lifecycle
         run: |
           go test -race ./src/tcp -run '^TestRunWithListener'
-          go test -race ./src/croc -run '^TestLocalRelay(Reservation|Startup)'
+          go test -race ./src/akesi -run '^TestLocalRelay(Reservation|Startup)'
 
       - name: Race-test SSH sharing protocol and lifecycle
         run: |
@@ -96,11 +96,11 @@ jobs:
           go test -race ./src/comm -run 'Test(ReceiveWithDeadlineLimit|NewConnectionContext)'
           go test -race ./src/message -run 'TestDecodeWithLimit'
 
-      - name: Race-test Croc and Tailcat transport lifecycle
+      - name: Race-test Akesi and Tailcat transport lifecycle
         run: |
           go test -race ./src/logger ./src/tailcattransport
           go test -race ./internal/tailcat -run 'HalfClose|ConnBlob|FetchDERPMapMemoryCache|Wire|ExpandWideDERPRegion|PeerConfig'
-          go test -race ./src/croc -run 'Tailcat|Staged|Transport'
+          go test -race ./src/akesi -run 'Tailcat|Staged|Transport'
 
   security-fuzz-smoke:
     name: Security fuzz smoke tests
@@ -124,6 +124,38 @@ jobs:
 
       - name: Fuzz ZIP parsing and preflight
         run: go test ./src/utils -run '^$' -fuzz '^FuzzZipPreflight$' -fuzztime 10s
+
+  croc-interop:
+    name: Interoperability with upstream croc
+    runs-on: ubuntu-24.04
+    env:
+      CROC_VERSION: v11.6.7
+      CROC_SHA256: 575a7b4fe53e7b8f2143e30c0f4971b7eb4573af0f921bb5e2db1e703a3bc180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '^1.27.1'
+
+      - name: Build akesi
+        run: CGO_ENABLED=0 go build -buildvcs=false -trimpath -o "$RUNNER_TEMP/akesi" .
+
+      - name: Download upstream croc
+        run: |
+          archive="croc_${CROC_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/schollz/croc/releases/download/${CROC_VERSION}/${archive}"
+          echo "${CROC_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/croc-release"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/croc-release" croc
+
+      - name: Transfer between akesi and croc
+        run: scripts/croc-interop.sh "$RUNNER_TEMP/akesi" "$RUNNER_TEMP/croc-release/croc"
 
   unit-tests:
     name: Go unit tests
@@ -154,21 +186,21 @@ jobs:
         run: |
           go version
           COMMON='-buildvcs=false -trimpath -tags netgo,osusergo'
-          RELAY_ONLY='-buildvcs=false -trimpath -tags netgo,osusergo,croc_no_tailcat'
+          RELAY_ONLY='-buildvcs=false -trimpath -tags netgo,osusergo,akesi_no_tailcat'
           SMALL='-s -w -buildid= -extldflags "-static"'
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-linux-amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=386 go build $COMMON -ldflags "$SMALL" -o croc-linux-386
-          GOARM=5 CGO_ENABLED=0 GOOS=linux GOARCH=arm go build $COMMON -ldflags "$SMALL" -o croc-linux-arm5
-          CGO_ENABLED=0 go test -tags croc_no_tailcat ./src/croc ./src/cli ./src/sshshare ./src/tailcattransport
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $RELAY_ONLY -ldflags "$SMALL" -o croc-linux-amd64-relay-only
-          CGO_ENABLED=0 GOOS=dragonfly GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-dragonfly-amd64
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=386 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-386
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-amd64
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-arm64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-linux-amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=386 go build $COMMON -ldflags "$SMALL" -o akesi-linux-386
+          GOARM=5 CGO_ENABLED=0 GOOS=linux GOARCH=arm go build $COMMON -ldflags "$SMALL" -o akesi-linux-arm5
+          CGO_ENABLED=0 go test -tags akesi_no_tailcat ./src/akesi ./src/cli ./src/sshshare ./src/tailcattransport
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $RELAY_ONLY -ldflags "$SMALL" -o akesi-linux-amd64-relay-only
+          CGO_ENABLED=0 GOOS=dragonfly GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-dragonfly-amd64
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=386 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-386
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-amd64
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-arm64
           CGO_ENABLED=0 GOOS=illumos GOARCH=amd64 go test -c -o /tmp/tailcattransport-illumos-amd64.test ./src/tailcattransport
           CGO_ENABLED=0 GOOS=linux GOARCH=386 go test -c -o /tmp/tailcattransport-linux-386.test ./src/tailcattransport
           GOARM=5 CGO_ENABLED=0 GOOS=linux GOARCH=arm go test -c -o /tmp/tailcattransport-linux-arm5.test ./src/tailcattransport
-          go test -tags croc_tailcat_bench ./src/croc -run '^$'
+          go test -tags akesi_tailcat_bench ./src/akesi -run '^$'
 
       - name: Build remaining platform targets
         if: github.event_name != 'pull_request'
@@ -176,21 +208,21 @@ jobs:
           COMMON='-buildvcs=false -trimpath -tags netgo,osusergo'
           SMALL='-s -w -buildid= -extldflags "-static"'
           DARWIN='-s -w -buildid= -extldflags "-sectcreate __TEXT __info_plist Info.plist"'
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-windows-amd64.exe
-          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-windows-arm64.exe
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm go build $COMMON -ldflags "$SMALL" -o croc-linux-arm
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-linux-arm64
-          CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build $COMMON -ldflags "$SMALL" -o croc-linux-riscv64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build $COMMON -ldflags "$DARWIN" -o croc-darwin-amd64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $COMMON -ldflags "$DARWIN" -o croc-darwin-arm64
-          CGO_ENABLED=0 GOOS=dragonfly GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-dragonfly-amd64
-          CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-freebsd-amd64
-          CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-freebsd-arm64
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=386 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-386
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-amd64
-          CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-netbsd-arm64
-          CGO_ENABLED=0 GOOS=openbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o croc-openbsd-amd64
-          CGO_ENABLED=0 GOOS=openbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o croc-openbsd-arm64
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-windows-amd64.exe
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-windows-arm64.exe
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm go build $COMMON -ldflags "$SMALL" -o akesi-linux-arm
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-linux-arm64
+          CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build $COMMON -ldflags "$SMALL" -o akesi-linux-riscv64
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build $COMMON -ldflags "$DARWIN" -o akesi-darwin-amd64
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $COMMON -ldflags "$DARWIN" -o akesi-darwin-arm64
+          CGO_ENABLED=0 GOOS=dragonfly GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-dragonfly-amd64
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-freebsd-amd64
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-freebsd-arm64
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=386 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-386
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-amd64
+          CGO_ENABLED=0 GOOS=netbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-netbsd-arm64
+          CGO_ENABLED=0 GOOS=openbsd GOARCH=amd64 go build $COMMON -ldflags "$SMALL" -o akesi-openbsd-amd64
+          CGO_ENABLED=0 GOOS=openbsd GOARCH=arm64 go build $COMMON -ldflags "$SMALL" -o akesi-openbsd-arm64
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -199,18 +231,18 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Build standalone croc-web
+      - name: Build standalone akesi-web
         run: |
           npm ci --prefix web
           npm run embed --prefix web
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -buildvcs=false -trimpath -tags netgo,osusergo \
             -ldflags='-s -w -buildid= -extldflags "-static"' \
-            -o croc-web-linux-amd64 ./cmd/croc-web
+            -o akesi-web-linux-amd64 ./cmd/akesi-web
 
       - name: Check static build of the linux version
         run: |
-          for binary in croc-linux-amd64 croc-web-linux-amd64; do
+          for binary in akesi-linux-amd64 akesi-web-linux-amd64; do
             if ldd "$binary" 2>&1 | grep -q "not a dynamic executable"; then
               echo "Static build confirmed: $binary"
             else
