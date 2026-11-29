@@ -23,7 +23,7 @@ export type BlogTextLink = {
 
 export type BlogBlock =
   | { type: "heading"; text: string; size?: "small" }
-  | { type: "image"; src: string; alt: string; width: number; height: number; caption: string }
+  | { type: "security-diagram"; kind: "relay" | "handshake"; caption: string }
   | { type: "paragraph"; text: string; links?: BlogTextLink[] }
   | { type: "list"; items: string[] }
   | { type: "code"; label: string; lines: string[] }
@@ -131,7 +131,7 @@ const fileTransferToolOrder = [
 
 export function blogWordCount(blocks: BlogBlock[]) {
   return blocks.flatMap((block) => {
-    if (block.type === "image") return [block.caption];
+    if (block.type === "security-diagram") return [block.caption];
     if (block.type === "list") return block.items;
     if (block.type === "code") return block.lines;
     if (block.type === "details") return [block.summary, ...block.lines];
@@ -180,11 +180,11 @@ const drafts: DraftBlogPost[] = [
     "blocks": [
       {
         "type": "paragraph",
-        "text": "You send a file with croc, get a few words back, and give those words to someone else. They type them in and receive the file. That seems suspiciously easy. How much security can a few ordinary words provide?"
+        "text": "**Croc keeps your files private with a short code and end-to-end encryption.** You send a file, get a few words back, and give those words to someone else. They type them in and receive the file. That seems suspiciously easy. How much security can a few ordinary words provide?"
       },
       {
         "type": "paragraph",
-        "text": "The answer comes from what croc does with those words. They let the two computers establish a strong encryption key without sending that key, or the secret used to authenticate the exchange, across the network. The file is encrypted on the sending computer and decrypted on the receiving computer. That is what end-to-end encryption means here. Croc’s documentation describes the code as the starting point for this exchange.",
+        "text": "**The code lets both computers establish a strong encryption key.** They do this without sending that key, or the secret used to authenticate the exchange, across the network. The file is encrypted on the sending computer and decrypted on the receiving computer. That is what end-to-end encryption means here. Croc’s documentation describes the code as the starting point for this exchange.",
         "links": [
           {
             "label": "Croc’s documentation",
@@ -194,18 +194,15 @@ const drafts: DraftBlogPost[] = [
       },
       {
         "type": "paragraph",
-        "text": "There are two problems to solve. The computers need to find each other, and they need to establish that they are talking to someone who knows the code. A relay helps with the first problem. It gives computers behind home routers and firewalls somewhere they can both connect. The cryptography handles the second."
+        "text": "**A secure transfer needs a connection and proof that the other computer knows the code.** A relay gives computers behind home routers and firewalls somewhere they can both connect. The cryptography checks who knows the code."
       },
       {
         "type": "paragraph",
-        "text": "Think of the relay as someone passing encrypted notes between two people. The relay never gets the key. It can carry the conversation without understanding the file being transferred. Running your own relay is an option, but keeping the file private should not depend on the relay operator being trustworthy."
+        "text": "**The relay carries encrypted data without receiving the key.** Think of it as someone passing encrypted notes between two people: it can carry the conversation without understanding the file being transferred. Running your own relay is an option, but keeping the file private should not depend on the relay operator being trustworthy."
       },
       {
-        "type": "image",
-        "src": "/blog/images/why-croc-is-secure-relay.png",
-        "alt": "Two laptops connect through a relay server and can also communicate directly.",
-        "width": 281,
-        "height": 249,
+        "type": "security-diagram",
+        "kind": "relay",
         "caption": "The relay helps the computers connect. The encryption key stays on the two computers."
       },
       {
@@ -215,19 +212,24 @@ const drafts: DraftBlogPost[] = [
       },
       {
         "type": "paragraph",
-        "text": "The clever part is called a password-authenticated key exchange, usually shortened to PAKE. Croc uses a protocol called SPAKE2. Both computers combine fresh, private randomness with the shared secret and exchange the resulting mathematical values. When their secrets match, they can arrive at the same strong key. Someone watching those exchanged values cannot feasibly work out that key."
+        "text": "**PAKE lets both computers agree on a strong key using the shared code.** The name stands for password-authenticated key exchange. Croc uses a protocol called SPAKE2. Both computers combine fresh, private randomness with the shared secret and exchange the resulting mathematical values. When their secrets match, they can arrive at the same strong key. Someone watching those exchanged values cannot feasibly work out that key."
+      },
+      {
+        "type": "security-diagram",
+        "kind": "handshake",
+        "caption": "Both computers create the same key. Someone recording the exchange cannot work out that key."
       },
       {
         "type": "paragraph",
-        "text": "This matters because ordinary password encryption has an obvious weakness: someone can copy the encrypted data and try passwords against it on their own computer. They can keep guessing while you sleep, buy groceries, or forget the file ever existed."
+        "text": "**Ordinary password encryption can leave a file open to repeated guesses.** Someone can copy the encrypted data and try passwords against it on their own computer. They can keep guessing while you sleep, buy groceries, or forget the file ever existed."
       },
       {
         "type": "paragraph",
-        "text": "PAKE is designed to prevent that kind of guessing from a recording of the exchange. Watching the conversation does not give an attacker a convenient way to check every possible code afterward. An attacker actively participating in the protocol gets one password guess per attempt. Further guesses require further interactions. That distinction is what makes a short, temporary code useful. It also explains why predictable custom codes are still a bad idea: online guesses remain possible."
+        "text": "**PAKE is designed to prevent code guessing from a recording of the exchange.** Watching the conversation does not give an attacker a convenient way to check every possible code afterward. An attacker actively participating in the protocol gets one password guess per attempt. Further guesses require further interactions. That distinction is what makes a short, temporary code useful. It also explains why predictable custom codes are still a bad idea: online guesses remain possible."
       },
       {
         "type": "paragraph",
-        "text": "The computers also check that they arrived at the same key before sending your files. Each side has to prove it can use the key. A stranger who guessed the wrong code cannot complete that check. For the details of the exchange, read PAKE, step by step.",
+        "text": "**The computers check that they arrived at the same key before sending your files.** Each side has to prove it can use the key. A stranger who guessed the wrong code cannot complete that check. For the details of the exchange, read PAKE, step by step.",
         "links": [
           {
             "label": "PAKE, step by step",
@@ -242,19 +244,19 @@ const drafts: DraftBlogPost[] = [
       },
       {
         "type": "paragraph",
-        "text": "Once that exchange succeeds, croc encrypts the transfer using AES-GCM. The AES part protects the contents. GCM adds an authentication check, which lets the receiver detect changes to an encrypted message. Someone interfering with the connection cannot quietly edit the file and produce a valid authentication tag without the key."
+        "text": "**Croc encrypts the transfer with AES-GCM after the key exchange succeeds.** The AES part protects the contents. GCM adds an authentication check, which lets the receiver detect changes to an encrypted message. Someone interfering with the connection cannot quietly edit the file and produce a valid authentication tag without the key."
       },
       {
         "type": "paragraph",
-        "text": "That gives the relay fairly limited powers. It can interrupt a transfer or refuse to connect people. It can observe connection information, timing, and how much traffic passes through it. End-to-end encryption protects the contents; it does not make the transfer invisible."
+        "text": "**The relay can disrupt a transfer and observe traffic, but it cannot read the file.** It can interrupt a transfer or refuse to connect people. It can observe connection information, timing, and how much traffic passes through it. End-to-end encryption protects the contents; it does not make the transfer invisible."
       },
       {
         "type": "paragraph",
-        "text": "The code still needs to stay private. Croc establishes that the other computer knows the secret, so anyone you give that secret to can try to participate. Send it through a conversation you trust, let croc generate a fresh code, and keep croc updated. Encryption also cannot protect a file from someone who already controls the computer where it is opened."
+        "text": "**Keep the code private and share it only with the intended recipient.** Croc establishes that the other computer knows the secret, so anyone you give that secret to can try to participate. Send it through a conversation you trust, let croc generate a fresh code, and keep croc updated. Encryption also cannot protect a file from someone who already controls the computer where it is opened."
       },
       {
         "type": "paragraph",
-        "text": "For an ordinary transfer, though, the useful result is simple: you can send a file through someone else’s infrastructure while keeping the ability to read it on the two computers involved. The short code makes the introduction. The computers do the much larger cryptographic work themselves."
+        "text": "**Croc lets you send a file through someone else’s infrastructure while keeping its contents private.** The short code makes the introduction. The computers do the much larger cryptographic work themselves."
       }
     ]
   },

@@ -62,8 +62,8 @@ describe("Blog", () => {
     const body = document.querySelector(".blog-article-body")!;
     expect(body.querySelector('p a[href="/blog/pake-step-by-step"]'))
       .toHaveAttribute("href", "/blog/pake-step-by-step");
-    expect(within(body as HTMLElement).getByRole("img"))
-      .toHaveAttribute("src", "/blog/images/why-croc-is-secure-relay.png");
+    expect(within(body as HTMLElement).getByRole("img", { name: /relay carries encrypted files and has no key/i })).toBeVisible();
+    expect(within(body as HTMLElement).getByRole("img", { name: /independently derive the same secret key/i })).toBeVisible();
     expect(body.querySelector('a[href*="redrocket"]')).toBeNull();
     expect(body.querySelectorAll("h2.is-small")).toHaveLength(2);
     expect(screen.queryByRole("navigation", { name: "In this field note" })).not.toBeInTheDocument();
@@ -75,7 +75,9 @@ describe("Blog", () => {
     expect(
       screen.getByRole("heading", { name: "Share a terminal with croc ssh" }),
     ).toBeVisible();
-    expect(document.querySelector(".article-byline time")).toBeVisible();
+    const byline = document.querySelector(".article-byline")!;
+    expect(byline.querySelector("time")).toBeVisible();
+    expect(byline.children).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Joining the terminal" })).toBeVisible();
     expect(
       screen.getByRole("heading", { name: "How it connects" }),
@@ -103,7 +105,9 @@ describe("Blog", () => {
     render(<Blog slug="croc-cli-speed-comparison" />);
 
     expect(screen.getByRole("heading", { name: "How fast is croc?" })).toBeVisible();
-    expect(document.querySelector(".article-byline time")).toBeVisible();
+    const byline = document.querySelector(".article-byline")!;
+    expect(byline.querySelector("time")).toBeVisible();
+    expect(byline.children).toHaveLength(1);
     expect(screen.getAllByRole("table")).toHaveLength(2);
     const folderTable = within(screen.getByRole("table", {
       name: "Multiple files · Mac to Toronto",
@@ -181,7 +185,9 @@ describe("Blog", () => {
     expect(
       screen.getByRole("heading", { name: "From croc v10 to v11" }),
     ).toBeVisible();
-    expect(document.querySelector(".article-byline time")).toBeVisible();
+    const byline = document.querySelector(".article-byline")!;
+    expect(byline.querySelector("time")).toBeVisible();
+    expect(byline.children).toHaveLength(1);
     expect(
       screen.getByRole("heading", { name: "Handshake and relay limits" }),
     ).toBeVisible();
@@ -207,7 +213,9 @@ describe("Blog", () => {
     expect(
       screen.getByRole("heading", { name: "croc v11.3 goes peer-to-peer" }),
     ).toBeVisible();
-    expect(document.querySelector(".article-byline time")).toBeVisible();
+    const byline = document.querySelector(".article-byline")!;
+    expect(byline.querySelector("time")).toBeVisible();
+    expect(byline.children).toHaveLength(1);
     expect(
       screen.getByRole("heading", {
         name: "Direct and relayed paths",

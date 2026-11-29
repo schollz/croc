@@ -30,7 +30,9 @@ describe("human SAS comparison", () => {
       act(() => {
         pending = verify(challenge, new AbortController().signal);
       });
-      expect(screen.getByText("aardvark adroitness")).toBeTruthy();
+      for (const word of challenge.words) {
+        expect(screen.getByText(word, { exact: true })).toBeVisible();
+      }
       expect(screen.getByText(/trusted call or channel/)).toBeTruthy();
       fireEvent.click(
         screen.getByRole("button", {

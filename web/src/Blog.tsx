@@ -32,6 +32,7 @@ import {
 } from "./blog-posts";
 import blogSEO from "./blog-seo.json";
 import { TransferLinks } from "./TransferLinks";
+import { SecurityDiagram } from "./SecurityDiagram";
 
 const { site, index: indexSEO } = blogSEO;
 const siteURL = site.url;
@@ -879,13 +880,8 @@ function BlogRichText({
 }
 
 function BlogBlockView({ block, index }: { block: BlogBlock; index: number }) {
-  if (block.type === "image") {
-    return (
-      <figure className="blog-inline-image">
-        <img src={block.src} alt={block.alt} width={block.width} height={block.height} loading="lazy" decoding="async" />
-        <figcaption>{block.caption}</figcaption>
-      </figure>
-    );
+  if (block.type === "security-diagram") {
+    return <SecurityDiagram kind={block.kind} caption={block.caption} />;
   }
   if (block.type === "heading") {
     return <h2 className={block.size === "small" ? "is-small" : undefined} id={headingID(block.text, index)}>{block.text}</h2>;
@@ -1106,11 +1102,7 @@ function BlogArticle({ post }: { post: BlogPost }) {
             <h1>{post.title}</h1>
             <p className="article-dek">{post.description}</p>
             <div className="article-byline">
-              <span>By {post.author}</span>
-              <span aria-hidden="true">·</span>
               <time dateTime={post.publishedAt}>{post.publishedLabel}</time>
-              <span aria-hidden="true">·</span>
-              <span>{post.readingMinutes} min read</span>
             </div>
           </header>
 
