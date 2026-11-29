@@ -2037,14 +2037,14 @@ for (const direction of ["CLI → Web", "Web → CLI"]) {
       if (direction === "CLI → Web") {
         await chooseTask(page, "Receive files");
         panel = page.locator(".receive-panel");
-        if (requester === "Web") await panel.getByLabel("Compare verification words").check();
+        if (requester === "Web") await panel.getByLabel("Confirm with verification words").check();
         const secret = "sas-cli-browser-" + requester.toLowerCase();
         await panel.getByLabel("Croc code or stored link").fill(secret);
         await panel.getByLabel("Croc code or stored link").press("Enter");
         cli = runCroc([...args, "send", "--no-local", ...fixtures.paths], secret, config, crocBinary, {}, true);
       } else {
         panel = await prepareWebSender(page, fixtures);
-        if (requester === "Web") await panel.getByLabel("Compare verification words").check();
+        if (requester === "Web") await panel.getByLabel("Confirm with verification words").check();
         await panel.getByRole("button", { name: "Send 3 files" }).click();
         const secret = await readGeneratedSecret(panel);
         cli = runCroc([...args, "--out", destination], secret, config, crocBinary, {}, true);
@@ -2084,12 +2084,12 @@ for (const requester of ["sender", "receiver", "both", "reject"]) {
     try {
       await Promise.all([configurePage(sender), configurePage(receiver)]);
       const sendPanel = await prepareWebSender(sender, fixtures);
-      if (requester !== "receiver") await sendPanel.getByLabel("Compare verification words").check();
+      if (requester !== "receiver") await sendPanel.getByLabel("Confirm with verification words").check();
       await sendPanel.getByRole("button", { name: "Send 3 files" }).click();
       const secret = await readGeneratedSecret(sendPanel);
       await chooseTask(receiver, "Receive files");
       const receivePanel = receiver.locator(".receive-panel");
-      if (requester === "receiver" || requester === "both") await receivePanel.getByLabel("Compare verification words").check();
+      if (requester === "receiver" || requester === "both") await receivePanel.getByLabel("Confirm with verification words").check();
       await receivePanel.getByLabel("Croc code or stored link").fill(secret);
       await receivePanel.getByLabel("Croc code or stored link").press("Enter");
       await expect(sendPanel.getByRole("button", { name: "Words match" })).toBeVisible();
@@ -2172,14 +2172,14 @@ for (const direction of ["legacy → Web", "Web → legacy"]) {
       if (direction === "legacy → Web") {
         await chooseTask(page, "Receive files");
         panel = page.locator(".receive-panel");
-        if (confirm) await panel.getByLabel("Compare verification words").check();
+        if (confirm) await panel.getByLabel("Confirm with verification words").check();
         const secret = "sas-legacy-to-browser";
         await panel.getByLabel("Croc code or stored link").fill(secret);
         await panel.getByLabel("Croc code or stored link").press("Enter");
         cli = runCroc([...commonCLIArgs(), "send", "--no-local", ...fixtures.paths], secret, config, legacy);
       } else {
         panel = await prepareWebSender(page, fixtures);
-        if (confirm) await panel.getByLabel("Compare verification words").check();
+        if (confirm) await panel.getByLabel("Confirm with verification words").check();
         await panel.getByRole("button", { name: "Send 3 files" }).click();
         const secret = await readGeneratedSecret(panel);
         cli = runCroc([...commonCLIArgs(), "--out", destination], secret, config, legacy);
