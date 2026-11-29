@@ -63,7 +63,7 @@ second, and an ETA calculated with `arrival-time`.
 
 ## Verify live transfers with two words
 
-Select **Compare verification words** before sending or receiving live files or
+Select **Confirm with verification words** before sending or receiving live files or
 text. A CLI peer can require the same step with `--confirm`. Both devices display
 the same two PGP words; compare both, in order, with the other person over a
 trusted call or independent authenticated channel, then choose **Words match**

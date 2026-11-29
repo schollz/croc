@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ShieldCheck } from "lucide-react";
 import type { SASChallenge } from "./protocol/types";
 
 export function useSASVerification() {
@@ -37,13 +38,20 @@ export function useSASVerification() {
       aria-label="Verify transfer"
       role="group"
     >
-      <h3>Compare verification words</h3>
-      <p className="sas-words">
-        <strong>{pending.challenge.words.join(" ")}</strong>
-      </p>
-      <p>
-        Compare these words with the other person over a trusted call or
-        channel.
+      <div className="sas-heading">
+        <ShieldCheck aria-hidden="true" />
+        <div>
+          <h3>Compare verification words</h3>
+          <p>
+            Compare these words with the other person over a trusted call or
+            channel. Continue only if they match exactly.
+          </p>
+        </div>
+      </div>
+      <p className="sas-words" aria-label="Verification words">
+        {pending.challenge.words.map((word, index) => (
+          <strong className="sas-word" key={index}>{word}</strong>
+        ))}
       </p>
       <div className="sas-actions">
         <button
@@ -51,6 +59,7 @@ export function useSASVerification() {
           type="button"
           onClick={() => pending.answer(true)}
         >
+          <Check aria-hidden="true" />
           Words match
         </button>
         <button
