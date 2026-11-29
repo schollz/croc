@@ -1,4 +1,7 @@
 export type MessageType =
+  | "sas-init"
+  | "sas-reveal"
+  | "sas-result"
   | "bundle-request"
   | "bundle-offer"
   | "bundle-ready"
@@ -116,7 +119,14 @@ export interface FileProgress {
   totalSize: number;
 }
 
+export interface SASChallenge {
+  format: "B256";
+  sessionID: string;
+  words: [string, string];
+}
+
 export interface TransferCallbacks {
+  onVerifySAS?(challenge: SASChallenge, signal: AbortSignal): Promise<boolean>;
   onConnectionPhase?(phase: "waiting" | "connected"): void;
   onStatus?(status: string): void;
   onProgress?(progress: FileProgress): void;

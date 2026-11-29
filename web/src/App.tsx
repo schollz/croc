@@ -1,3 +1,4 @@
+import { useSASVerification } from "./SASVerification";
 import {
   lazy,
   Suspense,
@@ -692,6 +693,11 @@ export function App() {
   );
   const [sshActive, setSSHActive] = useState(false);
   const [sendCode, setSendCode] = useState("");
+  const [sendConfirm, setSendConfirm] = useState(false);
+  const [receiveConfirm, setReceiveConfirm] = useState(false);
+  const sendSAS = useSASVerification();
+  const receiveSAS = useSASVerification();
+  useEffect(() => { if (sendMode === "stored") setSendConfirm(false); }, [sendMode]);
   const [sendLetters, setSendLetters] = useState(false);
   const [canSwitchSendCode, setCanSwitchSendCode] = useState(false);
   const [sendDetailsVisible, setSendDetailsVisible] = useState(false);
@@ -978,6 +984,7 @@ export function App() {
   }
 
   async function sendStored(signal: AbortSignal) {
+    if (sendConfirm) throw new Error("Verification words are only supported for live transfers");
     const prepared = await prepareStoredFiles(
       selectedFiles,
       storedSettings,
@@ -1034,12 +1041,14 @@ export function App() {
     if (!active()) return;
     try {
       await sendFiles({
+        confirm: sendConfirm,
         files: prepared,
         sendingText,
         secret: code,
         settings,
         signal,
         callbacks: {
+          onVerifySAS: sendSAS.verify,
           onConnectionPhase: (phase) => {
             if (!active()) return;
             sendConnectionPhase.current = phase;
@@ -1151,6 +1160,7 @@ export function App() {
   function receiveCallbacks(signal: AbortSignal): ReceiveCallbacks {
     const active = () => !signal.aborted && receiveAbort.current?.signal === signal;
     return {
+      onVerifySAS: receiveSAS.verify,
       onStatus: (status) => {
         if (active()) setReceiveStatus(status);
       },
@@ -1184,6 +1194,7 @@ export function App() {
   }
 
   async function receiveStored(signal: AbortSignal) {
+    if (receiveConfirm) throw new Error("Verification words are only supported for live transfers");
     setStoredReceiveActive(true);
     const share = parseStoredShare(receiveCode);
     setReceiveStatus("Opening stored link…");
@@ -1209,6 +1220,7 @@ export function App() {
 
   async function receiveDirect(signal: AbortSignal) {
     return receiveFiles({
+      confirm: receiveConfirm,
       secret: receiveCode.trim(),
       settings,
       signal,
@@ -1400,6 +1412,12 @@ export function App() {
               )}
             </div>
           </div>
+
+          {sendMode === "direct" && (
+            <label className="sas-option"><input type="checkbox" checked={sendConfirm}
+              disabled={sendBusy} onChange={(event) => setSendConfirm(event.target.checked)} /> Compare verification words</label>
+          )}
+          {sendSAS.panel}
 
           {sendContent === "files" || sendMode === "stored" ? (
             <>
@@ -1761,6 +1779,10 @@ export function App() {
               )}
             </div>
           </div>
+
+          <label className="sas-option"><input type="checkbox" checked={receiveConfirm}
+            disabled={receiveBusy} onChange={(event) => setReceiveConfirm(event.target.checked)} /> Compare verification words</label>
+          {receiveSAS.panel}
 
           {!receiveOnly && (
             <>

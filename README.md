@@ -353,6 +353,17 @@ this public routing rule. The generated sender caches the winning address in
 probing. A relay connection failure removes the cache so the following send
 measures the pool again; deleting the file also forces a new measurement.
 
+#### Compare verification words with `--confirm`
+
+Use `croc --confirm send file.txt` or `croc --confirm` when receiving to require
+both sides to compare two verification words before transferring files. Either
+side can enable it; the browser offers **Compare verification words**. Compare
+both words, in order, over a trusted call or independent authenticated channel,
+then approve on both devices. This adapts ZRTP's Short Authentication String
+(SAS) from [RFC 6189](https://www.rfc-editor.org/rfc/rfc6189.html#section-7) to
+croc's PAKE. `--yes` cannot bypass confirmation, and reconnecting requires a
+fresh comparison. Both clients must support it; stored transfers do not.
+
 #### Allow Overwriting Without Prompt
 
 To automatically overwrite files without prompting, use the `--overwrite` flag:

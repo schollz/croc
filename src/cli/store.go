@@ -253,6 +253,10 @@ func formatStoredSendInstructions(
 }
 
 func sendStored(c *cli.Context) error {
+	if c.Bool("confirm") {
+		return errors.New("--confirm is only supported for live transfers; stored transfers cannot compare verification words")
+	}
+
 	if c.String("text") != "" || c.Bool("zip") || c.Bool("git") ||
 		c.String("exclude") != "" || c.String("exclude-file") != "" {
 		return errors.New("stored mode supports regular file arguments only")
@@ -331,6 +335,10 @@ func sendStored(c *cli.Context) error {
 }
 
 func receiveStored(c *cli.Context, value string) error {
+	if c.Bool("confirm") {
+		return errors.New("--confirm is only supported for live transfers; stored transfers cannot compare verification words")
+	}
+
 	share, err := storecrypto.ParseShare(value)
 	if err != nil {
 		return err

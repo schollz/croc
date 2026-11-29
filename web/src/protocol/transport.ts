@@ -33,6 +33,8 @@ export class CrocSocket {
   private rawReaders: Reader[] = [];
   private rawBufferedBytes = 0;
   private failure?: Error;
+  private failureController = new AbortController();
+  get closedSignal() { return this.failureController.signal; }
   private mode: SocketMode = "framed";
 
   private constructor(socket: WebSocket, signal?: AbortSignal) {
@@ -221,6 +223,7 @@ export class CrocSocket {
   private fail(error: Error) {
     if (this.failure) return;
     this.failure = error;
+    this.failureController.abort(error);
     for (const reader of this.readers.splice(0)) reader.reject(error);
     for (const reader of this.rawReaders.splice(0)) reader.reject(error);
     this.rawMessages = [];

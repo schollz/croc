@@ -46,6 +46,7 @@ import (
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/redact"
+	"github.com/schollz/croc/v11/src/sas"
 	"github.com/schollz/croc/v11/src/tailcattransport"
 	"github.com/schollz/croc/v11/src/tcp"
 	"github.com/schollz/croc/v11/src/termui"
@@ -114,6 +115,7 @@ type Options struct {
 	OnlyLocal         bool
 	IgnoreStdin       bool
 	Ask               bool
+	Confirm           bool
 	SendingText       bool
 	NoCompress        bool
 	IP                string
@@ -140,6 +142,11 @@ type Options struct {
 	// write against that handle, so it never changes the process working
 	// directory and a folder later moved into its place is not used.
 	OutDir string `json:"-"`
+
+	// VerifySAS asks a human to compare this session's two words. Required
+	// whenever either peer enables Confirm. Missing callbacks and errors refuse;
+	// callbacks must return when ctx ends. File consent cannot approve SAS.
+	VerifySAS func(ctx context.Context, challenge SASChallenge) (bool, error) `json:"-"`
 
 	// Prompt, when set, answers croc's yes/no questions instead of reading
 	// stdin. It runs on a croc goroutine and must return when ctx ends. An
@@ -253,6 +260,9 @@ type Client struct {
 	pakeCurve                  string
 	pakeKeys                   pakekey.Keys
 	pakeConfirmationPending    bool
+	peerSAS                    bool
+	sasVerified                bool
+	sasPending                 bool
 	nextReconnectRoom          string
 	relayControlAddress        string
 	relayCapability            string
@@ -562,6 +572,8 @@ func (e pakeHandshakeError) Unwrap() error {
 }
 
 type transferAttemptState struct {
+	sas            sasAttemptState
+	sasDecisions   chan sasDecision
 	bundles        bundleAttemptState
 	ctx            context.Context
 	cancel         context.CancelCauseFunc
@@ -727,7 +739,7 @@ func (c *Client) waitForExternalIP() {
 }
 
 func (c *Client) canRetryTransfer(err error, attempt int) bool {
-	if err == nil || c.lifecycleSnapshot().Successful {
+	if err == nil || c.lifecycleSnapshot().Successful || c.sasPending {
 		return false
 	}
 	if attempt >= maxReconnectAttempts {
@@ -784,6 +796,9 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.pakeCurve = ""
 	c.pakeKeys = pakekey.Keys{}
 	c.pakeConfirmationPending = false
+	c.peerSAS = false
+	c.sasVerified = false
+	c.sasPending = false
 	c.peerPerFileCompression = false
 	c.peerInlineMetadata = false
 	c.peerProgressiveHash = false
@@ -2342,7 +2357,9 @@ func (c *Client) transfer() (err error) {
 		control:        c.connection(0),
 		tailcat:        tailcatAttemptState{setupDone: make(chan struct{})},
 		bundleReceived: make(chan *bundleReceiveUnit, 1),
+		sasDecisions:   make(chan sasDecision, 1),
 	}
+	defer attempt.sas.close()
 	attempt.bundles.attempt = attempt
 	c.bundles.active = &attempt.bundles
 	defer func() {
@@ -2437,6 +2454,14 @@ controlLoop:
 		case frame := <-frames:
 			readPending = false
 			data, err = frame.data, frame.err
+		case decision := <-attempt.sasDecisions:
+			if err = c.processSASDecision(decision, attempt); err != nil {
+				break controlLoop
+			}
+			continue
+		case <-attempt.ctx.Done():
+			err = context.Cause(attempt.ctx)
+			break controlLoop
 		case unit := <-attempt.bundleReceived:
 			if finishErr := c.finishReceivedBundle(unit); finishErr != nil {
 				err = bundleVisibleError(finishErr)
@@ -2862,6 +2887,7 @@ func (c *Client) processMessagePake(m message.Message, attempt *transferAttemptS
 	if m.Version != pakekey.ProtocolVersion {
 		return incompatiblePakeVersionError{got: m.Version}
 	}
+	c.peerSAS = supportsFeature(m.Features, sas.Feature)
 	c.tailcat.peerCapable = supportsFeature(m.Features, tailcatFeature)
 	c.tailcat.peerRequired = supportsFeature(m.Features, tailcatRequiredFeature)
 	c.peerInlineMetadata = supportsFeature(m.Features, inlinePeerMetadataFeature)
@@ -2999,10 +3025,14 @@ func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferA
 		return pakeHandshakeError{err: err}
 	}
 	c.dataAEAD = dataAEAD
+	if attempt != nil {
+		attempt.sas.root = c.pakeKeys.SASRoot
+		attempt.sas.sessionID = c.pakeKeys.SessionID
+	}
 	c.pakeKeys = pakekey.Keys{}
 	c.pakeConfirmationPending = false
 	c.markStartup("peer-pake-complete")
-	return c.activateSecureChannel(attempt)
+	return c.beginSAS(attempt)
 }
 
 func (c *Client) activateRelayDataChannels(attempt *transferAttemptState) (err error) {
@@ -3167,6 +3197,14 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 		return
 	}
 
+	if attempt != nil && attempt.sas.started && !attempt.sas.complete {
+		switch m.Type {
+		case message.TypeSASInit, message.TypeSASReveal, message.TypeSASResult, message.TypeError:
+		default:
+			return true, errors.New("transfer message before SAS verification completed")
+		}
+	}
+
 	if c.bundleState().lifecycle.ActiveID != 0 {
 		switch m.Type {
 		case message.TypeFinished, message.TypeRecipientReady, message.TypeCloseSender, message.TypeCloseRecipient:
@@ -3174,6 +3212,8 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 		}
 	}
 	switch m.Type {
+	case message.TypeSASInit, message.TypeSASReveal, message.TypeSASResult:
+		err = c.processSASMessage(m, attempt)
 	case message.TypeBundleRequest, message.TypeBundleOffer, message.TypeBundleReady, message.TypeBundleDone, message.TypeBundleClosed:
 		err = bundleVisibleError(c.processBundleMessage(m, attempt))
 	case message.TypeFinished:

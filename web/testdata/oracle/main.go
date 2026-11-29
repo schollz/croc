@@ -67,9 +67,13 @@ func call(q request) (any, error) {
 	case "derive":
 		k, _, err := crypt.New(q.Password, q.Salt)
 		return k, err
-	case "peer":
+	case "peer", "peer-sas":
 		k, err := pakekey.Derive(q.Key, pakekey.Context{Purpose: q.Purpose, Room: q.Room, Curve: q.Curve, Initiator: q.Initiator, Responder: q.Responder, Salt: q.Salt})
-		return map[string]any{"key": k.EncryptionKey, "confirmationA": k.ConfirmationA, "confirmationB": k.ConfirmationB}, err
+		result := map[string]any{"key": k.EncryptionKey, "confirmationA": k.ConfirmationA, "confirmationB": k.ConfirmationB}
+		if q.Method == "peer-sas" {
+			result["sasRoot"], result["sessionID"] = k.SASRoot, k.SessionID
+		}
+		return result, err
 	case "encrypt":
 		return crypt.Encrypt(q.Bytes, q.Key)
 	case "decrypt":

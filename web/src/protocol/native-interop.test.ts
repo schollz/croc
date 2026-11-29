@@ -167,7 +167,7 @@ describe("Go ↔ native protocol", () => {
               Initiator: initiator,
               Responder: responder,
             };
-            const expected = await oracle<Record<string, string>>("peer", args);
+            const expected = await oracle<Record<string, string>>("peer-sas", args);
             const actual = await engine.derivePeerKeys(
               js.key,
               salt,
@@ -181,6 +181,8 @@ describe("Go ↔ native protocol", () => {
               "key",
               "confirmationA",
               "confirmationB",
+              "sasRoot",
+              "sessionID",
             ] as const)
               expect(actual[key]).toEqual(decode(expected[key]));
             expect(

@@ -153,6 +153,58 @@ func TestPromptSenderAskForcesReceiverQuestion(t *testing.T) {
 	}
 }
 
+func TestPromptSASDoesNotUseFileConsent(t *testing.T) {
+	log := questionLog{answer: func(Question) bool { return true }}
+	_, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello"}, nil,
+		Options{NoPrompt: true, Confirm: true, Prompt: log.prompt, VerifySAS: func(context.Context, SASChallenge) (bool, error) { return true, nil }},
+		Options{NoPrompt: true, Prompt: log.prompt, VerifySAS: func(context.Context, SASChallenge) (bool, error) { return true, nil }})
+	if sendErr != nil || receiveErr != nil {
+		t.Fatalf("send error %v, receive error %v", sendErr, receiveErr)
+	}
+	if len(log.questions) != 1 || log.questions[0].Kind != QuestionAccept || log.questions[0].Required {
+		t.Errorf("questions = %+v, want normal optional file consent only", log.questions)
+	}
+}
+
+func TestPromptRecipientAskDoesNotEnableSAS(t *testing.T) {
+	log := questionLog{answer: func(Question) bool { return true }}
+	_, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello"}, nil,
+		Options{NoPrompt: true, Prompt: log.prompt},
+		Options{NoPrompt: true, Ask: true, Prompt: log.prompt})
+	if sendErr != nil || receiveErr != nil {
+		t.Fatalf("send error %v, receive error %v", sendErr, receiveErr)
+	}
+	if len(log.questions) != 1 || log.questions[0].Kind != QuestionAccept || !log.questions[0].Required {
+		t.Errorf("questions = %+v, want only a required receiver acceptance", log.questions)
+	}
+}
+
+func TestPromptAskAndConfirmAreIndependent(t *testing.T) {
+	log := questionLog{answer: func(Question) bool { return true }}
+	var mu sync.Mutex
+	var challenges []SASChallenge
+	verify := func(_ context.Context, q SASChallenge) (bool, error) {
+		mu.Lock()
+		challenges = append(challenges, q)
+		mu.Unlock()
+		return true, nil
+	}
+	_, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello"}, nil,
+		Options{NoPrompt: true, Ask: true, Confirm: true, Prompt: log.prompt, VerifySAS: verify},
+		Options{NoPrompt: true, Prompt: log.prompt, VerifySAS: verify})
+	if sendErr != nil || receiveErr != nil {
+		t.Fatalf("send error %v, receive error %v", sendErr, receiveErr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(challenges) != 2 || challenges[0] != challenges[1] {
+		t.Errorf("SAS challenges = %+v, want both peers to compare the same words", challenges)
+	}
+	if len(log.of(QuestionAccept)) != 1 || len(log.of(QuestionSend)) != 1 {
+		t.Errorf("questions = %+v, want legacy accept and send prompts as well", log.questions)
+	}
+}
+
 // An unchanged file is skipped without a question; a changed one is asked about.
 func TestPromptAnswersFileOverwrite(t *testing.T) {
 	log := questionLog{answer: func(Question) bool { return true }}

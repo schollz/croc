@@ -12,6 +12,7 @@
   --soft-border: #4b4b4b;
   --panel-tint: #0d0f0d;
   --danger: #fff;
+  --sas-words: #ffd75f;
 }
 
 :root[data-theme="light"] {
@@ -25,6 +26,7 @@
   --soft-border: #aaa;
   --panel-tint: #f7f6f2;
   --danger: #000;
+  --sas-words: #8a5a00;
 }
 
 * {
@@ -4248,3 +4250,11 @@ body:has(.relay-settings-modal[open]) {
     animation: none;
   }
 }
+
+.sas-option { display: flex; align-items: center; gap: .5rem; margin: 1rem 0; }
+.sas-option input { width: auto; }
+.sas-verification { padding: 1rem; margin: 1rem 0; border: 2px solid currentColor; border-radius: .75rem; }
+.sas-words { font-size: 1.5rem; overflow-wrap: anywhere; color: var(--sas-words); }
+
+.sas-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+.sas-actions button { flex: 1 1 10rem; }
