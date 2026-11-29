@@ -2338,7 +2338,7 @@ func waitForReconnectCondition(timeout time.Duration, condition func() bool) boo
 	return false
 }
 
-func runReconnectDropTest(t *testing.T, connIndex int, disableReceiverReconnect bool) error {
+func runReconnectDropTest(t *testing.T, connIndex int, disableReceiverReconnect bool, configure ...func(*Client, *Client)) error {
 	t.Helper()
 	tempFile, cleanup := createTestFile(t, 2*1024*1024)
 	defer cleanup()
@@ -2391,6 +2391,9 @@ func runReconnectDropTest(t *testing.T, connIndex int, disableReceiverReconnect 
 	}
 	if disableReceiverReconnect {
 		receiver.reconnectVersion = 0
+	}
+	for _, setup := range configure {
+		setup(sender, receiver)
 	}
 	deterministicReconnectRoom := sender.baseRoomName + "-reconnect-1"
 

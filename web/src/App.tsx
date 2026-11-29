@@ -1,3 +1,4 @@
+import { useSASVerification } from "./SASVerification";
 import {
   lazy,
   Suspense,
@@ -692,6 +693,10 @@ export function App() {
   );
   const [sshActive, setSSHActive] = useState(false);
   const [sendCode, setSendCode] = useState("");
+  const [sendConfirm, setSendConfirm] = useState(false);
+  const sendSAS = useSASVerification();
+  const receiveSAS = useSASVerification();
+  useEffect(() => { if (sendMode === "stored") setSendConfirm(false); }, [sendMode]);
   const [sendLetters, setSendLetters] = useState(false);
   const [canSwitchSendCode, setCanSwitchSendCode] = useState(false);
   const [sendDetailsVisible, setSendDetailsVisible] = useState(false);
@@ -978,6 +983,7 @@ export function App() {
   }
 
   async function sendStored(signal: AbortSignal) {
+    if (sendConfirm) throw new Error("Verification words are only supported for live transfers");
     const prepared = await prepareStoredFiles(
       selectedFiles,
       storedSettings,
@@ -1034,12 +1040,14 @@ export function App() {
     if (!active()) return;
     try {
       await sendFiles({
+        confirm: sendConfirm,
         files: prepared,
         sendingText,
         secret: code,
         settings,
         signal,
         callbacks: {
+          onVerifySAS: sendSAS.verify,
           onConnectionPhase: (phase) => {
             if (!active()) return;
             sendConnectionPhase.current = phase;
@@ -1151,6 +1159,7 @@ export function App() {
   function receiveCallbacks(signal: AbortSignal): ReceiveCallbacks {
     const active = () => !signal.aborted && receiveAbort.current?.signal === signal;
     return {
+      onVerifySAS: receiveSAS.verify,
       onStatus: (status) => {
         if (active()) setReceiveStatus(status);
       },
@@ -1209,6 +1218,7 @@ export function App() {
 
   async function receiveDirect(signal: AbortSignal) {
     return receiveFiles({
+      confirm: false,
       secret: receiveCode.trim(),
       settings,
       signal,
@@ -1388,7 +1398,13 @@ export function App() {
             </span>
             <div>
               <h2>{sendMode === "stored" ? "Store files" : "Send files"}</h2>
-              {sendMode === "stored" && (
+              {sendBusy ? (
+                <p>
+                  {sendMode === "direct" && sendContent === "text"
+                    ? `Text · ${formatBytes(sendTextBytes)}`
+                    : `${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} · ${formatBytes(totalSelectedSize)}`}
+                </p>
+              ) : sendMode === "stored" && (
                 <p>
                   {`Upload encrypted files for ${formatStoredExpiration(
                     storedExpiration.value,
@@ -1401,6 +1417,31 @@ export function App() {
             </div>
           </div>
 
+          {sendBusy && (sendContent === "files" || sendMode === "stored") && (
+            <ul className="file-list send-active-files">
+              {selectedFiles.map((file) => (
+                <li key={file.name}>
+                  <FileIcon aria-hidden="true" />
+                  <span className="file-name">{file.name}</span>
+                  <span>{formatBytes(file.size)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {sendBusy && !sendProgress && (
+            <div className="send-waiting-status" role="status" aria-live="polite">
+              <h3>{sendStatus}</h3>
+              {sendMode === "direct" && canSwitchSendCode && (
+                <p>Share the code or browser link below. Keep this tab open.</p>
+              )}
+            </div>
+          )}
+
+          {sendSAS.panel}
+
+          {!sendBusy && (
+            <>
           {sendContent === "files" || sendMode === "stored" ? (
             <>
               <button
@@ -1484,7 +1525,7 @@ export function App() {
             </>
           ) : (
             <div className="text-composer">
-              <label className="field-label" htmlFor="send-text">
+              <label className="visually-hidden" htmlFor="send-text">
                 Text to send
               </label>
               <textarea
@@ -1494,7 +1535,7 @@ export function App() {
                 placeholder="Paste a URL or short message"
                 spellCheck={true}
                 aria-invalid={sendTextBytes > maxTextTransferBytes}
-                aria-describedby="send-text-size send-text-help"
+                aria-describedby="send-text-size"
                 onChange={(event) => {
                   setSendText(event.target.value);
                   resetSendPresentation();
@@ -1509,63 +1550,122 @@ export function App() {
                   {formatBytes(sendTextBytes)} / 1 MiB
                   {sendTextBytes > maxTextTransferBytes ? " — too large" : ""}
                 </span>
-                <button
-                  className="send-content-link"
-                  type="button"
-                  disabled={sendBusy}
-                  onClick={() => {
-                    setSendContent("files");
-                    resetSendPresentation();
-                  }}
-                >
-                  <Upload aria-hidden="true" /> Send files instead
-                </button>
               </div>
-              <p id="send-text-help" className="field-help">
-                Sent directly and encrypted end-to-end. Text is not stored.
-              </p>
+              <button
+                className="send-content-link"
+                type="button"
+                disabled={sendBusy}
+                onClick={() => {
+                  setSendContent("files");
+                  resetSendPresentation();
+                }}
+              >
+                <Upload aria-hidden="true" /> Send files instead
+              </button>
             </div>
+          )}
+
+          {sendMode === "direct" && (
+            <label className="send-content-link send-verification-option">
+              <input
+                type="checkbox"
+                checked={sendConfirm}
+                disabled={sendBusy}
+                onChange={(event) => setSendConfirm(event.target.checked)}
+              />
+              Confirm with verification words
+            </label>
+          )}
+            </>
           )}
 
           {sendMode === "direct" && sendDetailsVisible && (
             <>
-              <div className="send-code">
-                <span className="send-code-label">Use this code:</span>
-                <code
-                  className={`send-code-value ${codeCopyState}`}
-                  data-format={sendLetters ? "letters" : "words"}
-                  aria-label="Croc code"
-                >
-                  {sendCode}
-                </code>
-                <button
-                  className={`send-code-copy ${codeCopyState}`}
-                  type="button"
-                  aria-label={codeCopyState === "copied" ? "Code copied" : "Copy code"}
-                  disabled={!sendCode}
-                  onClick={() => {
-                    const attempt = sendAttempt.current;
-                    void copyWithFeedback(
-                      sendCode,
-                      setCodeCopyState,
-                      codeCopyReset,
-                      () => sendAttempt.current === attempt,
-                    );
-                  }}
-                >
-                  {codeCopyState === "copied" ? <Check /> : <Copy />}
-                </button>
-                <span
-                  className="visually-hidden"
-                  role="status"
-                  aria-live="polite"
-                >
-                  {codeCopyState === "copied"
-                    ? "Copied"
-                    : codeCopyState === "error"
-                      ? "Copy failed"
-                      : ""}
-                </span>
+              <div className="direct-share-controls">
+                <div className="send-code">
+                  <span className="send-code-label">Use this code:</span>
+                  <code
+                    className={`send-code-value ${codeCopyState}`}
+                    data-format={sendLetters ? "letters" : "words"}
+                    aria-label="Croc code"
+                  >
+                    {sendCode}
+                  </code>
+                  <button
+                    className={`send-code-copy ${codeCopyState}`}
+                    type="button"
+                    aria-label={codeCopyState === "copied" ? "Code copied" : "Copy code"}
+                    disabled={!sendCode}
+                    onClick={() => {
+                      const attempt = sendAttempt.current;
+                      void copyWithFeedback(
+                        sendCode,
+                        setCodeCopyState,
+                        codeCopyReset,
+                        () => sendAttempt.current === attempt,
+                      );
+                    }}
+                  >
+                    {codeCopyState === "copied" ? <Check /> : <Copy />}
+                  </button>
+                  <span
+                    className="visually-hidden"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {codeCopyState === "copied"
+                      ? "Copied"
+                      : codeCopyState === "error"
+                        ? "Copy failed"
+                        : ""}
+                  </span>
+                </div>
+                {sendCode.trim().length >= 6 && (
+                  <div className="direct-share-link">
+                    <label htmlFor="direct-browser-link">Browser link</label>
+                    <div className="direct-share-row">
+                      <input
+                        id="direct-browser-link"
+                        readOnly
+                        value={directReceiveURL}
+                      />
+                      <button
+                        className={`secondary-button ${directLinkCopyState}`}
+                        type="button"
+                        aria-label={
+                          directLinkCopyState === "copied"
+                            ? "Browser link copied"
+                            : directLinkCopyState === "error"
+                              ? "Browser link copy failed"
+                              : "Copy browser link"
+                        }
+                        onClick={() => {
+                          const attempt = sendAttempt.current;
+                          void copyWithFeedback(
+                            directReceiveURL,
+                            setDirectLinkCopyState,
+                            directLinkCopyReset,
+                            () => sendAttempt.current === attempt,
+                          );
+                        }}
+                      >
+                        {directLinkCopyState === "copied" ? <Check /> : <Copy />}
+                        <span role="status" aria-live="polite">
+                          {directLinkCopyState === "copied"
+                            ? "Copied"
+                            : directLinkCopyState === "error"
+                              ? "Copy failed"
+                              : "Copy"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <ShareQRCode
+                  value={directReceiveURL}
+                  disabled={sendCode.trim().length < 6}
+                  description="Scan with a phone to open the receive page. Keep this browser open while the direct transfer runs."
+                />
               </div>
               <label className="send-code-format">
                 <input
@@ -1576,52 +1676,6 @@ export function App() {
                 />
                 Use letters instead
               </label>
-              {sendCode.trim().length >= 6 && (
-                <div className="direct-share-link">
-                  <label htmlFor="direct-browser-link">Browser link</label>
-                  <div className="direct-share-row">
-                    <input
-                      id="direct-browser-link"
-                      readOnly
-                      value={directReceiveURL}
-                    />
-                    <button
-                      className={`secondary-button ${directLinkCopyState}`}
-                      type="button"
-                      aria-label={
-                        directLinkCopyState === "copied"
-                          ? "Browser link copied"
-                          : directLinkCopyState === "error"
-                            ? "Browser link copy failed"
-                            : "Copy browser link"
-                      }
-                      onClick={() => {
-                        const attempt = sendAttempt.current;
-                        void copyWithFeedback(
-                          directReceiveURL,
-                          setDirectLinkCopyState,
-                          directLinkCopyReset,
-                          () => sendAttempt.current === attempt,
-                        );
-                      }}
-                    >
-                      {directLinkCopyState === "copied" ? <Check /> : <Copy />}
-                      <span role="status" aria-live="polite">
-                        {directLinkCopyState === "copied"
-                          ? "Copied"
-                          : directLinkCopyState === "error"
-                            ? "Copy failed"
-                            : "Copy"}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
-              <ShareQRCode
-                value={directReceiveURL}
-                disabled={sendCode.trim().length < 6}
-                description="Scan with a phone to open the receive page. Keep this browser open while the direct transfer runs."
-              />
             </>
           )}
 
@@ -1673,7 +1727,7 @@ export function App() {
 
           {!storedShareReady && (
             <>
-              {sendBusy || sendProgress ? (
+              {sendProgress ? (
                 <ProgressBlock
                   progress={sendProgress}
                   status={sendStatus}
@@ -1681,9 +1735,9 @@ export function App() {
                   startedAtMilliseconds={sendProgressStartedAt.current}
                   sampledAtMilliseconds={sendProgressSampledAt.current}
                 />
-              ) : (
+              ) : !sendBusy ? (
                 <StatusMessage activity={sendActivity} message={sendStatus} />
-              )}
+              ) : null}
               {completedSend.length > 0 && sendContent !== "text" && (
                 <p className="completed-count">
                   <Check /> {completedSend.length} verified
@@ -1695,14 +1749,14 @@ export function App() {
           {!storedShareReady && (
             sendBusy ? (
               <button
-                className="primary-button inverted"
+                className="secondary-button send-cancel-button"
                 type="button"
                 onClick={(event) => {
                   event.preventDefault();
                   sendAbort.current?.abort();
                 }}
               >
-                <X /> Cancel send
+                Cancel transfer
               </button>
             ) : (
               <button
@@ -1761,6 +1815,8 @@ export function App() {
               )}
             </div>
           </div>
+
+          {receiveSAS.panel}
 
           {!receiveOnly && (
             <>

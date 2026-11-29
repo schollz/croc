@@ -9,6 +9,8 @@ export interface PakeFinish {
 }
 
 export interface PeerKeys {
+  sasRoot: Uint8Array;
+  sessionID: Uint8Array;
   key: Uint8Array;
   confirmationA: Uint8Array;
   confirmationB: Uint8Array;

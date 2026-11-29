@@ -1,3 +1,4 @@
+import { SAS_FEATURE, verifySAS } from "./sas";
 import {
   BUNDLE_FEATURE,
   BUNDLE_LIMITS,
@@ -389,6 +390,7 @@ export async function sendFiles(options: {
   secret: string;
   settings: TransferSettings;
   callbacks?: TransferCallbacks;
+  confirm?: boolean;
   signal?: AbortSignal;
 }) {
   const {
@@ -464,7 +466,7 @@ export async function sendFiles(options: {
       v: PAKE_PROTOCOL_VERSION,
       b: finished.bytes,
       b2: salt,
-      f: [BUNDLE_FEATURE],
+      f: [BUNDLE_FEATURE, SAS_FEATURE],
     });
     const confirmationA = await receiveControl(control);
     if (confirmationA.t !== "pake-confirm" || !confirmationA.b) {
@@ -483,6 +485,9 @@ export async function sendFiles(options: {
     });
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
+    await verifySAS({ control, key, peerKeys, isSender: true,
+      confirm: options.confirm ?? false, peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
+      callbacks, signal });
 
     callbacks.onStatus?.("Opening encrypted data channels…");
     data = await openDataConnections(
@@ -856,6 +861,7 @@ export async function receiveFiles(options: {
   secret: string;
   settings: TransferSettings;
   callbacks: ReceiveCallbacks;
+  confirm?: boolean;
   signal?: AbortSignal;
 }) {
   const { secret, settings, callbacks, signal } = options;
@@ -902,7 +908,7 @@ export async function receiveFiles(options: {
       v: PAKE_PROTOCOL_VERSION,
       b: pake.bytes,
       b2: textEncoder.encode(curve),
-      f: [BUNDLE_FEATURE],
+      f: [BUNDLE_FEATURE, SAS_FEATURE],
     });
     const peerPake = await receiveControl(control);
     if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
@@ -941,6 +947,9 @@ export async function receiveFiles(options: {
     }
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
+    await verifySAS({ control, key, peerKeys, isSender: false,
+      confirm: options.confirm ?? false, peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
+      callbacks, signal });
     callbacks.onStatus?.("Opening transfer channels…");
     data = await openDataConnections(
       settings,
@@ -970,6 +979,7 @@ export async function receiveFiles(options: {
       throw new Error("Sender did not provide file metadata");
     }
     const sender = JSON.parse(textDecoder.decode(fileInfo.b)) as SenderInfoWire;
+
     const offer = validateSenderInfo(sender);
     callbacks.onStatus?.("Review the incoming files");
     const destination = await callbacks.onOffer(offer);

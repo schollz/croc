@@ -61,7 +61,48 @@ analytics.
 Active sends and receives show total and per-file progress, measured bytes per
 second, and an ETA calculated with `arrival-time`.
 
+## Verify live transfers with two words
+
+Select **Confirm with verification words** before sending or receiving live files or
+text. A CLI peer can require the same step with `--confirm`. Both devices display
+the same two PGP words; compare both, in order, with the other person over a
+trusted call or independent authenticated channel, then choose **Words match**
+on both devices. **Cancel** refuses the transfer. No file list or payload is
+exchanged before approval. File acceptance remains a separate step afterward.
+The CLI's `--ask` option retains its original machine-ID prompts independently
+of `--confirm`.
+
+This is a 16-bit SAS comparison adapted from RFC 6189, with fresh commitments
+and random nonces bound to croc's confirmed PAKE session. It requires both users
+to actually compare the words and has a 1-in-65,536 guessing probability per
+independent attempt. It is not full ZRTP interoperability. Unsupported peers
+must upgrade; stored transfers do not support live comparison. New PAKE sessions
+require fresh words and fresh approval.
+
+Protocol callers may pass `confirm: true` to `sendFiles` or `receiveFiles`. Both
+must provide `onVerifySAS(challenge, signal)` whenever either peer requests
+verification; returning false, throwing, cancellation, or disconnect refuses
+verification. The callback must settle when its signal aborts.
+
+The wire protocol and shared Go/TypeScript fixtures live in
+[`src/sas`](../src/sas). Browser verification uses native Web Crypto.
+
 ## Local development
+
+To manually try SAS verification with the local website, run `make serve` from
+the repository root in one terminal. In another terminal, run `make send-test`:
+croc generates a fresh code and prints a receive link at `http://localhost:9014`.
+Open that link to receive in the browser. To try the other direction, send from
+the local website and run `make receive-test`, then paste its generated code
+at the terminal prompt. The two Make targets can also exchange files with each
+other by pasting the sender's code into the receiver's prompt.
+
+Both targets use `--confirm`: compare both words and explicitly approve on each
+side, then accept the offered file. `send-test` sends `README.md` by default;
+override with `make send-test TEST_FILE=path/to/file`. `receive-test` saves to
+`tmp/receive-test`, configurable with `TEST_OUT_DIR`. Set `TEST_WEB_URL` if the
+website is served at a different local URL. These targets use separate croc
+config directories under `tmp/` and do not start a server.
 
 Use Node.js 22.22.2+, 24.15.0+, or 26+ to match the build and test tools.
 CI uses Node.js 24.

@@ -94,6 +94,8 @@ export async function derivePeerKeys(
     blocks.push(previous);
   }
   const material = concatBytes(...blocks);
+  const rootInfo = frame(textEncoder.encode("croc/sas/root/v1"), transcript);
+  const sasRoot = await hmac(prk, concatBytes(rootInfo, Uint8Array.of(1)));
   const confirm = async (bytes: Uint8Array) => {
     const key = await crypto.subtle.importKey(
       "raw",
@@ -106,6 +108,8 @@ export async function derivePeerKeys(
   };
   return {
     key: material.slice(0, 32),
+    sasRoot,
+    sessionID: await sha256(transcript),
     confirmationA: await confirm(material.subarray(32, 64)),
     confirmationB: await confirm(material.subarray(64)),
   };

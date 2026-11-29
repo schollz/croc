@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +53,11 @@ func TestTailcatDataEOFBeforeAndAfterTerminalState(t *testing.T) {
 }
 
 func TestTailcatMultiStreamEndToEndFileTransfer(t *testing.T) {
+	runTailcatMultiStreamTransfer(t, false)
+}
+func TestSASTailcatMultiStreamTransfer(t *testing.T) { runTailcatMultiStreamTransfer(t, true) }
+
+func runTailcatMultiStreamTransfer(t *testing.T, confirm bool) {
 	const streams = 3
 	relay := startTestRelay(t, 4)
 	listener := &fakeTailcatListener{offer: "paired-tailcat-offer"}
@@ -120,11 +126,19 @@ func TestTailcatMultiStreamEndToEndFileTransfer(t *testing.T) {
 	senderOptions := options
 	senderOptions.IsSender = true
 	senderOptions.Transport = TransportDERP
+	senderOptions.Confirm = confirm
+	var verificationCount atomic.Int32
+	verify := func(context.Context, SASChallenge) (bool, error) {
+		verificationCount.Add(1)
+		return true, nil
+	}
+	senderOptions.VerifySAS = verify
 	sender, err := newClient(senderOptions, provider)
 	if err != nil {
 		t.Fatal(err)
 	}
 	receiverOptions := options
+	receiverOptions.VerifySAS = verify
 	receiverOptions.RelayPorts = nil
 	receiver, err := newClient(receiverOptions, provider)
 	if err != nil {
@@ -140,6 +154,9 @@ func TestTailcatMultiStreamEndToEndFileTransfer(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	go func() { errCh <- receiver.Receive() }()
 	waitForTransferResults(t, errCh, 2, 20*time.Second, sender, receiver)
+	if confirm && verificationCount.Load() != 2 {
+		t.Fatalf("SAS verification calls = %d", verificationCount.Load())
+	}
 	received, err := os.ReadFile(filepath.Join(receiveDir, filepath.Base(sourcePath)))
 	if err != nil {
 		t.Fatal(err)
