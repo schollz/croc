@@ -163,6 +163,15 @@ func isPublicIP(address string) bool {
 }
 
 func formatNoTransferSummary(files []FileInfo, unchanged int, colorEnabled bool) string {
+	if len(files) > 0 {
+		allSkipped := true
+		for _, file := range files {
+			allSkipped = allSkipped && file.skipReason != nil
+		}
+		if allSkipped {
+			return "\rNo supported files to transfer.\n"
+		}
+	}
 	if unchanged > 0 && unchanged == len(files) {
 		detail := fmt.Sprintf("all %d files", unchanged)
 		if unchanged == 1 {

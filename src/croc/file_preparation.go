@@ -74,6 +74,15 @@ func (c *Client) prepareFile(index int, algorithm string, scratch *filePreparati
 	if !sourceInfoMatches(fileInfo, before, after) {
 		return fmt.Errorf("source changed while preparing %s", fullPath)
 	}
+	if fileInfo.Mode&os.ModeSymlink != 0 {
+		target, readErr := os.Readlink(fullPath)
+		if readErr != nil {
+			return fmt.Errorf("read symlink %q: %w", fullPath, readErr)
+		}
+		if target != fileInfo.Symlink {
+			return fmt.Errorf("symlink target changed while preparing %q", fullPath)
+		}
+	}
 	c.FilesToTransfer[index].Hash = hash
 	c.FilesToTransfer[index].Prepared = true
 	c.sourceSnapshots[index] = after

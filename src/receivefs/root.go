@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -181,7 +182,14 @@ func (r *Root) Symlink(target, name string) error {
 	if err = r.RejectSymlinkPath(path.Dir(slashName)); err != nil {
 		return err
 	}
-	return r.root.Symlink(filepath.FromSlash(cleanTarget), cleanName)
+	if err = r.root.Symlink(filepath.FromSlash(cleanTarget), cleanName); err != nil {
+		hint := ""
+		if runtime.GOOS == "windows" {
+			hint = "; enable Windows Developer Mode or run with symlink privileges"
+		}
+		return fmt.Errorf("create symlink %q -> %q%s: %w", name, cleanTarget, hint, err)
+	}
+	return nil
 }
 
 func (r *Root) Chtimes(name string, atime, mtime time.Time) error {

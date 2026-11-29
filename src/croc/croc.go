@@ -203,6 +203,8 @@ type SimpleMessage struct {
 // Client holds the state of the croc transfer
 type Client struct {
 	receiveChoices                  map[int]bool
+	warnedSymlinks                  map[symlinkIdentity]struct{}
+	warningOutput                   io.Writer
 	bundleCommitted                 map[string]FileInfo
 	bundles                         bundleClientState
 	Options                         Options
@@ -355,6 +357,8 @@ type FileInfo struct {
 	// declined is set on the receiver when the user refuses to overwrite
 	// or resume the file, so nothing was written for it.
 	declined bool
+	// skipReason is receiver-local; manifest indexes remain unchanged.
+	skipReason error
 }
 
 // RemoteFileRequest requests specific bytes
@@ -420,6 +424,7 @@ func New(ops Options) (*Client, error) {
 func newClient(ops Options, transport tailcatDataTransport) (c *Client, err error) {
 	defer func() { err = redact.Error(err, ops.SharedSecret) }()
 	c = new(Client)
+	c.warningOutput = os.Stderr
 	c.startup.start()
 	c.exactHashPending = -1
 	c.exactHashResults = make(map[int]bool)
@@ -931,14 +936,18 @@ func validateReceiveMetadata(files []FileInfo, emptyFolders []FileInfo) ([]FileI
 	entries := make([]receivefs.Entry, 0, len(files)+len(emptyFolders))
 
 	for i, fi := range files {
+		fi.skipReason = nil
 		cleanFolder, destination, err := normalizeReceiveFilePath(fi.FolderRemote, fi.Name)
 		if err != nil {
 			return nil, nil, err
 		}
 		kind := receivefs.KindFile
-		if fi.Symlink != "" {
+		if fi.Symlink != "" || fi.Mode&os.ModeSymlink != 0 {
 			if err := validateReceiveSymlinkTarget(cleanFolder, fi.Symlink); err != nil {
-				return nil, nil, err
+				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
+					return nil, nil, fmt.Errorf("symlink %q: %w", destination, err)
+				}
+				fi.skipReason = receivefs.ErrAbsoluteSymlinkTarget
 			}
 			kind = receivefs.KindSymlink
 		}
@@ -1363,10 +1372,14 @@ func (c *Client) sendCollectFiles(filesInfo []FileInfo) (err error) {
 
 		if fileInfo.Mode&os.ModeSymlink != 0 {
 			log.Debugf("%s is symlink", fileInfo.Name)
-			c.FilesToTransfer[i].Symlink, err = os.Readlink(fullPath)
-			if err != nil {
-				log.Debugf("error getting symlink: %s", err.Error())
+			target, readErr := os.Readlink(fullPath)
+			if readErr != nil {
+				return fmt.Errorf("read symlink %q: %w", fullPath, readErr)
 			}
+			if fileInfo.Symlink != "" && fileInfo.Symlink != target {
+				return fmt.Errorf("symlink target changed while preparing %q", fullPath)
+			}
+			c.FilesToTransfer[i].Symlink = target
 			log.Debugf("%+v", c.FilesToTransfer[i])
 		}
 
@@ -1832,6 +1845,18 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
+	var skipped int
+	warningContext := c.symlinkWarningContext(c.clientContext())
+	filesInfo, skipped, err = prepareSendSymlinks(warningContext, filesInfo)
+	if err != nil {
+		return err
+	}
+	utils.ReportSkippedSymlinks(warningContext, skipped)
+	if skipped > 0 && len(filesInfo) == 0 && len(emptyFoldersToTransfer) == 0 {
+		fmt.Fprintln(c.symlinkWarningOutput(), "No supported files to transfer.")
+		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
+		return nil
+	}
 	c.EmptyFoldersToTransfer = emptyFoldersToTransfer
 	c.TotalNumberFolders = totalNumberFolders
 	c.TotalNumberOfContents = len(filesInfo)
@@ -2292,7 +2317,11 @@ func (c *Client) Receive() (err error) {
 	if err == nil {
 		if c.numberOfTransferredFiles+len(c.EmptyFoldersToTransfer) == 0 {
 			output, colorEnabled := termui.Output(os.Stderr)
-			fmt.Fprint(output, formatNoTransferSummary(c.FilesToTransfer, c.numberOfUnchangedFiles, colorEnabled))
+			var summaryOutput io.Writer = output
+			if len(c.FilesToTransfer) > 0 && c.TotalNumberOfContents == 0 {
+				summaryOutput = c.symlinkWarningOutput()
+			}
+			fmt.Fprint(summaryOutput, formatNoTransferSummary(c.FilesToTransfer, c.numberOfUnchangedFiles, colorEnabled))
 		}
 	} else if !isTransferDisconnectError(err) {
 		c.SendError()
@@ -2530,6 +2559,7 @@ func (c *Client) extractReceivedArchives() error {
 	if c.stop != nil && c.stop.ctx != nil {
 		ctx = c.stop.ctx
 	}
+	ctx = c.symlinkWarningContext(ctx)
 	if c.Options.Prompt != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
@@ -2546,11 +2576,11 @@ func (c *Client) extractReceivedArchives() error {
 		}
 		_, archivePath, pathErr := normalizeReceiveFilePath(file.FolderRemote, file.Name)
 		if pathErr != nil {
-			return errors.New("received archive failed validation or extraction")
+			return fmt.Errorf("received archive path failed validation: %w", pathErr)
 		}
 		archive, openErr := root.Open(archivePath)
 		if openErr != nil {
-			return errors.New("received archive failed validation or extraction")
+			return fmt.Errorf("open received archive %q (archive retained): %w", archivePath, openErr)
 		}
 		archiveInfo, statErr := archive.Stat()
 		if statErr == nil {
@@ -2560,8 +2590,8 @@ func (c *Client) extractReceivedArchives() error {
 		if errors.Is(statErr, context.Canceled) || errors.Is(statErr, context.DeadlineExceeded) {
 			return statErr
 		}
-		if statErr != nil || closeErr != nil {
-			return errors.New("received archive failed validation or extraction")
+		if extractErr := errors.Join(statErr, closeErr); extractErr != nil {
+			return fmt.Errorf("received archive %q failed validation or extraction (archive retained): %w", archivePath, extractErr)
 		}
 		if removeErr := root.Remove(archivePath); removeErr != nil {
 			return fmt.Errorf("remove validated received archive: %w", removeErr)
@@ -2642,6 +2672,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	if err != nil {
 		return true, err
 	}
+	c.warnSkippedSymlinks()
 	for i, fi := range c.FilesToTransfer {
 		c.FilesToTransfer[i].declined = declined[path.Join(fi.FolderRemote, fi.Name)]
 	}
@@ -2654,7 +2685,11 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	c.Options.SendingText = senderInfo.SendingText
 	c.TotalNumberOfContents = 0
 	if c.FilesToTransfer != nil {
-		c.TotalNumberOfContents += len(c.FilesToTransfer)
+		for _, file := range c.FilesToTransfer {
+			if file.skipReason == nil {
+				c.TotalNumberOfContents++
+			}
+		}
 	}
 	if c.EmptyFoldersToTransfer != nil {
 		c.TotalNumberOfContents += len(c.EmptyFoldersToTransfer)
@@ -2677,7 +2712,9 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	}
 	totalSize := int64(0)
 	for i, fi := range c.FilesToTransfer {
-		totalSize += fi.Size
+		if fi.skipReason == nil {
+			totalSize += fi.Size
+		}
 		if len(fi.Name) > c.longestFilename {
 			c.longestFilename = len(fi.Name)
 		}
