@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,9 +80,17 @@ func TestZipDirectorySymlinkRoundTrip(t *testing.T) {
 		"absolute": "/etc/hosts", "excluded": "real.txt",
 	}
 	for name, target := range links {
-		if err := os.Symlink(target, filepath.Join(source, filepath.FromSlash(name))); err != nil {
+		filename := filepath.Join(source, filepath.FromSlash(name))
+		if err := os.Symlink(target, filename); err != nil {
 			t.Skipf("symlink privileges unavailable: %v", err)
 		}
+		// Windows converts target separators when creating a symlink. The ZIP
+		// must preserve the target actually stored by the native filesystem.
+		stored, err := os.Readlink(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[name] = stored
 	}
 	archivePath := filepath.Join(t.TempDir(), "transfer.zip")
 	warnings, err := captureSymlinkWarnings(t, func() error {
@@ -90,7 +99,7 @@ func TestZipDirectorySymlinkRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(warnings, "Warning: skipping symlink") != 1 || !strings.Contains(warnings, "/etc/hosts") {
+	if strings.Count(warnings, "Warning: skipping symlink") != 1 || !strings.Contains(warnings, strconv.Quote(links["absolute"])) {
 		t.Fatalf("warnings: %s", warnings)
 	}
 	archive, err := zip.OpenReader(archivePath)
@@ -273,7 +282,9 @@ func TestUnzipDirectorySymlinkCorruptionAndCancellation(t *testing.T) {
 
 func TestUnzipDirectorySymlinkCreationFailure(t *testing.T) {
 	destination := t.TempDir()
-	data := symlinkZipBytes(t, symlinkZipFixture{"safe", "safe", 0}, symlinkZipFixture{"link", strings.Repeat("a", 40000), os.ModeSymlink})
+	// 10,000 ASCII characters exceed Unix target limits and Windows' 16 KiB
+	// reparse buffer, while fitting in Go's uint16 UTF-16 byte-length fields.
+	data := symlinkZipBytes(t, symlinkZipFixture{"safe", "safe", 0}, symlinkZipFixture{"link", strings.Repeat("a", 10000), os.ModeSymlink})
 	err := extractSymlinkZip(t, data, destination, context.Background(), 1<<20)
 	if err == nil || !strings.Contains(err.Error(), `create symlink for zip entry "link"`) {
 		t.Fatalf("creation error: %v", err)

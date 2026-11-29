@@ -60,11 +60,11 @@ func TestRootSymlinkCreationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	// Valid under our portable policy, but exceeds native symlink target limits
-	// on Unix and Windows. No symlink privileges are needed to exercise failure.
-	err = root.Symlink(strings.Repeat("a", 40000), "link")
+	// A missing parent forces a native creation failure on every platform,
+	// without depending on target length limits or symlink privileges.
+	err = root.Symlink("target", "missing/link")
 	var linkErr *os.LinkError
-	if !errors.As(err, &linkErr) || !strings.Contains(err.Error(), `create symlink "link"`) {
+	if !errors.As(err, &linkErr) || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), `create symlink "missing/link"`) {
 		t.Fatalf("creation failure lost its entry or underlying error: %v", err)
 	}
 	if err = root.Symlink("/etc/hosts", "absolute"); !errors.Is(err, ErrAbsoluteSymlinkTarget) {
