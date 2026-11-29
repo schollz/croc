@@ -155,8 +155,13 @@ func TestPerFileCompressionNegotiationFallsBackForLegacyPeers(t *testing.T) {
 func TestWebReceiveURL(t *testing.T) {
 	assert.Equal(
 		t,
-		"https://getcroc.com/?code=1234-word%2Fword%3F%26",
-		webReceiveURL("1234-word/word?&"),
+		"https://akesi.meowc.at/?code=1234-word%2Fword%3F%26",
+		webReceiveURL("", "1234-word/word?&"),
+	)
+	assert.Equal(
+		t,
+		"https://files.example/croc/?code=1234-word",
+		webReceiveURL("https://files.example/croc/", "1234-word"),
 	)
 }
 

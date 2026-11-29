@@ -301,8 +301,9 @@ saved revoke receipt:
 croc --revoke [transfer-id]
 ```
 
-Stored mode is opt-in and separate from croc's normal live relay transfers. To
-use a self-hosted service, pass `croc store --url` or set `CROC_STORE_URL`.
+Stored mode is opt-in and separate from croc's normal live relay transfers. It
+uses the `--web-url` origin unless `croc store --url` (`croc send --store-url`)
+or `CROC_STORE_URL` names another service.
 See [the stored-transfer design and operator guide](src/docs/STORED_TRANSFERS.md)
 for protocol, privacy, limits, and deployment details.
 
@@ -406,8 +407,23 @@ To show QR code (for mobile devices), use:
 croc send --qr [file(s)-or-folder]
 ```
 
-The QR code opens `https://getcroc.com/?code=...`, where the web client
+The QR code opens `https://akesi.meowc.at/?code=...`, where the web client
 automatically connects in receive-only mode.
+
+#### Choose the website for browser links
+
+The receive link and QR code printed by `croc send`, and the browser links
+printed by `croc ssh`, use the croc-web origin set by `--web-url` or
+`CROC_WEB_URL` (default `https://akesi.meowc.at`). Point it at your own
+`croc-web` server:
+
+```bash
+croc --web-url https://files.example.com send [file(s)-or-folder]
+CROC_WEB_URL=https://files.example.com croc ssh
+```
+
+The value must be an `http` or `https` URL with a host; a trailing slash is
+ignored. It may include a path, such as `https://example.com/croc`.
 
 #### Use a Proxy
 

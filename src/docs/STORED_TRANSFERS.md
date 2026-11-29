@@ -12,7 +12,8 @@ transfers remain the default and continue to use PAKE between two live peers.
 
 ## User workflow
 
-Upload with the public service:
+Upload with the default service, the croc-web origin set by `--web-url` or
+`CROC_WEB_URL` (default `https://akesi.meowc.at`):
 
 ```bash
 croc store photo.jpg document.pdf
@@ -20,7 +21,8 @@ croc store --downloads 3 photo.jpg document.pdf
 croc store --expiration 3d photo.jpg document.pdf
 ```
 
-Use another service origin when self-hosting:
+Use another service origin with `--url` (`croc send --store-url`) or
+`CROC_STORE_URL`:
 
 ```bash
 croc store --url https://files.example.com photo.jpg

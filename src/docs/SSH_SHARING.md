@@ -18,9 +18,13 @@ The host prints two independently generated invitations:
 ```text
 Read/write: CROC_SECRET='...' croc ssh
 Read-only:  CROC_SECRET='...' croc ssh
-Browser read/write: https://getcroc.com/#ssh?code=...
-Browser read-only:  https://getcroc.com/#ssh?code=...
+Browser read/write: https://akesi.meowc.at/#ssh?code=...
+Browser read-only:  https://akesi.meowc.at/#ssh?code=...
 ```
+
+The browser links use the croc-web origin set by `--web-url` or
+`CROC_WEB_URL` (default `https://akesi.meowc.at`), for example
+`croc --web-url https://files.example.com ssh`.
 
 Both roles see the same PTY and its existing transcript. Read/write clients and
 the attached host may type. Input from a read-only client is consumed without

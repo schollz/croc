@@ -9,14 +9,14 @@ func TestFormatSendInstructionsPlain(t *testing.T) {
 	const (
 		secret = "acid-pink-fostered-succeeding"
 		flags  = "--relay relay.example:9009 "
-		webURL = "https://getcroc.com/?code=acid-pink-fostered-succeeding"
+		webURL = "https://akesi.meowc.at/?code=acid-pink-fostered-succeeding"
 	)
 
 	want := `On the other computer, run:
   croc --relay relay.example:9009 acid-pink-fostered-succeeding
 
 Or open:
-  https://getcroc.com/?code=acid-pink-fostered-succeeding
+  https://akesi.meowc.at/?code=acid-pink-fostered-succeeding
 `
 
 	got := formatSendInstructions(secret, flags, webURL, "", false)
@@ -32,7 +32,7 @@ func TestFormatSendInstructionsColor(t *testing.T) {
 	const (
 		secret = "acid-pink-fostered-succeeding"
 		flags  = "--relay relay.example:9009 "
-		webURL = "https://getcroc.com/?code=acid-pink-fostered-succeeding"
+		webURL = "https://akesi.meowc.at/?code=acid-pink-fostered-succeeding"
 	)
 
 	styledSecret := secretColorPrefix + secret + colorReset
@@ -40,7 +40,7 @@ func TestFormatSendInstructionsColor(t *testing.T) {
   croc --relay relay.example:9009 ` + styledSecret + `
 
 Or open:
-  https://getcroc.com/?code=acid-pink-fostered-succeeding
+  https://akesi.meowc.at/?code=acid-pink-fostered-succeeding
 `
 
 	got := formatSendInstructions(secret, flags, webURL, "", true)
@@ -62,13 +62,13 @@ func TestFormatSendInstructionsClipboardNotice(t *testing.T) {
   croc film-alibi-jet (code copied to clipboard)
 
 Or open:
-  https://getcroc.com/?code=film-alibi-jet
+  https://akesi.meowc.at/?code=film-alibi-jet
 `
 
 	got := formatSendInstructions(
 		secret,
 		"",
-		"https://getcroc.com/?code=film-alibi-jet",
+		"https://akesi.meowc.at/?code=film-alibi-jet",
 		"code copied to clipboard",
 		false,
 	)
@@ -87,7 +87,7 @@ func TestFormatSendInstructionsWithoutBrowserURL(t *testing.T) {
 	if got != want {
 		t.Fatalf("instructions differ:\nwant: %q\n got: %q", want, got)
 	}
-	if strings.Contains(got, "Or open:") || strings.Contains(got, "getcroc.com") {
+	if strings.Contains(got, "Or open:") || strings.Contains(got, "?code=") {
 		t.Fatalf("DERP instructions contain browser receive output: %q", got)
 	}
 }

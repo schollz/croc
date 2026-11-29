@@ -140,6 +140,9 @@ type Options struct {
 	// Nil uses webrtctransport.DefaultSTUNServers; an empty, non-nil list
 	// disables STUN, leaving only direct LAN candidates.
 	STUNServers []string `json:"-"`
+	// WebURL is the croc-web origin used for the browser receive link and
+	// QR code. Empty uses models.DEFAULT_WEB_URL.
+	WebURL string `json:"-"`
 
 	// HostedAddressWords keeps the sender relay address readable aloud.
 	HostedAddressWords bool `json:",omitempty"`
@@ -1908,7 +1911,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	webURL := ""
 	if !c.Options.Transport.requiresTailcat() {
-		webURL = webReceiveURL(c.Options.SharedSecret)
+		webURL = webReceiveURL(c.Options.WebURL, c.Options.SharedSecret)
 	}
 	clipboardNotice := ""
 	if !c.Options.DisableClipboard {
@@ -2033,8 +2036,11 @@ func ShowReceiveCommandQrCode(command string) {
 	showReceiveCommandQrCode(command)
 }
 
-func webReceiveURL(code string) string {
-	return "https://getcroc.com/?code=" + url.QueryEscape(code)
+func webReceiveURL(webURL, code string) string {
+	if webURL == "" {
+		webURL = models.DEFAULT_WEB_URL
+	}
+	return strings.TrimRight(webURL, "/") + "/?code=" + url.QueryEscape(code)
 }
 
 type peerDiscoveryResult struct {

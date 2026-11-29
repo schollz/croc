@@ -17,11 +17,14 @@ const TCP_BUFFER_SIZE = 1024 * 64
 
 // Default relay addresses retain their hostnames until dialing so proxies can
 // resolve them remotely. DEFAULT_RELAY can be overridden using --relay.
+// DEFAULT_WEB_URL is the croc-web origin used for browser links and can be
+// overridden using --web-url.
 var (
 	DEFAULT_RELAY      = "croc.schollz.com:9009"
 	DEFAULT_RELAY6     = "croc6.schollz.com:9009"
 	DEFAULT_PORT       = "9009"
 	DEFAULT_PASSPHRASE = "pass123"
+	DEFAULT_WEB_URL    = "https://akesi.meowc.at"
 	INTERNAL_DNS       = false
 )
 

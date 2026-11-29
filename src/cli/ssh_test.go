@@ -54,15 +54,16 @@ func TestFormatSSHJoinCommandIncludesCustomRelay(t *testing.T) {
 
 func TestFormatSSHBrowserLinks(t *testing.T) {
 	links := formatSSHBrowserLinks(
+		"https://akesi.meowc.at",
 		"acid-acorn-acre-acts-ahead-alien",
 		"badge-baker-basin-beach-beard-beast",
 	)
-	require.Equal(t, `  Browser read/write: https://getcroc.com/#ssh?code=acid-acorn-acre-acts-ahead-alien
-  Browser read-only:  https://getcroc.com/#ssh?code=badge-baker-basin-beach-beard-beast
+	require.Equal(t, `  Browser read/write: https://akesi.meowc.at/#ssh?code=acid-acorn-acre-acts-ahead-alien
+  Browser read-only:  https://akesi.meowc.at/#ssh?code=badge-baker-basin-beach-beard-beast
 `, links)
 	require.Equal(t,
-		"https://getcroc.com/#ssh?code=word%2Fword+%3F%26",
-		sshBrowserURL("word/word ?&"),
+		"https://files.example/croc/#ssh?code=word%2Fword+%3F%26",
+		sshBrowserURL("https://files.example/croc", "word/word ?&"),
 	)
 }
 
@@ -75,4 +76,49 @@ func TestFormatUnixSSHCodeMessage(t *testing.T) {
 	require.Contains(t, message, "process list")
 	require.Contains(t, message, "CROC_SECRET='acid-acorn-acre-acts-ahead-alien' croc ssh")
 	require.False(t, strings.Contains(message, "\x1b"))
+}
+
+func TestWebURLSetting(t *testing.T) {
+	run := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		var got string
+		var gotErr error
+		app := newApp()
+		for _, command := range app.Commands {
+			if command.Name == "ssh" {
+				command.Action = func(ctx *cli.Context) error {
+					got, gotErr = webURLSetting(ctx)
+					return nil
+				}
+			}
+		}
+		require.NoError(t, app.Run(append([]string{"croc"}, append(args, "ssh")...)))
+		return got, gotErr
+	}
+
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("CROC_WEB_URL", "")
+		got, err := run(t)
+		require.NoError(t, err)
+		require.Equal(t, "https://akesi.meowc.at", got)
+	})
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("CROC_WEB_URL", "https://files.example/croc/")
+		got, err := run(t)
+		require.NoError(t, err)
+		require.Equal(t, "https://files.example/croc", got)
+	})
+	t.Run("flag", func(t *testing.T) {
+		t.Setenv("CROC_WEB_URL", "https://env.example")
+		got, err := run(t, "--web-url", "http://127.0.0.1:9014/")
+		require.NoError(t, err)
+		require.Equal(t, "http://127.0.0.1:9014", got)
+	})
+	for _, invalid := range []string{"akesi.meowc.at", "ftp://akesi.meowc.at", "https://", "https://a.example/?x=1", "https://a.example/#ssh", "https://user@a.example"} {
+		t.Run("rejects "+invalid, func(t *testing.T) {
+			t.Setenv("CROC_WEB_URL", "")
+			_, err := run(t, "--web-url", invalid)
+			require.Error(t, err)
+		})
+	}
 }

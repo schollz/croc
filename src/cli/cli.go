@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -221,6 +222,7 @@ func newApp() *cli.App {
 		&cli.StringFlag{Name: "curve", Value: "p256", Usage: "choose an encryption curve (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
 		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
+		&cli.StringFlag{Name: "web-url", Value: models.DEFAULT_WEB_URL, Usage: "croc-web origin for browser links", EnvVars: []string{"CROC_WEB_URL"}},
 		&cli.StringFlag{Name: "stun", Usage: "comma-separated STUN servers for direct WebRTC transfers with browsers, or none", EnvVars: []string{"CROC_STUN"}},
 		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"CROC_RELAY6"}},
 		&cli.StringFlag{Name: "out", Value: ".", Usage: "specify an output folder to receive the file"},
@@ -644,6 +646,10 @@ func send(c *cli.Context) (err error) {
 	if stored && transport != croc.TransportAuto {
 		return errors.New("--transport must be auto for stored transfers")
 	}
+	webURL, err := webURLSetting(c)
+	if err != nil {
+		return err
+	}
 	if stored {
 		return sendStored(c)
 	}
@@ -680,6 +686,7 @@ func send(c *cli.Context) (err error) {
 		SharedSecret:         c.String("code"),
 		IsSender:             true,
 		STUNServers:          stunServers(c),
+		WebURL:               webURL,
 		Debug:                c.Bool("debug"),
 		NoPrompt:             c.Bool("yes"),
 		RelayAddress:         c.String("relay"),
@@ -1332,6 +1339,28 @@ func relay(c *cli.Context) (err error) {
 		tcp.WithRoomPairedCallback(roomPaired),
 		tcp.WithRoomProtocolCallback(roomProtocol),
 	)
+}
+
+// webURLSetting returns the --web-url origin without a trailing slash, or an
+// error if it is not an http(s) URL with a host. An empty value uses
+// models.DEFAULT_WEB_URL.
+func webURLSetting(c *cli.Context) (string, error) {
+	return normalizeWebURL(c.String("web-url"))
+}
+
+func normalizeWebURL(raw string) (string, error) {
+	value := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if value == "" {
+		return models.DEFAULT_WEB_URL, nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", fmt.Errorf("--web-url must be an http or https URL with a host, got %q", raw)
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+		return "", fmt.Errorf("--web-url must not contain credentials, a query, or a fragment, got %q", raw)
+	}
+	return value, nil
 }
 
 // stunServers returns the --stun servers, or nil to use croc's defaults.
