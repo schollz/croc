@@ -29,6 +29,60 @@
   },
   "posts": [
     {
+      "slug": "croc-v11-6-release-update",
+      "title": "croc v11.6 spends less time waiting",
+      "seoTitle": "croc v11.6: Faster Folder Transfers and Browser Updates",
+      "description": "Faster folder transfers, a smaller browser engine, and new verification words on main.",
+      "kind": "update",
+      "category": "Release notes",
+      "publishedAt": "2026-11-29",
+      "modifiedAt": "2026-11-29",
+      "wordCount": 461,
+      "readingMinutes": 3,
+      "relatedSlugs": [
+        "croc-cli-speed-comparison",
+        "pake-step-by-step"
+      ],
+      "keywords": [
+        "croc v11.6",
+        "croc release notes",
+        "small file transfers",
+        "native browser transfers",
+        "verification words",
+        "croc confirm",
+        "symbolic links"
+      ],
+      "image": "/blog/images/croc-v11-6-release-update.webp",
+      "socialImage": "/blog/images/croc-v11-6-release-update.jpg",
+      "imageAlt": "A browser window and a terminal exchange a file across a shared connection."
+    },
+    {
+      "slug": "why-croc-is-secure",
+      "title": "Why croc is secure",
+      "description": "How a short code establishes a strong encryption key and keeps your files private, even from the relay.",
+      "category": "Security",
+      "publishedAt": "2026-11-29",
+      "seoTitle": "Why croc Is Secure: Encryption Explained in Plain English",
+      "modifiedAt": "2026-11-29",
+      "wordCount": 659,
+      "readingMinutes": 4,
+      "relatedSlugs": [
+        "pake-step-by-step",
+        "what-four-word-code-does"
+      ],
+      "keywords": [
+        "croc security",
+        "croc encryption",
+        "end-to-end encryption",
+        "PAKE explained",
+        "SPAKE2",
+        "secure file transfer"
+      ],
+      "image": "/blog/images/why-croc-is-secure.webp",
+      "socialImage": "/blog/images/why-croc-is-secure.jpg",
+      "imageAlt": "Two computers exchange messages and independently derive the same cryptographic key."
+    },
+    {
       "slug": "croc-v11-5-release-update",
       "title": "croc v11.5 can update itself",
       "seoTitle": "croc v11.5: Safe Self-Updates and Clearer SSH Sessions",

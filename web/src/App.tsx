@@ -94,7 +94,7 @@ import {
   type DetectedArchitecture,
   type GitHubRelease,
 } from "./releases";
-import { blogPosts } from "./blog-posts";
+import { blogPosts, getHomeBlogPosts } from "./blog-posts";
 import { TaskSwitcher, taskFromHash, useTaskNavigation } from "./TaskLauncher";
 
 type Activity = "idle" | "working" | "done" | "error";
@@ -602,7 +602,7 @@ function BlogTeaser() {
         <a href="/blog">Read all {blogPosts.length} posts <ArrowRight /></a>
       </div>
       <div className="home-blog-list">
-        {blogPosts.slice(0, 3).map((post) => (
+        {getHomeBlogPosts().map((post) => (
           <a href={`/blog/${post.slug}`} key={post.slug}>
             <strong>{post.title}</strong>
             <small>{post.readingMinutes} min read</small>
