@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -65,7 +66,7 @@ func TestSymlinkSendFiltering(t *testing.T) {
 	if len(selected) != 2 || selected[0].Name != "relative" || selected[0].Symlink != "missing" || selected[1].Name != "regular" {
 		t.Fatalf("selected: %+v", selected)
 	}
-	if strings.Count(output, "Warning: skipping symlink") != 1 || !strings.Contains(output, `"/etc/hosts"`) {
+	if strings.Count(output, "Warning: skipping symlink") != 1 || !strings.Contains(output, strconv.Quote(filepath.FromSlash("/etc/hosts"))) {
 		t.Fatalf("warnings: %q", output)
 	}
 	client := progressiveTestClient(defaultHashAlgorithm)
@@ -249,7 +250,9 @@ func TestMarkedArchiveSymlinkCreationFailureRetainsArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = io.WriteString(dst, strings.Repeat("a", 40000)); err != nil {
+	// Keep the UTF-16 byte length below uint16 overflow while exceeding
+	// Windows' 16 KiB reparse buffer and Unix symlink target limits.
+	if _, err = io.WriteString(dst, strings.Repeat("a", 10000)); err != nil {
 		t.Fatal(err)
 	}
 	if err = writer.Close(); err != nil {
