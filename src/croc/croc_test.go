@@ -27,6 +27,7 @@ import (
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/pakekey"
+	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/tcp"
 	"github.com/schollz/peerdiscovery"
 	"github.com/stretchr/testify/assert"
@@ -374,7 +375,7 @@ func TestHostileSymlinkThenSameNameFileOverwritesSymlinkTarget(t *testing.T) {
 	})
 	assert.True(t, done)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "symlink target")
+	assert.ErrorIs(t, err, receivefs.ErrPathCollision)
 
 	got, err := os.ReadFile(outsideTarget)
 	assert.NoError(t, err)
@@ -556,7 +557,7 @@ func TestReceiveSymlinkTargetParentComponents(t *testing.T) {
 		{folder: "d/sub", target: "sub/up/../.."},
 		{folder: "d/sub", target: "../.ssh/authorized_keys"},
 		{folder: "d/sub", target: "..//etc/hosts"},
-		{folder: "d/sub", target: "/etc/hosts"},
+		{folder: "d/sub", target: "/etc/hosts", ok: true}, // retained in the manifest, but skipped
 	}
 	for _, tt := range tests {
 		files := []FileInfo{{Name: "link", FolderRemote: tt.folder, Symlink: tt.target}}
@@ -583,7 +584,7 @@ func TestMarkedArchiveRequiresCompleteValidationBeforeExtraction(t *testing.T) {
 	defer client.closeReceiveFilesystem()
 
 	err := client.extractReceivedArchives()
-	if err == nil || err.Error() != "received archive failed validation or extraction" {
+	if !errors.Is(err, receivefs.ErrUnsafePath) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("extraction error = %v", err)
 	}
 	if _, statErr := os.Stat(archivePath); statErr != nil {
@@ -636,7 +637,7 @@ func TestMarkedArchiveRejectsSensitivePathBeforeExtraction(t *testing.T) {
 	defer client.closeReceiveFilesystem()
 
 	err := client.extractReceivedArchives()
-	if err == nil || err.Error() != "received archive failed validation or extraction" {
+	if !errors.Is(err, receivefs.ErrSensitivePath) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("extraction error = %v", err)
 	}
 	if _, statErr := os.Stat(archivePath); statErr != nil {

@@ -781,17 +781,17 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 			_ = os.Remove(destination)
 		}
 	}()
-	defer file.Close()
 	if resolvedDestinationAbs, resolveErr := filepath.EvalSymlinks(destinationAbs); resolveErr == nil {
 		destinationAbs = resolvedDestinationAbs
 	}
 	skipDestination := pathWithin(sourceAbs, destinationAbs)
 	writer := zip.NewWriter(file)
+	defer func() { err = errors.Join(err, writer.Close(), file.Close()) }()
 	// no compression because croc does its compression on the fly
 	writer.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(out, flate.NoCompression)
 	})
-	defer writer.Close()
+	skippedSymlinks := 0
 
 	// Get base name for zip structure
 	baseName := strings.TrimSuffix(filepath.Base(destination), ".zip")
@@ -835,8 +835,10 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if skipDestination {
 			absPath, absErr := filepath.Abs(path)
 			if absErr == nil {
-				if resolvedAbsPath, resolveErr := filepath.EvalSymlinks(absPath); resolveErr == nil {
-					absPath = resolvedAbsPath
+				if info.Mode()&os.ModeSymlink == 0 {
+					if resolvedAbsPath, resolveErr := filepath.EvalSymlinks(absPath); resolveErr == nil {
+						absPath = resolvedAbsPath
+					}
 				}
 				if filepath.Clean(absPath) == filepath.Clean(destinationAbs) {
 					return nil
@@ -914,6 +916,34 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 			return nil
 		}
 
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return fmt.Errorf("read symlink %q: %w", path, err)
+			}
+			if _, err = receivefs.NormalizeSymlinkTarget(filepath.ToSlash(filepath.Dir(zipPath)), target); err != nil {
+				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
+					return fmt.Errorf("symlink %q: %w", path, err)
+				}
+				WarnSkippedSymlink(ctx, path, target)
+				skippedSymlinks++
+				return nil
+			}
+			header, err := zip.FileInfoHeader(info)
+			if err != nil {
+				return err
+			}
+			header.Name, header.Method = zipPath, zip.Store
+			entry, err := writer.CreateHeader(header)
+			if err != nil {
+				return fmt.Errorf("write symlink header %q: %w", zipPath, err)
+			}
+			if _, err = io.WriteString(entry, target); err != nil {
+				return fmt.Errorf("write symlink target %q: %w", zipPath, err)
+			}
+			return nil
+		}
+
 		if info.Mode().IsRegular() {
 			f1, err := os.Open(path)
 			if err != nil {
@@ -956,6 +986,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		return fmt.Errorf("error during directory walk: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "\n")
+	ReportSkippedSymlinks(ctx, skippedSymlinks)
 	return nil
 }
 
@@ -1042,7 +1073,7 @@ func UnzipDirectoryContext(ctx context.Context, destination string, source strin
 }
 
 // UnzipDirectoryWithLimit extracts source into destination while allowing at
-// most maxExtractedBytes bytes of regular-file output in total.
+// most maxExtractedBytes bytes of regular-file output and symlink payloads.
 func UnzipDirectoryWithLimit(destination string, source string, maxExtractedBytes int64) error {
 	return UnzipDirectoryWithLimitContext(context.Background(), destination, source, maxExtractedBytes)
 }
@@ -1128,6 +1159,9 @@ func unzipDirectoryFromReaderWithLimit(
 		if err = ctx.Err(); err != nil {
 			return err
 		}
+		if entry.skipReason != nil {
+			continue
+		}
 		if err = root.RejectSymlinkPath(entry.Path); err != nil {
 			return fmt.Errorf("symlink destination path component in zip entry %q: %w", entry.Path, err)
 		}
@@ -1137,9 +1171,36 @@ func unzipDirectoryFromReaderWithLimit(
 		return fmt.Errorf("create zip staging directory: %w", err)
 	}
 	defer root.RemoveAll(staging)
+	// Mirror all explicit and implicit directories before creating links. On
+	// Windows os.Root.Symlink infers directory links from the target's type, so
+	// an empty directory target must exist even if it occurs later in the ZIP.
+	for _, entry := range normalized {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if entry.skipReason != nil {
+			continue
+		}
+		dir := path.Dir(entry.Path)
+		if entry.Kind == receivefs.KindDirectory {
+			dir = entry.Path
+		}
+		if err = root.MkdirAll(path.Join(staging, dir), 0o700); err != nil {
+			return fmt.Errorf("create staging directory for zip entry %q: %w", entry.Path, err)
+		}
+	}
 
 	modTimes := make(map[string]time.Time)
 	remainingExtractedBytes := maxExtractedBytes
+	skippedSymlinks := 0
+	for _, entry := range normalized {
+		remainingExtractedBytes -= entry.targetBytes
+		if entry.skipReason != nil {
+			WarnSkippedSymlink(ctx, entry.Path, entry.target)
+			skippedSymlinks++
+		}
+	}
+	ReportSkippedSymlinks(ctx, skippedSymlinks)
 	selected := make([]bool, len(archive.File))
 
 	for i, f := range archive.File {
@@ -1147,6 +1208,9 @@ func unzipDirectoryFromReaderWithLimit(
 			return err
 		}
 		filePath := normalized[i].Path
+		if normalized[i].skipReason != nil {
+			continue
+		}
 		fmt.Fprintf(os.Stderr, "\r\033[2K")
 		fmt.Fprintf(os.Stderr, "\rUnzipping file %s", filePath)
 
@@ -1187,14 +1251,19 @@ func unzipDirectoryFromReaderWithLimit(
 		}
 		selected[i] = true
 
+		stagedPath := path.Join(staging, filePath)
+		if err = root.MkdirAll(path.Dir(stagedPath), 0o700); err != nil {
+			return fmt.Errorf("create staging directory for zip entry %q: %w", f.Name, err)
+		}
+		if normalized[i].Kind == receivefs.KindSymlink {
+			if err = root.Symlink(normalized[i].target, stagedPath); err != nil {
+				return fmt.Errorf("create symlink for zip entry %q: %w", f.Name, err)
+			}
+			continue
+		}
 		fileInArchive, err := f.Open()
 		if err != nil {
 			return fmt.Errorf("open zip entry %q: %w", f.Name, err)
-		}
-		stagedPath := path.Join(staging, filePath)
-		if err = root.MkdirAll(path.Dir(stagedPath), 0o700); err != nil {
-			fileInArchive.Close()
-			return fmt.Errorf("create staging directory for zip entry %q: %w", f.Name, err)
 		}
 		mode := f.Mode().Perm()
 		if mode == 0 {
@@ -1243,7 +1312,7 @@ func unzipDirectoryFromReaderWithLimit(
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if !selected[i] || entry.Kind != receivefs.KindFile {
+		if !selected[i] || entry.Kind == receivefs.KindDirectory {
 			continue
 		}
 		if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
@@ -1271,11 +1340,11 @@ func unzipDirectoryFromReaderWithLimit(
 	return nil
 }
 
-func validateZipEntries(files []*zip.File, maxExtractedBytes int64) ([]receivefs.Entry, error) {
+func validateZipEntries(files []*zip.File, maxExtractedBytes int64) ([]zipReceiveEntry, error) {
 	return validateZipEntriesContext(context.Background(), files, maxExtractedBytes)
 }
 
-func validateZipEntriesContext(ctx context.Context, files []*zip.File, maxExtractedBytes int64) ([]receivefs.Entry, error) {
+func validateZipEntriesContext(ctx context.Context, files []*zip.File, maxExtractedBytes int64) ([]zipReceiveEntry, error) {
 	if maxExtractedBytes <= 0 {
 		return nil, fmt.Errorf("maximum extracted size must be positive: %d", maxExtractedBytes)
 	}
@@ -1286,14 +1355,16 @@ func validateZipEntriesContext(ctx context.Context, files []*zip.File, maxExtrac
 			return nil, err
 		}
 		kind := receivefs.KindFile
-		if f.FileInfo().IsDir() {
+		if f.Mode().Type() == os.ModeDir {
 			kind = receivefs.KindDirectory
+		} else if f.Mode().Type() == os.ModeSymlink {
+			kind = receivefs.KindSymlink
 		} else if !f.Mode().IsRegular() {
 			return nil, fmt.Errorf("unsupported zip entry type for %q", f.Name)
 		}
 		entries[i] = receivefs.Entry{Path: f.Name, Kind: kind}
 
-		if kind == receivefs.KindFile {
+		if kind != receivefs.KindDirectory {
 			if f.UncompressedSize64 > remainingDeclaredBytes {
 				return nil, fmt.Errorf(
 					"zip entry %q declares %d extracted bytes with %d bytes remaining: %w",
@@ -1310,7 +1381,7 @@ func validateZipEntriesContext(ctx context.Context, files []*zip.File, maxExtrac
 	if err != nil {
 		return nil, fmt.Errorf("invalid file path in zip entry: %w", err)
 	}
-	return normalized, nil
+	return planZipSymlinks(ctx, files, normalized, maxExtractedBytes)
 }
 
 func copyWithExtractedSizeLimit(destination io.Writer, source io.Reader, remainingBytes *int64) (int64, error) {

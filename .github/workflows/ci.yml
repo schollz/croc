@@ -102,7 +102,7 @@ jobs:
         run: go test ./src/receivefs ./src/redact ./src/pakekey
 
       - name: Test archive and marked-file regressions
-        run: go test ./src/utils -run 'Test(UnzipDirectory|RemoveMarkedFiles|ValidFileName)'
+        run: go test ./src/utils -run 'Test(ZipDirectorySymlink|UnzipDirectory|RemoveMarkedFiles|ValidFileName)'
 
       - name: Test stored receive regressions
         run: go test ./src/storecrypto ./src/storeclient -run 'Test(ValidateManifest|Stored|Receive)'
@@ -122,7 +122,7 @@ jobs:
           go test ./src/message -run 'TestDecodeWithLimit'
 
       - name: Test malicious peer and historical protocol regressions
-        run: go test ./src/croc -run 'Test(HostilePortable|MarkedArchive|UnmarkedArchive|LocalIPExchange|FailedPakeConfirmation|ClientErrorsRedact)'
+        run: go test ./src/croc -run 'Test(Symlink|ReceiveSymlinkTarget|HostilePortable|MarkedArchive|UnmarkedArchive|LocalIPExchange|FailedPakeConfirmation|ClientErrorsRedact)'
 
       - name: Test source folder walk
         run: go test ./src/croc -run '^TestGetFilesInfo'

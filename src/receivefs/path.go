@@ -32,6 +32,13 @@ type Entry struct {
 // ErrUnsafePath marks a path that is not safe to create portably.
 var ErrUnsafePath = errors.New("unsafe receive path")
 
+// ErrAbsoluteSymlinkTarget identifies links that transfers may skip without
+// relaxing destination-path validation. Root.Symlink still refuses these links.
+var ErrAbsoluteSymlinkTarget = errors.New("absolute symlink target")
+
+// MaxSymlinkTargetBytes bounds untrusted target payloads before allocation.
+const MaxSymlinkTargetBytes = 64 << 10
+
 // ErrSensitivePath marks a path containing a component that receivers must
 // never create from untrusted transfer metadata.
 var ErrSensitivePath = errors.New("sensitive receive path")
@@ -100,18 +107,41 @@ func NormalizeSymlinkTarget(linkDir, target string) (string, error) {
 	if cleanDir != "." {
 		depth = len(splitPath(cleanDir))
 	}
+	if target == "" || len(target) > MaxSymlinkTargetBytes || !utf8.ValidString(target) {
+		return "", fmt.Errorf("%w: empty, oversized, or invalid UTF-8 symlink target", ErrUnsafePath)
+	}
+	for _, r := range target {
+		if unicode.IsControl(r) || !unicode.IsGraphic(r) || !unicode.IsPrint(r) {
+			return "", fmt.Errorf("%w: non-printable character in symlink target", ErrUnsafePath)
+		}
+	}
 	rest := strings.ReplaceAll(target, "\\", "/")
+	if strings.HasPrefix(rest, "/") || (hasWindowsVolume(rest) && strings.HasPrefix(rest[2:], "/")) {
+		return "", fmt.Errorf("%w: %w: %q", ErrUnsafePath, ErrAbsoluteSymlinkTarget, target)
+	}
 	parents := 0
-	for strings.HasPrefix(rest, "../") {
-		rest = strings.TrimPrefix(rest, "../")
-		parents++
+	for {
+		component, tail, found := strings.Cut(rest, "/")
+		if component != "." && component != ".." {
+			break
+		}
+		if component == ".." {
+			parents++
+		}
+		rest = tail
+		if !found {
+			break
+		}
 	}
 	if parents > depth {
 		return "", fmt.Errorf("%w: %q escapes the receive directory", ErrUnsafePath, target)
 	}
-	clean, err := Normalize(rest, false)
+	clean, err := Normalize(rest, true)
 	if err != nil {
 		return "", err
+	}
+	if clean == "." && parents > 0 {
+		return strings.TrimSuffix(strings.Repeat("../", parents), "/"), nil
 	}
 	return strings.Repeat("../", parents) + clean, nil
 }

@@ -18,7 +18,7 @@ type receiveDecision struct{ requested, fresh, pending bool }
 // so verification never depends on invalidating a planning cache.
 func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 	file := c.FilesToTransfer[index]
-	if _, done := c.FilesHasFinished[index]; done || file.declined {
+	if _, done := c.FilesHasFinished[index]; done || file.declined || file.skipReason != nil {
 		return receiveDecision{}, nil
 	}
 	if c.progressiveHashActive() && !file.Prepared {
@@ -71,7 +71,8 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		if err != nil {
 			return receiveDecision{}, err
 		}
-		matches = target == file.Symlink
+		cleanTarget, targetErr := receivefs.NormalizeSymlinkTarget(file.FolderRemote, file.Symlink)
+		matches = targetErr == nil && target == cleanTarget
 	}
 	if matches {
 		if c.FilesHasFinished == nil {
