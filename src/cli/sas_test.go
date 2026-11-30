@@ -38,6 +38,9 @@ func TestSASPromptUsesCapturedTerminal(t *testing.T) {
 
 func TestStoredTransfersRejectConfirmBeforeIO(t *testing.T) {
 	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	// The background version check can write its cache during TempDir cleanup.
+	// This test only exercises stored-transfer validation.
+	t.Setenv("CROC_DO_CHECK", "0")
 	for _, args := range [][]string{
 		{"croc", "--confirm", "store", "missing.txt"},
 		{"croc", "--confirm", "send", "--store", "missing.txt"},
