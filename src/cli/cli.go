@@ -574,6 +574,9 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("hash") {
 		options.HashAlgorithm = remembered.HashAlgorithm
 	}
+	if !c.IsSet("no-compress") {
+		options.NoCompress = remembered.NoCompress
+	}
 	if !c.IsSet("git") {
 		options.GitIgnore = remembered.GitIgnore
 	}
