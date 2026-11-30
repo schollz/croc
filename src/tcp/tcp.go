@@ -54,10 +54,11 @@ type server struct {
 }
 
 type roomInfo struct {
-	first  *comm.Comm
-	second *comm.Comm
-	opened time.Time
-	full   bool
+	first             *comm.Comm
+	second            *comm.Comm
+	opened            time.Time
+	full              bool
+	firstConfirmation chan error
 }
 
 type roomMap struct {
@@ -69,6 +70,7 @@ type roomAdmission struct {
 	created           bool
 	full              bool
 	otherConnection   *comm.Comm
+	firstConfirmation chan error
 	evicted           bool
 	evictedRoom       string
 	evictedConnection *comm.Comm
@@ -126,7 +128,7 @@ func (s *server) admitToRoom(room string, c *comm.Comm) roomAdmission {
 		roomData.second = c
 		roomData.full = true
 		s.rooms.rooms[room] = roomData
-		return roomAdmission{otherConnection: roomData.first}
+		return roomAdmission{otherConnection: roomData.first, firstConfirmation: roomData.firstConfirmation}
 	}
 
 	waitingRooms := 0
@@ -152,9 +154,11 @@ func (s *server) admitToRoom(room string, c *comm.Comm) roomAdmission {
 		result.evictedRoom = oldestRoom
 		result.evictedConnection = oldestRoomData.first
 	}
+	result.firstConfirmation = make(chan error, 1)
 	s.rooms.rooms[room] = roomInfo{
-		first:  c,
-		opened: time.Now(),
+		first:             c,
+		opened:            time.Now(),
+		firstConfirmation: result.firstConfirmation,
 	}
 	return result
 }
@@ -621,6 +625,9 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 		// tell the client that they got the room
 
 		err = sendAdmission("ok")
+		// Publishing the room lets the second peer join before this write
+		// completes. It must wait for this result before starting the pipe.
+		admission.firstConfirmation <- err
 		if err != nil {
 			log.Error(err)
 			s.deleteRoom(room)
@@ -648,6 +655,15 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 	if err != nil {
 		s.deleteRoom(room)
 		return
+	}
+	select {
+	case err = <-admission.firstConfirmation:
+		if err != nil {
+			return room, err
+		}
+	case <-s.stop.ctx.Done():
+		s.deleteRoom(room)
+		return room, s.stop.ctx.Err()
 	}
 	if s.roomPaired != nil {
 		s.roomPaired()
