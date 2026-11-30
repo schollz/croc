@@ -1751,3 +1751,47 @@ func TestUnzipDirectoryOverwritePromptReplacesStdin(t *testing.T) {
 		t.Errorf("UnzipDirectoryContext error = %v, want %v", err, want)
 	}
 }
+
+func TestZipAndUnzipSymlinkRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("aa"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "real.txt"), []byte("rr"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.txt", filepath.Join(src, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../real.txt", filepath.Join(src, "sub", "up.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	archivePath := filepath.Join(dir, "out.zip")
+	if err := ZipDirectory(archivePath, src, nil, nil); err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	out := filepath.Join(dir, "out")
+	if err := UnzipDirectoryWithLimit(out, archivePath, 1<<20); err != nil {
+		t.Fatalf("unzip: %v", err)
+	}
+
+	// ZipDirectory names the archive root after the archive itself.
+	root := filepath.Join(out, "out")
+	for _, tc := range []struct{ name, want string }{
+		{"link.txt", "a.txt"},
+		{filepath.Join("sub", "up.txt"), "../real.txt"},
+	} {
+		got, err := os.Readlink(filepath.Join(root, tc.name))
+		if err != nil {
+			t.Fatalf("%s: not restored as a symlink: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s: target = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
