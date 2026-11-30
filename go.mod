@@ -32,7 +32,7 @@ require (
 	golang.org/x/text v0.44.0
 	golang.org/x/time v0.16.0
 	gvisor.dev/gvisor v0.0.0-20261124021435-ac989e8dc474 // Go-compatible branch: go get gvisor.dev/gvisor@go.
-	tailscale.com v1.106.0
+	tailscale.com v1.106.1
 )
 
 require (
