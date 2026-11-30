@@ -1224,6 +1224,39 @@ func TestApplyRememberedSendOptionsDisableClipboard(t *testing.T) {
 	}
 }
 
+func TestApplyRememberedSendOptionsNoCompress(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"inherits remembered no-compress", []string{"croc", "send"}, true},
+		{"explicit false overrides remembered no-compress", []string{"croc", "--no-compress=false", "send"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{NoCompress: ctx.Bool("no-compress")}
+					applyRememberedSendOptions(ctx, &options, croc.Options{NoCompress: true})
+					if options.NoCompress != test.want {
+						t.Errorf("NoCompress = %v, want %v", options.NoCompress, test.want)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}
+
 func TestApplyRememberedSendOptionsTransport(t *testing.T) {
 	for _, test := range []struct {
 		name       string
