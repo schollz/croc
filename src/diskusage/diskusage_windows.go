@@ -22,9 +22,9 @@ func NewDiskUsage(volumePath string) *DiskUsage {
 
 	c.Call(
 		uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(volumePath))),
-		uintptr(unsafe.Pointer(&du.freeBytes)),
+		uintptr(unsafe.Pointer(&du.availBytes)),
 		uintptr(unsafe.Pointer(&du.totalBytes)),
-		uintptr(unsafe.Pointer(&du.availBytes)))
+		uintptr(unsafe.Pointer(&du.freeBytes)))
 
 	return du
 }
