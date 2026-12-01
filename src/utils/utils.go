@@ -614,7 +614,7 @@ func ChunkRangesToChunks(chunkRanges []int64) (chunks []int64) {
 		}
 	}
 	chunks = make([]int64, 0, count)
-	for i := 1; i < len(chunkRanges); i += 2 {
+	for i := 1; i+1 < len(chunkRanges); i += 2 {
 		for j := int64(0); j < (chunkRanges[i+1]); j++ {
 			chunks = append(chunks, chunkRanges[i]+j*chunkSize)
 		}
