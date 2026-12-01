@@ -29,6 +29,7 @@ import (
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/tcp"
+	"github.com/schollz/croc/v11/src/utils"
 	"github.com/schollz/peerdiscovery"
 	"github.com/stretchr/testify/assert"
 )
@@ -1759,6 +1760,69 @@ func TestGetFilesInfoZipFolderFromInsideSourceExcludesArchiveItself(t *testing.T
 	}
 	if !foundPayload {
 		t.Fatalf("archive is missing payload file: %v", members)
+	}
+}
+
+func TestGetFilesInfoZipFolderNamesRelativeFolder(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		cwd  string
+		path string
+	}{
+		{"folder name", ".", "payload"},
+		{"trailing slash", ".", "payload/"},
+		{"current directory", "payload", "."},
+		{"current directory with slash", "payload", "./"},
+		{"parent directory", "payload/sub", ".."},
+		{"parent directory with slash", "payload/sub", "../"},
+		{"path ending in parent", ".", "payload/sub/.."},
+		{"path ending in dot", ".", "payload/."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(tmpDir, "payload", "sub"), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(tmpDir, "payload", "sub", "file.txt"), []byte("contents"), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+			t.Chdir(filepath.Join(tmpDir, filepath.FromSlash(test.cwd)))
+
+			filesInfo, _, _, err := GetFilesInfo([]string{test.path}, true, false, nil)
+			if err != nil {
+				t.Fatalf("GetFilesInfo: %v", err)
+			}
+			if len(filesInfo) != 1 || filesInfo[0].Name != "payload.zip" {
+				t.Fatalf("expected payload.zip, got %+v", filesInfo)
+			}
+
+			out := t.TempDir()
+			if err := utils.UnzipDirectory(out, filesInfo[0].Name); err != nil {
+				t.Fatalf("receiver could not extract the archive: %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(out, "payload", "sub", "file.txt"))
+			if err != nil || string(got) != "contents" {
+				t.Fatalf("extracted file = %q, %v", got, err)
+			}
+			entries, err := os.ReadDir(out)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("expected only the payload folder, got %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestZipArchiveName(t *testing.T) {
+	root := string(os.PathSeparator)
+	for path, want := range map[string]string{
+		filepath.Join(root, "home", "payload"):     "payload.zip",
+		filepath.Join(root, "home", "payload.zip"): "payload.zip.zip",
+		filepath.Join(root, "home", "..payload"):   "..payload.zip",
+		root:                                       "root.zip",
+	} {
+		if got := zipArchiveName(path); got != want {
+			t.Errorf("zipArchiveName(%q) = %q, want %q", path, got, want)
+		}
 	}
 }
 
