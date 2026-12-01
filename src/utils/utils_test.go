@@ -1795,3 +1795,9 @@ func TestZipAndUnzipSymlinkRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestChunkRangesToChunksIgnoresTrailingStart(t *testing.T) {
+	assert.Equal(t, []int64{0, 10}, ChunkRangesToChunks([]int64{10, 0, 2, 30}))
+	assert.Empty(t, ChunkRangesToChunks([]int64{10, 30}))
+}
+
