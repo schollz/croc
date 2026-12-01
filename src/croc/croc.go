@@ -1215,7 +1215,7 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 				fpath += "/"
 			}
 			fpath = filepath.Dir(fpath)
-			dest := filepath.Base(fpath) + ".zip"
+			dest := zipArchiveName(absPath)
 			err = utils.ZipDirectoryWithExactExclusionsContext(ctx, dest, fpath, ignoredPaths, exclusions, exactExclusions)
 			if err != nil {
 				return
@@ -1326,6 +1326,18 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		}
 	}
 	return
+}
+
+// zipArchiveName names the archive of a folder after its absolute path. The
+// archive name is also the root folder of its entries, which cannot be "." or
+// ".." as in "croc send --zip .".
+func zipArchiveName(absPath string) string {
+	name := filepath.Base(absPath)
+	if name == string(os.PathSeparator) {
+		// a filesystem root such as "/" or `C:\` has no name of its own
+		name = "root"
+	}
+	return name + ".zip"
 }
 
 // isDirectoryLink reports whether info, from Lstat, is a link to a directory
