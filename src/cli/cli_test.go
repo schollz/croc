@@ -1305,6 +1305,59 @@ func TestApplyRememberedSendOptionsTransport(t *testing.T) {
 	}
 }
 
+func TestApplyRememberedReceiveOptions(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		remembered croc.Options
+		want       croc.Options
+	}{
+		{
+			name:       "inherits remembered stdout ask confirm quiet",
+			args:       []string{"croc"},
+			remembered: croc.Options{Stdout: true, Ask: true, Confirm: true, Quiet: true},
+			want:       croc.Options{Stdout: true, Ask: true, Confirm: true, Quiet: true},
+		},
+		{
+			name:       "explicit false overrides remembered true",
+			args:       []string{"croc", "--stdout=false", "--ask=false", "--confirm=false", "--quiet=false"},
+			remembered: croc.Options{Stdout: true, Ask: true, Confirm: true, Quiet: true},
+			want:       croc.Options{},
+		},
+		{
+			name:       "explicit true overrides remembered false",
+			args:       []string{"croc", "--stdout", "--ask", "--confirm", "--quiet"},
+			remembered: croc.Options{},
+			want:       croc.Options{Stdout: true, Ask: true, Confirm: true, Quiet: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newApp()
+			var got croc.Options
+			app.Action = func(ctx *cli.Context) error {
+				got = croc.Options{
+					Stdout:  ctx.Bool("stdout"),
+					Ask:     ctx.Bool("ask"),
+					Confirm: ctx.Bool("confirm"),
+					Quiet:   ctx.Bool("quiet"),
+				}
+				applyRememberedReceiveOptions(ctx, &got, tt.remembered)
+				return nil
+			}
+			if err := app.Run(tt.args); err != nil {
+				t.Fatalf("apply remembered receive options: %v", err)
+			}
+			if got.Stdout != tt.want.Stdout || got.Ask != tt.want.Ask || got.Confirm != tt.want.Confirm || got.Quiet != tt.want.Quiet {
+				t.Fatalf("stdout=%v ask=%v confirm=%v quiet=%v, want stdout=%v ask=%v confirm=%v quiet=%v",
+					got.Stdout, got.Ask, got.Confirm, got.Quiet,
+					tt.want.Stdout, tt.want.Ask, tt.want.Confirm, tt.want.Quiet)
+			}
+		})
+	}
+}
+
 func TestWriteTailcatRelayFallbackWarning(t *testing.T) {
 	for _, test := range []struct {
 		name       string

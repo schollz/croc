@@ -1000,6 +1000,51 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 	}
 }
 
+func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
+	// update anything that isn't explicitly Globally set
+	if !c.IsSet("yes") {
+		options.NoPrompt = remembered.NoPrompt
+	}
+	if options.SharedSecret == "" {
+		options.SharedSecret = remembered.SharedSecret
+	}
+	if !c.IsSet("pass") && remembered.RelayPassword != "" {
+		options.RelayPassword = remembered.RelayPassword
+	}
+	if !c.IsSet("overwrite") {
+		options.Overwrite = remembered.Overwrite
+	}
+	if !c.IsSet("rename") {
+		options.Rename = remembered.Rename
+	}
+	if !c.IsSet("curve") && remembered.Curve != "" {
+		options.Curve = remembered.Curve
+	}
+	if !c.IsSet("local") {
+		options.OnlyLocal = remembered.OnlyLocal
+	}
+	if !c.IsSet("relay") && strings.HasPrefix(remembered.RelayAddress, "non-default:") {
+		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress, "non-default:")
+		options.RelayAddress = strings.TrimSpace(rememberedAddr)
+	}
+	if !c.IsSet("relay6") && strings.HasPrefix(remembered.RelayAddress6, "non-default:") {
+		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress6, "non-default:")
+		options.RelayAddress6 = strings.TrimSpace(rememberedAddr)
+	}
+	if !c.IsSet("stdout") {
+		options.Stdout = remembered.Stdout
+	}
+	if !c.IsSet("ask") {
+		options.Ask = remembered.Ask
+	}
+	if !c.IsSet("confirm") {
+		options.Confirm = remembered.Confirm
+	}
+	if !c.IsSet("quiet") {
+		options.Quiet = remembered.Quiet
+	}
+}
+
 func receive(c *cli.Context) (err error) {
 	rememberedConfigFile, _ := getReceiveConfigFile(false)
 	finishVersionCheck := startTransferVersionCheck(c, rememberedConfigFile)
@@ -1086,38 +1131,7 @@ Run croc with no argument and paste the link at the prompt, or use:
 			log.Error(err)
 			return
 		}
-		// update anything that isn't explicitly Globally set
-		if !c.IsSet("yes") {
-			crocOptions.NoPrompt = rememberedOptions.NoPrompt
-		}
-		if crocOptions.SharedSecret == "" {
-			crocOptions.SharedSecret = rememberedOptions.SharedSecret
-		}
-		if !c.IsSet("pass") && rememberedOptions.RelayPassword != "" {
-			crocOptions.RelayPassword = rememberedOptions.RelayPassword
-		}
-		if !c.IsSet("overwrite") {
-			crocOptions.Overwrite = rememberedOptions.Overwrite
-		}
-		if !c.IsSet("rename") {
-			crocOptions.Rename = rememberedOptions.Rename
-		}
-		if !c.IsSet("curve") && rememberedOptions.Curve != "" {
-			crocOptions.Curve = rememberedOptions.Curve
-		}
-		if !c.IsSet("local") {
-			crocOptions.OnlyLocal = rememberedOptions.OnlyLocal
-		}
-		if !c.IsSet("relay") && strings.HasPrefix(rememberedOptions.RelayAddress, "non-default:") {
-			var rememberedAddr = strings.TrimPrefix(rememberedOptions.RelayAddress, "non-default:")
-			rememberedAddr = strings.TrimSpace(rememberedAddr)
-			crocOptions.RelayAddress = rememberedAddr
-		}
-		if !c.IsSet("relay6") && strings.HasPrefix(rememberedOptions.RelayAddress6, "non-default:") {
-			var rememberedAddr = strings.TrimPrefix(rememberedOptions.RelayAddress6, "non-default:")
-			rememberedAddr = strings.TrimSpace(rememberedAddr)
-			crocOptions.RelayAddress6 = rememberedAddr
-		}
+		applyRememberedReceiveOptions(c, &crocOptions, rememberedOptions)
 	}
 	publicRelayMode := usesPublicRelay(c, crocOptions)
 
