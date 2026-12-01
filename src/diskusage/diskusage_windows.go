@@ -22,9 +22,9 @@ func NewDiskUsage(volumePath string) *DiskUsage {
 
 	c.Call(
 		uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(volumePath))),
-		uintptr(unsafe.Pointer(&du.freeBytes)),
+		uintptr(unsafe.Pointer(&du.availBytes)),
 		uintptr(unsafe.Pointer(&du.totalBytes)),
-		uintptr(unsafe.Pointer(&du.availBytes)))
+		uintptr(unsafe.Pointer(&du.freeBytes)))
 
 	return du
 }
@@ -46,7 +46,7 @@ func (du *DiskUsage) Size() uint64 {
 
 // Used returns total bytes used in file system
 func (du *DiskUsage) Used() uint64 {
-	return du.Size() - du.Free()
+	return du.Size() - du.Available()
 }
 
 // Usage returns percentage of use on the file system
