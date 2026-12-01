@@ -46,7 +46,7 @@ func (du *DiskUsage) Size() uint64 {
 
 // Used returns total bytes used in file system
 func (du *DiskUsage) Used() uint64 {
-	return du.Size() - du.Free()
+	return du.Size() - du.Available()
 }
 
 // Usage returns percentage of use on the file system
