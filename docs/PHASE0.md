@@ -185,6 +185,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\group\check-tests.ps1
 
 Script in `OK: khong co test loi moi...` (mã thoát 0), hoặc liệt kê test lỗi mới (mã thoát 1).
 
+Lưu ý: test `TestCrocIgnoreGit` của croc tạo file `src/croc/.gitignore` (nội dung `LICENSE`) và trên Windows không xóa được vì test quên đóng file. Sau khi chạy `go test`, nếu `git status` thấy file này thì xóa đi, **đừng commit**.
+
 ## Phần E. Ghi chú cho các giai đoạn sau
 
 1. **D8 (phương án A) là cần thiết, không chỉ để tránh F12.** Trên máy thử, multicast hoàn toàn không hoạt động. Khi đó croc chỉ tìm được đường LAN nếu bên nhận hỏi `ips?` trong vòng 0,5 s (F5). Đặt `Options.IP` theo IP đã probe giúp đường đi không phụ thuộc vào multicast hay vào thời điểm.
