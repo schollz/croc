@@ -1,0 +1,35 @@
+# Test loi san co khi chay go test ./... tren Windows, truoc khi nhom sua code. Tao bang check-tests.ps1 -UpdateBaseline.
+# Them bang tay ngay 02/12/2026: TestWrongPassword (src/tcp) loi 3/4 lan chay tren may thu (chap chon).
+TestWrongPassword
+PKG github.com/schollz/croc/v11/src/tcp
+TestBestPublicRelayCacheUsesAddressAndCurrentPoolOrder
+TestCrocSymlink
+TestExistingDestinationHashUsesReceiveRootAfterOutDirSwap
+TestFormatUnixSSHCodeMessage
+TestInstallerDeterminesLatestVersion
+TestInstallerDeterminesLatestVersion/curl_with_formatted_JSON
+TestInstallerDeterminesLatestVersion/wget_fallback_with_compact_JSON
+TestInstallerInstallsVerifiedPair
+TestInstallerInstallsVerifiedPair/success
+TestInstallerInstallsVerifiedPair/symlink_destination
+TestInstallerInstallsVerifiedPair/Windows
+TestInstallerLatestVersionFailures
+TestInstallerLatestVersionFailures/leading_zero
+TestInstallerLatestVersionFailures/malformed_JSON
+TestInstallerLatestVersionFailures/missing_tag
+TestInstallerLatestVersionFailures/no_download_tool
+TestInstallerLatestVersionFailures/prerelease_tag
+TestInstallerLatestVersionFailures/request_failure
+TestInstallerLatestVersionFailures/unprefixed_tag
+TestLinux32BitTargetsRemainInInstallerAndReleaseBuilds
+TestReceiveStdinNamedFileCollision
+TestReceiveStdinNamedFileCollision/symlink/approved
+TestReceiveStdinNamedFileCollision/symlink/overwrite
+TestReceiveStdinNamedFileCollision/symlink/rename
+TestResumeScansOpenDestinationAfterOutDirSwap
+TestStampVersion
+TestUnzipThroughOpenedRootResistsDestinationReplacement
+PKG github.com/schollz/croc/v11/src/cli
+PKG github.com/schollz/croc/v11/src/croc
+PKG github.com/schollz/croc/v11/src/install
+PKG github.com/schollz/croc/v11/src/utils
