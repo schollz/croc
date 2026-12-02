@@ -14,6 +14,7 @@ var relays = []string{
 	"2.getcroc.com:9009",
 	"3.getcroc.com:9009",
 	"4.getcroc.com:9009",
+	"croc.fyrastack.com:9009",
 }
 
 // Relays returns a copy of the protocol-ordered public relay pool.
