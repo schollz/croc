@@ -153,6 +153,27 @@ type Options struct {
 	// Options.IP. It runs on a croc goroutine and must return quickly. It is
 	// not called with OnlyLocal or when the relay cannot be reached.
 	OnRelayReady func(localRelayPort string) `json:"-"`
+
+	// UploadLimiter, when set on a sender, throttles this transfer with a
+	// limiter that several transfers in one process may share, so that their
+	// combined upload stays under one limit. It takes precedence over
+	// ThrottleUpload. Create it with NewUploadLimiter; nil leaves croc as is.
+	UploadLimiter *rate.Limiter `json:"-"`
+}
+
+// NewUploadLimiter returns a limiter for Options.UploadLimiter with the same
+// rate and burst that ThrottleUpload uses for the same value, e.g. "500k".
+// An empty value means no limit and returns nil.
+func NewUploadLimiter(value string) (*rate.Limiter, error) {
+	if value == "" {
+		return nil, nil
+	}
+	uploadLimit, err := parseUploadLimit(value)
+	if err != nil {
+		return nil, err
+	}
+	minBurstSize := max(int(uploadLimit), models.TCP_BUFFER_SIZE)
+	return rate.NewLimiter(rate.Limit(uploadLimit), minBurstSize), nil
 }
 
 // TransportMode controls how a sender selects the file-data connection after
@@ -487,6 +508,9 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 		minBurstSize := max(int(uploadLimit), models.TCP_BUFFER_SIZE)
 		c.limiter = rate.NewLimiter(rate.Limit(uploadLimit), minBurstSize)
 		log.Debugf("Throttling Upload to %#v", c.limiter.Limit())
+	}
+	if c.Options.UploadLimiter != nil && c.Options.IsSender {
+		c.limiter = c.Options.UploadLimiter
 	}
 
 	// initialize pake for recipient
