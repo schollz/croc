@@ -112,6 +112,7 @@ func newApp() *cli.App {
 			HelpName: "croc send",
 			Action:   send,
 		},
+		groupCommand(), // croc group: gửi một file cho cả nhóm (src/cli/group.go)
 		{
 			Name:        "store",
 			Usage:       "upload encrypted files for later download",

@@ -1,0 +1,162 @@
+package cli
+
+// Lệnh `croc group` (nhóm 3, NVL, môn Lập trình mạng): gửi MỘT file cho CẢ
+// NHÓM. File này chỉ đọc cờ dòng lệnh rồi gọi package src/group, nơi có toàn
+// bộ phần xử lý.
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/schollz/croc/v11/internal/cli"
+	"github.com/schollz/croc/v11/src/group"
+	log "github.com/schollz/croc/v11/src/logger"
+	"github.com/schollz/croc/v11/src/models"
+)
+
+func groupCommand() *cli.Command {
+	return &cli.Command{
+		Name:        "group",
+		Usage:       "gửi một file cho cả nhóm (xem: croc group send -h, croc group join -h)",
+		Description: "origin chạy `group send`, các thành viên chạy `group join` với mã nhóm trong CROC_SECRET",
+		Subcommands: []*cli.Command{
+			{
+				Name:      "send",
+				Usage:     "người gửi gốc: tạo nhóm và gửi file",
+				ArgsUsage: "[file]",
+				HelpName:  "croc group send",
+				Flags: []cli.Flag{
+					&cli.IntFlag{Name: "expect", Value: 0, Usage: "tự bắt đầu khi đủ N thành viên (0 = chờ nhấn Enter)"},
+					&cli.StringFlag{Name: "mode", Value: "p2p", Usage: "cách gửi: seq (lần lượt), par (song song), p2p (chuyển tiếp, từ GĐ2-3)"},
+					&cli.IntFlag{Name: "slots", Value: 1, Usage: "số lượt mỗi nguồn gửi cùng lúc ở chế độ p2p (từ GĐ3)"},
+					&cli.StringFlag{Name: "throttleUpload", Value: "", Usage: "giới hạn tốc độ gửi của mỗi phiên croc, ví dụ 500k"},
+				},
+				Action: groupSend,
+			},
+			{
+				Name:     "join",
+				Usage:    "thành viên: vào nhóm (mã nhóm trong biến CROC_SECRET) và nhận file",
+				HelpName: "croc group join",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "out", Value: ".", Usage: "thư mục lưu file nhận được"},
+					&cli.StringFlag{Name: "name", Value: "", Usage: "tên hiển thị trong nhóm (mặc định: tên máy)"},
+				},
+				Action: groupJoin,
+			},
+		},
+	}
+}
+
+func groupSend(c *cli.Context) error {
+	if c.Args().Len() != 1 {
+		return errors.New("cần đúng 1 file. Ví dụ: croc group send --expect 3 --mode par .\\phim.mp4")
+	}
+	setGroupLogLevel(c)
+	defer keepStderr()()
+	if c.Int("slots") != 1 {
+		fmt.Println("Lưu ý: --slots chỉ có tác dụng ở chế độ p2p (từ GĐ3), hiện bỏ qua.")
+	}
+	relay := c.String("relay")
+	warnPublicRelay(relay)
+
+	start := make(chan struct{}, 1)
+	go readEnterPresses(start)
+	origin, err := group.NewOrigin(group.OriginConfig{
+		RelayAddress:   relay,
+		RelayPassword:  determinePass(c),
+		FilePath:       c.Args().First(),
+		Expect:         c.Int("expect"),
+		Mode:           strings.ToLower(c.String("mode")),
+		ThrottleUpload: flagFromAnyLevel(c, "throttleUpload"),
+		ExeName:        filepath.Base(os.Args[0]),
+		Out:            os.Stdout,
+		Start:          start,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = origin.Run(c.Context)
+	return err
+}
+
+func groupJoin(c *cli.Context) error {
+	code := strings.TrimSpace(os.Getenv("CROC_SECRET"))
+	if code == "" {
+		return errors.New("chưa có mã nhóm. Trong PowerShell chạy: $env:CROC_SECRET = \"<mã nhóm origin in ra>\" rồi chạy lại")
+	}
+	setGroupLogLevel(c)
+	defer keepStderr()()
+	relay := c.String("relay")
+	warnPublicRelay(relay)
+	result, err := group.RunMember(c.Context, group.MemberConfig{
+		RelayAddress:  relay,
+		RelayPassword: determinePass(c),
+		Code:          code,
+		OutDir:        flagFromAnyLevel(c, "out"),
+		Name:          c.String("name"),
+		Out:           os.Stdout,
+	})
+	if err != nil {
+		return err
+	}
+	if result.FilePath == "" {
+		return errors.New("nhóm đã kết thúc nhưng máy này chưa nhận được file")
+	}
+	return nil
+}
+
+// setGroupLogLevel: log nội bộ của croc mặc định rất chi tiết (debug). Lệnh
+// group chỉ hiện cảnh báo, trừ khi chạy kèm --debug.
+func setGroupLogLevel(c *cli.Context) {
+	if c.Bool("debug") {
+		log.SetLevel("debug")
+		return
+	}
+	log.SetLevel("warn")
+}
+
+// keepStderr nhớ os.Stderr hiện tại và trả về hàm để đặt lại. Lý do: croc với
+// Quiet = true thay os.Stderr bằng NUL cho cả tiến trình và không đặt lại (F11).
+func keepStderr() func() {
+	saved := os.Stderr
+	return func() { os.Stderr = saved }
+}
+
+func warnPublicRelay(relay string) {
+	if relay == models.DEFAULT_RELAY {
+		fmt.Println("Lưu ý: đang dùng relay công cộng của croc. Trong LAN nên chạy relay trên một laptop và đặt")
+		fmt.Println("       $env:CROC_RELAY = \"<IP laptop chạy relay>:9009\" trên mọi máy.")
+	}
+}
+
+// readEnterPresses: mỗi lần người gửi nhấn Enter thì báo cho origin bắt đầu.
+func readEnterPresses(start chan<- struct{}) {
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		if _, err := reader.ReadString('\n'); err != nil {
+			return
+		}
+		select {
+		case start <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// flagFromAnyLevel lấy giá trị cờ ở cấp lệnh gần nhất mà người dùng ĐÃ ĐẶT.
+// Ví dụ --throttleUpload có cả ở cấp ngoài (croc --throttleUpload 500k group
+// send ...) lẫn ở lệnh con (croc group send --throttleUpload 500k ...); thư
+// viện cli chỉ nhìn cấp gần nhất có định nghĩa cờ, nên phải tự tìm.
+func flagFromAnyLevel(c *cli.Context, name string) string {
+	for _, level := range c.Lineage() {
+		if slices.Contains(level.LocalFlagNames(), name) {
+			return level.String(name)
+		}
+	}
+	return c.String(name)
+}
