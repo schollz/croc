@@ -26,24 +26,34 @@ Yêu cầu của thầy cho nhóm: nhiều người cùng một mạng local th�
 | D5 | Gọi croc **như thư viện trong cùng tiến trình** (`croc.New(...)`, `Send`, `Receive`), không chạy tiến trình con | Tránh đọc stdout, tránh lỗi thoát mã 0 mà không nhận gì |
 | D6 | Store-and-forward: nhận đủ file, kiểm tra SHA-256, rồi mới gửi tiếp | Đơn giản, đủ cho 2 tuần |
 | D7 | Phạm vi bắt buộc là **trong cùng LAN**. Người ở mạng khác (qua Internet) là phần mở rộng | Hạn 2 tuần |
+| D8 | (Chốt 02/12) Lượt truyền **trong cùng cụm**: bên nhận nối thẳng tới local relay của đúng bên gửi bằng `Options.IP = "<IP LAN bên gửi>:<cổng local relay>"` (cổng lấy từ callback `OnRelayReady`, mục 6.5). Không nối được trong timeout ngắn → lượt đó `failed`; lần giao lại (attempt+1) **bỏ `Options.IP`** và đi qua relay như croc thường. Log ghi mỗi lượt đi đường `lan` hay `relay` | Tránh F12 (bắt nhầm bên gửi); Wireshark rõ ràng |
+| D9 | (Chốt 02/12) Relay trong LAN: phân cụm bằng **probe mọi cặp member** (≤ 5 máy → ≤ 20 lần thử song song). `group-hello` vẫn mang IP mà relay nhìn thấy (dùng khi relay ở Internet) nhưng chưa dùng để gom nhóm. Dự phòng nếu chậm tiến độ: gom theo dải /24 của IP LAN | F8 |
+| D10 | (Chốt 02/12) Thêm purpose `group-control` vào `src/pakekey` cho kênh điều khiển | F10 |
+| D11 | (Chốt 02/12) Script đọc log là lệnh Go `croc group report <file.jsonl>` | Không phải cài Python |
+| D12 | (Chốt 02/12) Mọi phiên croc trong `croc group` chạy với `Quiet: true`; giao diện của `croc group` in ra stdout | F11: `Send` tự in code croc và mật khẩu relay |
 
 Ngoài phạm vi: gửi thư mục, chia mảnh kiểu BitTorrent, giao diện đồ họa, tự viết đục lỗ NAT, máy chủ điều phối riêng.
 
-## 3. Những sự thật về croc cần biết (đã đối chiếu mã nguồn)
+## 3. Những sự thật về croc cần biết (đã đối chiếu mã nguồn ngày 02/12/2026)
 
-| # | Sự thật | Vị trí |
-|---|---|---|
-| F1 | Mỗi room trên relay chứa đúng 2 kết nối; người thứ 3 nhận `"room full"` | `src/tcp/tcp.go`, `admitToRoom` |
-| F2 | Code 4 từ chữ thường a–z: room = SHA-256(2 từ đầu + "croc"), PAKE dùng 2 từ sau. Code 3 từ EFF chỉ dùng 1 từ cho room, dễ đụng room khi nhiều cặp chạy song song | `src/codephrase/codephrase.go`, `Parse` |
-| F3 | Kênh điều khiển ở cổng 9009, kênh dữ liệu ở các cổng sau (mặc định 4 kết nối) | `openRelayDataChannels` |
-| F4 | Bên gửi tự chạy local relay (quét cổng trống từ 9009, tối đa 200 cổng) và phát UDP multicast `239.255.255.250`; bên nhận trong LAN tự đi thẳng tới đó | `local_relay.go`, `broadcastOnLocalNetwork` |
-| F5 | Nếu bên nhận vào room trước bên gửi, bước thăm dò LAN chờ tới 5 s (`localProbeReadTimeout`) rồi có thể báo `local discovery failed`. **Suy luận từ code, phải thử ở giai đoạn 0** | `src/croc/croc.go` |
-| F6 | File ≥ 128 MiB với `--transport auto` có thể đi qua Tailcat/DERP của Tailscale. Dùng transport `relay` để giữ dữ liệu trên đường của mình | `tailcat_negotiation.go` |
-| F7 | Relay giới hạn mặc định 30 lần join/phút mỗi IP nguồn và mỗi room. Cả lớp sau một NAT nên phải chạy relay với `--source-join-limit 600 --room-join-limit 60` | `src/tcp/defaults.go`, `src/cli/cli.go` |
-| F8 | Khi kết nối tới relay, `tcp.ConnectToTCPServer(...)` trả về `ipaddr` = IP công cộng relay nhìn thấy | `src/tcp/tcp.go` |
-| F9 | croc tự kết nối lại và resume tối đa 10 lần | `transferWithReconnect` |
-| F10 | Có sẵn cơ chế loại tin nhắn trong `src/message` (ví dụ `TypePAKE`, `TypeFileInfo`) và hàm `message.Send(conn, key, msg)` mã hóa bằng khóa phiên | `src/message/message.go` |
-| F11 | `croc.go` có biến/thiết lập dùng chung toàn tiến trình (ví dụ `Debug()` đặt mức log chung, `Quiet` thay `os.Stderr`). **Phải thử chạy nhiều `Client` song song trong một tiến trình** ở giai đoạn 0 | `src/croc/croc.go` |
+> Số dòng tính theo mã gốc ở commit `63ed9a0d`, trước khi nhóm sửa. Sau khi sửa `src/croc/croc.go` (mục 6.5), số dòng trong file đó lệch đi vài dòng. Chữ **đậm** là chỗ khác hoặc thêm so với bản brief đầu tiên.
+
+| # | Sự thật | Vị trí | Hệ quả cho nhóm |
+|---|---|---|---|
+| F1 | Mỗi room trên relay chứa đúng 2 kết nối; người thứ 3 bị relay trả `"room full"`. **Nhưng phía client không thấy chữ `room full`**: hàm handshake thường chỉ trả lỗi chung `relay admission rejected` (chỉ đường "fast admission" mới trả `relay room full`) | `src/tcp/tcp.go:117` (`admitToRoom`), `:633`, `:1068-1073`, `:937-939` | Member dò `-ctl-N`: coi lỗi `relay admission rejected` là "room đầy, thử N+1" |
+| F2 | Code đúng 4 từ chữ thường a–z: room = SHA-256(`"từ1-từ2"` + `"croc"`), PAKE dùng `"từ3-từ4"`. Code 3 từ: room chỉ từ 1 từ đầu, dễ đụng room khi nhiều cặp chạy song song. **`Parse` thử khớp "3 từ EFF" trước; code 4 từ × 8 chữ ngẫu nhiên không khớp nên luôn vào nhánh 4 từ. `codephrase.Generate()` chỉ sinh code 3 từ EFF** | `src/codephrase/codephrase.go:194-222`, `:105` | Tự viết hàm sinh code 4 từ × 8 chữ bằng `crypto/rand` |
+| F3 | Kênh điều khiển ở cổng đầu (9009), kênh dữ liệu ở các cổng sau (relay báo danh sách trong "banner"; mặc định 4 kết nối). **Danh sách cổng của bên gửi lấy từ `Options.RelayPorts`: CLI đặt `9009..9013`, gọi như thư viện thì phải tự đặt; để trống sẽ lỗi `local relay needs at least one port`** | `src/croc/croc.go:2989` (`openRelayDataChannels`), `src/cli/cli.go:647-650`, `src/croc/local_relay.go:63` | Đặt `RelayPorts = 9009..9013` khi gọi `Send` |
+| F4 | Bên gửi tự chạy local relay (quét cổng trống từ cổng đầu của `RelayPorts`, tối đa 200 cổng) và phát UDP multicast `239.255.255.250` (**và cả IPv6**) với nội dung `"croc"+cổng`. **Chỉ phát trong 30 s**; sau đó bên nhận chỉ còn cách hỏi `ips?` qua relay để biết IP LAN. **Trên máy đang chạy `croc relay` (đã chiếm 9009–9013), hoặc khi gửi song song, local relay dùng cổng 9014 trở lên** | `src/croc/local_relay.go:34`, `src/croc/croc.go:1480-1508` (`broadcastOnLocalNetwork`), `:1486` | Mở Windows Firewall theo **chương trình** `croc-nvl.exe`, không chỉ cổng 9009–9013 |
+| F5 | Nếu bên nhận vào room trước bên gửi: bên nhận gửi `pake1` qua relay rồi chờ trả lời (bỏ qua ping). **Không có trả lời trong 5 s (`localProbeReadTimeout`) → lỗi `local discovery failed` và dừng hẳn. Trả lời tới sau 0,5 s (`localProbeResponseTimeout`) nhưng trước 5 s → không lỗi nhưng bỏ qua đường LAN, dữ liệu đi qua relay.** Kiểm chứng ở giai đoạn 0 | `src/croc/croc.go:395-396`, `:1709-1727` (`receiveControlFrame`), `:2224-2229` | Chỉ giao `assign` cho bên nhận sau khi bên gửi báo `ready` (6.5) |
+| F6 | File ≥ 128 MiB với `--transport auto` có thể đi qua Tailcat/DERP của Tailscale. **`Transport: relay` chỉ tắt Tailcat; đường local relay (LAN) do `DisableLocal` quyết định nên vẫn hoạt động. Bên nhận không được đặt `Transport` khác `auto` (lỗi `transport selection is sender-only`)** | `src/croc/tailcat_negotiation.go:26`, `:225`, `src/croc/croc.go:439-441` | Bên gửi `Transport: croc.TransportRelay`; bên nhận để trống |
+| F7 | Relay giới hạn mặc định 30 lần join/phút mỗi IP nguồn và mỗi room; tăng bằng `--source-join-limit`, `--room-join-limit`. **Giới hạn tính theo IP mà relay nhìn thấy: relay trong LAN thấy IP LAN riêng của từng máy; relay công cộng thấy chung 1 IP NAT cho cả lớp (và nhóm không chỉnh được giới hạn của nó)** | `src/tcp/defaults.go:14-16`, `src/cli/cli.go:175-176` | Chạy relay: `croc relay --source-join-limit 600 --room-join-limit 60` |
+| F8 | **Khác bản đầu.** Khi vào room, relay gửi lại `banner|||địa-chỉ` với địa chỉ = `RemoteAddr().String()`, tức **`IP:cổng` mà relay nhìn thấy**: relay công cộng → IP công cộng; **relay trong LAN → IP LAN**. `tcp.ConnectToTCPServer` trả giá trị này trong `ipaddr`; bên trong `Send`/`Receive` thì croc đi qua `connectRelayControl` → `tcp.HandshakeTCPServerCapability` | `src/tcp/tcp.go:553`, `:865`, `:1051-1053`, `src/croc/relay_dial.go:116-122` | Không gom nhóm theo IP này khi relay ở LAN (D9). Vẫn gửi trong `group-hello` (bỏ phần cổng) |
+| F9 | croc tự kết nối lại và resume tối đa 10 lần | `src/croc/croc.go:79`, `:822` (`transferWithReconnect`) | — |
+| F10 | Có sẵn cơ chế loại tin nhắn trong `src/message`; **`Message` chỉ có các trường chung (`Type, Version, Message, Bytes, Bytes2, Num, Features`)**; `message.Send(conn, key, msg)` nén rồi mã hóa bằng khóa. **Khóa lấy từ PAKE qua `pakekey.Init/Derive`, nhưng `pakekey.Identities` chỉ chấp nhận 3 purpose có sẵn. Mẫu làm PAKE 2 bên qua room relay: `guestPAKE`/`hostPAKE` trong `sshshare`. Relay gửi ping `[]byte{1}` mỗi giây cho người đang chờ một mình trong room** | `src/message/message.go:68-91`, `src/pakekey/pakekey.go:51-56`, `src/sshshare/protocol.go:109-257`, `src/tcp/tcp.go:343-367` | Nội dung tin nhóm là JSON đặt trong `Bytes`; thêm purpose `group-control` (D10); kênh điều khiển bỏ qua gói `[]byte{1}` |
+| F11 | `croc.go` có thiết lập dùng chung toàn tiến trình: `New()` gọi `Debug()` đặt mức log chung; **`Quiet: true` thay `os.Stderr` bằng NUL cho cả tiến trình và không đặt lại. `Send` luôn in code croc ra stderr, và in cả `--pass <mật khẩu relay>` nếu mật khẩu khác mặc định. Test có sẵn của croc đã chạy 1 gửi + 1 nhận trong cùng tiến trình. Có `croc.NewCtx(ctx, opts)` để hủy phiên từ bên ngoài.** Thử nhiều cặp song song ở giai đoạn 0 | `src/croc/croc.go:442`, `:453-458`, `:1852-1873`, `src/croc/outdir_test.go:16`, `src/croc/ctx.go:62` | D12; dùng `NewCtx` cho deadline và `group-cancel` |
+| F12 | **(Mới)** Bên nhận tìm bên gửi trong LAN bằng multicast và **lấy bên đầu tiên nghe thấy** (`Limit: 1`), còn local relay của bên gửi nhận **mọi room**. Khi có ≥ 2 phiên gửi cùng lúc trong một LAN (chế độ `par`, hoặc `p2p` từ lượt 2), bên nhận có thể vào nhầm local relay của cặp khác, ngồi một mình trong room và **chờ mãi** (vòng nhận chỉ bỏ qua ping, không có timeout). Kiểm chứng ở giai đoạn 0 | `src/croc/croc.go:2033-2046`, `src/croc/relay_dial.go:163-263`, `src/croc/ctx.go:33`, `src/croc/croc.go:2448` | Phương án A (D8) |
+
+**Các trường `croc.Options` phải tự đặt khi gọi như thư viện** (CLI vốn đặt hộ, `src/cli/cli.go:652-686`): `Curve: "p256"`, `HashAlgorithm: "xxhash"`, `RelayPorts` (bên gửi), `MulticastAddress: "239.255.255.250"`, `Quiet: true`. Để trống `RelayAddress6`, nếu không croc sẽ thử song song cả relay IPv6 công cộng. Tên các trường ở mục 6.4 đều đúng với mã nguồn (`src/croc/croc.go:99-148`).
 
 Luồng đọc code: `main.go` → `src/cli` → `src/croc` → `src/tcp`.
 
@@ -100,9 +110,9 @@ Kênh điều khiển origin ↔ member đi qua room trên relay, dùng lại `c
 | `group-welcome` | origin → member | tên file, kích thước, SHA-256, memberID được cấp |
 | `group-probe` | origin → member | danh sách địa chỉ cần thử |
 | `group-probe-result` | member → origin | danh sách memberID kết nối được |
-| `group-assign` | origin → member | assignmentID, role (`send`/`recv`), peer, code croc, deadline |
-| `group-ready` | member (gửi) → origin | assignmentID |
-| `group-done` | member (nhận) → origin | assignmentID, SHA-256, số byte, thời gian (ms) |
+| `group-assign` | origin → member | assignmentID, attempt, role (`send`/`recv`), peer, code croc, deadline, route (`lan`/`relay`); với bên nhận đi `lan`: thêm `IP LAN bên gửi:cổng local relay` (D8) |
+| `group-ready` | member (gửi) → origin | assignmentID, cổng local relay của phiên gửi (D8) |
+| `group-done` | member (nhận) → origin | assignmentID, SHA-256, số byte, thời gian (ms), route thực tế |
 | `group-failed` | member → origin | assignmentID, lý do (`croc_error`, `hash_mismatch`, `size_mismatch`, `deadline`, `io_error`) |
 | `group-cancel` | origin → member | assignmentID |
 | `group-heartbeat` | member → origin | các assignment đang chạy |
@@ -114,10 +124,12 @@ Origin sinh ngẫu nhiên bằng `crypto/rand`, dạng 4 từ × 8 chữ a–z (
 ### 6.4 Lời gọi croc trong tiến trình
 - Gửi: `croc.New(croc.Options{IsSender: true, SharedSecret: code, RelayAddress: relay, RelayPassword: pass, NoPrompt: true, DisableClipboard: true, NoUpdateCheck: true, Transport: croc.TransportRelay, ThrottleUpload: ...})`, rồi `croc.GetFilesInfo(...)` và `Send(...)`.
 - Nhận: `croc.New(croc.Options{SharedSecret: code, RelayAddress: relay, RelayPassword: pass, NoPrompt: true, Overwrite: true, OutDir: <thư mục tạm của lượt>, ...})`, rồi `Receive()`.
-- Kiểm tra lại tên trường trong `Options` trước khi dùng; nếu khác thì theo mã nguồn.
+- Kiểm tra lại tên trường trong `Options` trước khi dùng; nếu khác thì theo mã nguồn. (Đã kiểm tra 02/12: tên đúng; xem thêm danh sách trường phải tự đặt cuối mục 3.)
+- Cả hai bên: `Quiet: true` (D12), gọi qua `croc.NewCtx(ctx, ...)` để hủy được khi quá deadline hoặc có `group-cancel`.
+- Bên nhận đi đường `lan` (D8): thêm `IP: "<IP LAN bên gửi>:<cổng local relay>"`; đi đường `relay`: để trống `IP`.
 
 ### 6.5 Sửa nhỏ trong croc
-Thêm vào `croc.Options` một callback, ví dụ `OnRelayReady func()`, gọi khi bên gửi đã vào room trên relay (sau `connectRelayControl` trong `Send`). Đây là cách báo `group-ready` chắc chắn, thay cho việc chờ cố định vài giây. Giữ thay đổi trong `croc.go` nhỏ nhất có thể và có unit test.
+Thêm vào `croc.Options` một callback `OnRelayReady func(localRelayPort string)`, gọi khi bên gửi đã vào room trên relay (sau `connectRelayControl` thành công, trước `senderWaitForHandshake` trong `Send`, `src/croc/croc.go:1903-1919`). Tham số là cổng điều khiển của local relay mà phiên gửi này đang chạy (rỗng nếu `DisableLocal`), dùng cho D8. Đây là cách báo `group-ready` chắc chắn, thay cho việc chờ cố định vài giây. Callback để `nil` thì croc chạy y như cũ. Giữ thay đổi trong `croc.go` nhỏ nhất có thể và có unit test.
 
 ## 7. Lập lịch
 
@@ -147,7 +159,7 @@ Chế độ so sánh (cờ `--mode`) để đo đạc:
 
 ## 8. Đo đạc và log
 
-Origin ghi `logs/<groupID>.jsonl`, mỗi dòng một sự kiện, thời gian UTC đến mili giây: `group_created`, `member_joined`, `cluster_formed`, `group_started`, `assign`, `sender_ready`, `transfer_done` (bytes, durationMs), `transfer_failed`, `holder_banned`, `member_offline`, `group_finished` (totalMs). Không ghi code croc hay khóa.
+Origin ghi `logs/<groupID>.jsonl`, mỗi dòng một sự kiện, thời gian UTC đến mili giây: `group_created`, `member_joined`, `cluster_formed`, `group_started`, `assign`, `sender_ready`, `transfer_done` (bytes, durationMs), `transfer_failed`, `holder_banned`, `member_offline`, `group_finished` (totalMs). Các sự kiện `assign`, `transfer_done`, `transfer_failed` có trường `route` (`lan`/`relay`) và `attempt` (D8). Không ghi code croc, khóa hay mật khẩu relay.
 
 Kèm một script nhỏ (Python hoặc Go) đọc log và in: thời gian cả nhóm xong, thời gian từng người, số lượt trong cùng cụm hay khác cụm, số lần thử lại.
 
@@ -157,13 +169,13 @@ Thí nghiệm: N ∈ {2, 3, 4} (theo số máy thật), file 100 MB và 800 MB n
 
 | Giai đoạn | Việc | Xong khi |
 |---|---|---|
-| 0. Thử nghiệm sớm (2 ngày đầu) | Build croc trên Windows; chạy `croc relay` trên 1 laptop; thử F5 (bên nhận vào trước), F11 (nhiều Client trong 1 tiến trình), `--transport relay` có còn đi thẳng trong LAN, wifi trường có chặn kết nối thẳng | Có ghi chú kết quả từng câu |
+| 0. Thử nghiệm sớm (2 ngày đầu) | Build croc trên Windows; chạy `croc relay` trên 1 laptop; thử F5 (bên nhận vào trước), F11 (nhiều Client trong 1 tiến trình), `--transport relay` có còn đi thẳng trong LAN, wifi trường có chặn kết nối thẳng, F12 (2 bên gửi cùng lúc trong 1 LAN thì bên nhận có vào nhầm không) | Có ghi chú kết quả từng câu trong `docs/PHASE0.md` |
 | 1. Gửi song song | `croc group send` gửi cho N người bằng N phiên croc trong tiến trình (`--mode par`) | 3 người nhận đủ file |
 | 2. Kênh điều khiển + chuyển tiếp | Tin nhắn mục 6.2, member nhận xong gửi tiếp khi được giao, kiểm tra SHA-256, callback 6.5 | Có người nhận file từ người nhận khác |
 | 3. Lập lịch + phân cụm | Lập lịch mục 7, probe LAN, deadline, giao lại, cấm nguồn | Tự chạy hết nhóm không cần thao tác tay |
 | 4. Đo đạc + demo | Log, script, 3 chế độ, Wireshark, tập demo | Bảng số liệu và kịch bản demo |
 
-Nếu chậm tiến độ: bỏ phân cụm bằng probe (chỉ gom theo IP công cộng), bỏ cấm nguồn, giữ lại các phần còn lại.
+Nếu chậm tiến độ: bỏ phân cụm bằng probe (gom theo dải /24 của IP LAN khi relay ở LAN, theo IP công cộng khi relay ở Internet — D9), bỏ cấm nguồn, giữ lại các phần còn lại.
 
 ## 10. Tiêu chí hoàn thành (demo)
 
