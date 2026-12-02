@@ -44,8 +44,11 @@ func routeIP(conn net.Conn) string {
 		return ""
 	}
 	ip := hostOf(conn.LocalAddr().String())
-	if parsed := net.ParseIP(ip); parsed == nil || parsed.IsLoopback() {
-		return utils.LocalIP()
+	if parsed := net.ParseIP(ip); parsed != nil && parsed.IsLoopback() {
+		if outward := utils.LocalIP(); outward != "" {
+			return outward
+		}
+		// Máy không có mạng ra ngoài: giữ 127.x (chỉ dùng được khi mọi thứ chạy trên một máy).
 	}
 	return ip
 }
