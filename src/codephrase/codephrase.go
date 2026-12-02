@@ -111,6 +111,27 @@ func GenerateSSH() (string, error) {
 	return generateWords(rand.Reader, SSHCodeWordCount)
 }
 
+// GroupCodeWordCount is the number of EFF words in a `croc group` code.
+const GroupCodeWordCount = 4
+
+// GenerateGroup returns a cryptographically random four-word EFF code for
+// `croc group`. SplitGroup divides it into a room part and a PAKE part.
+func GenerateGroup() (string, error) {
+	return generateWords(rand.Reader, GroupCodeWordCount)
+}
+
+// SplitGroup divides a four-word EFF group code into its first two words,
+// which may be shown to a relay in hashed form to name rooms, and its last two
+// words, which are only ever used as the PAKE password. Like ParseSSH it only
+// accepts words from croc's embedded list, which keeps "yo-yo" unambiguous.
+func SplitGroup(secret string) (roomWords, pakeWords string, err error) {
+	words, ok := effWordSequence(secret, GroupCodeWordCount)
+	if !ok {
+		return "", "", fmt.Errorf("invalid group code: expected %d EFF words", GroupCodeWordCount)
+	}
+	return strings.Join(words[:2], "-"), strings.Join(words[2:], "-"), nil
+}
+
 // GenerateForRelay returns a normal three-word EFF code assigned to relayIndex
 // by RelayIndex. On average it generates relayCount candidates.
 func GenerateForRelay(relayIndex, relayCount int) (string, error) {

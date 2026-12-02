@@ -76,6 +76,52 @@ func TestGenerateAndParseSSH(t *testing.T) {
 	assert.Len(t, words, SSHCodeWordCount)
 }
 
+func TestGenerateAndSplitGroup(t *testing.T) {
+	code, err := generateWords(zeroReader{}, GroupCodeWordCount)
+	require.NoError(t, err)
+	assert.Equal(t, "acid-acid-acid-acid", code)
+
+	roomWords, pakeWords, err := SplitGroup("acid-acorn-acre-acts")
+	require.NoError(t, err)
+	assert.Equal(t, "acid-acorn", roomWords)
+	assert.Equal(t, "acre-acts", pakeWords)
+
+	randomCode, err := GenerateGroup()
+	require.NoError(t, err)
+	words, ok := effWordSequence(randomCode, GroupCodeWordCount)
+	require.True(t, ok)
+	assert.Len(t, words, GroupCodeWordCount)
+	otherCode, err := GenerateGroup()
+	require.NoError(t, err)
+	assert.NotEqual(t, randomCode, otherCode)
+}
+
+func TestSplitGroupSupportsHyphenatedWords(t *testing.T) {
+	roomWords, pakeWords, err := SplitGroup("yo-yo-acid-acorn-acre")
+	require.NoError(t, err)
+	assert.Equal(t, "yo-yo-acid", roomWords)
+	assert.Equal(t, "acorn-acre", pakeWords)
+
+	roomWords, pakeWords, err = SplitGroup("acid-acorn-acre-yo-yo")
+	require.NoError(t, err)
+	assert.Equal(t, "acid-acorn", roomWords)
+	assert.Equal(t, "acre-yo-yo", pakeWords)
+}
+
+func TestSplitGroupRejectsOtherCodeShapes(t *testing.T) {
+	for _, code := range []string{
+		"",
+		"acid-acorn-acre",
+		"acid-acorn-acre-acts-ahead",
+		"acid-acorn-acre-ACTS",
+		"acid-acorn-acre-notaword",
+		"acid acorn acre acts",
+	} {
+		_, _, err := SplitGroup(code)
+		assert.Error(t, err, code)
+	}
+}
+
 func TestParseSSHSupportsHyphenatedWords(t *testing.T) {
 	components, err := ParseSSH("yo-yo-acid-acorn-acre-acts-ahead")
 	require.NoError(t, err)

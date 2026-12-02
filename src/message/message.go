@@ -57,7 +57,26 @@ const (
 	TypeRelayRamp        Type = "relay-ramp"
 	TypeSSHAuthorize     Type = "ssh-authorize"
 	TypeSSHOffer         Type = "ssh-offer"
+
+	// Messages of the `croc group` control channel between the origin and one
+	// member (see src/group). Their JSON payload travels in Message.Bytes.
+	TypeGroupHello       Type = "group-hello"
+	TypeGroupWelcome     Type = "group-welcome"
+	TypeGroupProbe       Type = "group-probe"
+	TypeGroupProbeResult Type = "group-probe-result"
+	TypeGroupAssign      Type = "group-assign"
+	TypeGroupReady       Type = "group-ready"
+	TypeGroupDone        Type = "group-done"
+	TypeGroupFailed      Type = "group-failed"
+	TypeGroupCancel      Type = "group-cancel"
+	TypeGroupHeartbeat   Type = "group-heartbeat"
+	TypeGroupFinished    Type = "group-finished"
 )
+
+// FeatureGroupControl marks the unencrypted PAKE request that opens a
+// `croc group` control channel, so the origin can reject anything else that
+// lands in one of its rooms.
+const FeatureGroupControl = "croc-group-v1"
 
 // FeatureSSHRendezvous marks the unencrypted PAKE negotiation for a shared
 // SSH terminal. Relays may use this fixed marker for aggregate telemetry; it

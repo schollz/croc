@@ -89,6 +89,55 @@ func TestCrossWiredRoomsCannotConfirm(t *testing.T) {
 	}
 }
 
+// TestGroupPurposeIsAcceptedAndSeparated checks that `croc group` control
+// channels get their own identities and keys, distinct from file transfers.
+func TestGroupPurposeIsAcceptedAndSeparated(t *testing.T) {
+	groupA, groupB, err := Identities(PurposeGroup, "room-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transferA, transferB, err := Identities(PurposeTransfer, "room-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(groupA, transferA) || bytes.Equal(groupB, transferB) {
+		t.Fatal("group and transfer purposes share PAKE identities")
+	}
+
+	A, err := Init([]byte("stone-candle"), 0, "p256", PurposeGroup, "room-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	B, err := Init([]byte("stone-candle"), 1, "p256", PurposeGroup, "room-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initiator := A.Bytes()
+	if err = B.Update(initiator); err != nil {
+		t.Fatal(err)
+	}
+	responder := B.Bytes()
+	if err = A.Update(responder); err != nil {
+		t.Fatal(err)
+	}
+	shared, _ := A.SessionKey()
+	salt := bytes.Repeat([]byte{0x11}, SaltSize)
+	base := Context{Room: "room-one", Curve: "p256", Initiator: initiator, Responder: responder, Salt: salt}
+	groupContext, transferContext := base, base
+	groupContext.Purpose, transferContext.Purpose = PurposeGroup, PurposeTransfer
+	groupKeys, err := Derive(shared, groupContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transferKeys, err := Derive(shared, transferContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(groupKeys.EncryptionKey, transferKeys.EncryptionKey) {
+		t.Fatal("group and transfer purposes derived the same traffic key")
+	}
+}
+
 func TestTranscriptChangesInvalidateConfirmation(t *testing.T) {
 	base := Context{
 		Purpose: PurposeTransfer,
