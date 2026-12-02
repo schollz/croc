@@ -586,6 +586,9 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("disable-clipboard") {
 		options.DisableClipboard = remembered.DisableClipboard
 	}
+	if !c.IsSet("throttleUpload") {
+		options.ThrottleUpload = remembered.ThrottleUpload
+	}
 	if !c.IsSet("transport") && remembered.Transport != "" {
 		options.Transport = remembered.Transport
 	}

@@ -1381,3 +1381,37 @@ func TestWriteTailcatRelayFallbackWarning(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyRememberedSendOptionsThrottleUpload(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"inherits remembered upload limit", []string{"croc", "send"}, "500k"},
+		{"explicit limit overrides remembered upload limit", []string{"croc", "--throttleUpload", "200k", "send"}, "200k"},
+		{"explicit empty limit clears remembered upload limit", []string{"croc", "--throttleUpload=", "send"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{ThrottleUpload: ctx.String("throttleUpload")}
+					applyRememberedSendOptions(ctx, &options, croc.Options{ThrottleUpload: "500k"})
+					if options.ThrottleUpload != test.want {
+						t.Errorf("ThrottleUpload = %q, want %q", options.ThrottleUpload, test.want)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}
