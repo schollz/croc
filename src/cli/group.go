@@ -32,9 +32,9 @@ func groupCommand() *cli.Command {
 				HelpName:  "croc group send",
 				Flags: []cli.Flag{
 					&cli.IntFlag{Name: "expect", Value: 0, Usage: "tự bắt đầu khi đủ N thành viên (0 = chờ nhấn Enter)"},
-					&cli.StringFlag{Name: "mode", Value: "p2p", Usage: "cách gửi: seq (lần lượt), par (song song), p2p (chuyển tiếp, từ GĐ2-3)"},
-					&cli.IntFlag{Name: "slots", Value: 1, Usage: "số lượt mỗi nguồn gửi cùng lúc ở chế độ p2p (từ GĐ3)"},
-					&cli.StringFlag{Name: "throttleUpload", Value: "", Usage: "giới hạn tốc độ gửi của mỗi phiên croc, ví dụ 500k"},
+					&cli.StringFlag{Name: "mode", Value: "p2p", Usage: "cách gửi: seq (origin gửi lần lượt), par (origin gửi song song), p2p (ai có file thì gửi tiếp)"},
+					&cli.IntFlag{Name: "slots", Value: 1, Usage: "p2p: mỗi máy gửi cùng lúc tối đa N lượt"},
+					&cli.StringFlag{Name: "throttleUpload", Value: "", Usage: "giới hạn tốc độ gửi của MỖI MÁY trong nhóm (dùng chung cho mọi lượt gửi của máy đó), ví dụ 500k"},
 				},
 				Action: groupSend,
 			},
@@ -45,6 +45,8 @@ func groupCommand() *cli.Command {
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "out", Value: ".", Usage: "thư mục lưu file nhận được"},
 					&cli.StringFlag{Name: "name", Value: "", Usage: "tên hiển thị trong nhóm (mặc định: tên máy)"},
+					// Cờ ẩn, CHỈ ĐỂ DEMO mục 10 của brief: máy này gửi tiếp bản bị sửa 1 byte.
+					&cli.BoolFlag{Name: "corrupt-forward", Hidden: true, Usage: "demo: khi gửi tiếp thì cố ý sửa 1 byte"},
 				},
 				Action: groupJoin,
 			},
@@ -58,9 +60,6 @@ func groupSend(c *cli.Context) error {
 	}
 	setGroupLogLevel(c)
 	defer keepStderr()()
-	if c.Int("slots") != 1 {
-		fmt.Println("Lưu ý: --slots chỉ có tác dụng ở chế độ p2p (từ GĐ3), hiện bỏ qua.")
-	}
 	relay := c.String("relay")
 	warnPublicRelay(relay)
 
@@ -72,6 +71,7 @@ func groupSend(c *cli.Context) error {
 		FilePath:       c.Args().First(),
 		Expect:         c.Int("expect"),
 		Mode:           strings.ToLower(c.String("mode")),
+		Slots:          c.Int("slots"),
 		ThrottleUpload: flagFromAnyLevel(c, "throttleUpload"),
 		ExeName:        filepath.Base(os.Args[0]),
 		Out:            os.Stdout,
@@ -94,12 +94,13 @@ func groupJoin(c *cli.Context) error {
 	relay := c.String("relay")
 	warnPublicRelay(relay)
 	result, err := group.RunMember(c.Context, group.MemberConfig{
-		RelayAddress:  relay,
-		RelayPassword: determinePass(c),
-		Code:          code,
-		OutDir:        flagFromAnyLevel(c, "out"),
-		Name:          c.String("name"),
-		Out:           os.Stdout,
+		RelayAddress:   relay,
+		RelayPassword:  determinePass(c),
+		Code:           code,
+		OutDir:         flagFromAnyLevel(c, "out"),
+		Name:           c.String("name"),
+		Out:            os.Stdout,
+		CorruptForward: c.Bool("corrupt-forward"),
 	})
 	if err != nil {
 		return err

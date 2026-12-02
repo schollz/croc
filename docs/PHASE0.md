@@ -185,6 +185,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\group\check-tests.ps1
 
 Script in `OK: khong co test loi moi...` (mã thoát 0), hoặc liệt kê test lỗi mới (mã thoát 1).
 
+Lưu ý: test `TestFindOpenPorts` (`src/utils`) cần các cổng 9009–9012 **đang trống**. Nếu lúc chạy test máy đang mở `croc relay` hoặc đang chạy thử `croc group`, test này sẽ lỗi. Hãy tắt các chương trình đó rồi chạy lại.
+
 Lưu ý: test `TestCrocIgnoreGit` của croc tạo file `src/croc/.gitignore` (nội dung `LICENSE`) và trên Windows không xóa được vì test quên đóng file. Sau khi chạy `go test`, nếu `git status` thấy file này thì xóa đi, **đừng commit**.
 
 ## Phần E. Ghi chú cho các giai đoạn sau
