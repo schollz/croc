@@ -55,7 +55,7 @@ type member struct {
 	// mu bảo vệ các trường bên dưới: vòng đọc tin, goroutine nhận và các
 	// goroutine gửi tiếp cùng dùng chúng.
 	mu        sync.Mutex
-	receiving *runningAssignment           // lượt đang nhận (tối đa 1)
+	receiving *runningAssignment         // lượt đang nhận (tối đa 1)
 	sending   map[int]context.CancelFunc // các lượt đang gửi tiếp: ID → hàm hủy
 	received  string                     // đường dẫn file đã nhận đủ và đúng
 	tampered  string                     // bản sao bị sửa (demo), tạo một lần
