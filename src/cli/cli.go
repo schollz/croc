@@ -577,6 +577,9 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("no-compress") {
 		options.NoCompress = remembered.NoCompress
 	}
+	if !c.IsSet("zip") {
+		options.ZipFolder = remembered.ZipFolder
+	}
 	if !c.IsSet("git") {
 		options.GitIgnore = remembered.GitIgnore
 	}

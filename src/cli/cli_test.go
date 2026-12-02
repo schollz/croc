@@ -1224,14 +1224,14 @@ func TestApplyRememberedSendOptionsDisableClipboard(t *testing.T) {
 	}
 }
 
-func TestApplyRememberedSendOptionsNoCompress(t *testing.T) {
+func TestApplyRememberedSendOptionsNoCompressAndZip(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
 		want bool
 	}{
-		{"inherits remembered no-compress", []string{"croc", "send"}, true},
-		{"explicit false overrides remembered no-compress", []string{"croc", "--no-compress=false", "send"}, false},
+		{"inherits remembered no-compress and zip", []string{"croc", "send"}, true},
+		{"explicit false overrides remembered no-compress and zip", []string{"croc", "--no-compress=false", "send", "--zip=false"}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app := newApp()
@@ -1240,10 +1240,13 @@ func TestApplyRememberedSendOptionsNoCompress(t *testing.T) {
 					continue
 				}
 				command.Action = func(ctx *cli.Context) error {
-					options := croc.Options{NoCompress: ctx.Bool("no-compress")}
-					applyRememberedSendOptions(ctx, &options, croc.Options{NoCompress: true})
+					options := croc.Options{NoCompress: ctx.Bool("no-compress"), ZipFolder: ctx.Bool("zip")}
+					applyRememberedSendOptions(ctx, &options, croc.Options{NoCompress: true, ZipFolder: true})
 					if options.NoCompress != test.want {
 						t.Errorf("NoCompress = %v, want %v", options.NoCompress, test.want)
+					}
+					if options.ZipFolder != test.want {
+						t.Errorf("ZipFolder = %v, want %v", options.ZipFolder, test.want)
 					}
 					return nil
 				}
