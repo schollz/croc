@@ -1,10 +1,6 @@
 package group
 
 import (
-	"fmt"
-	"math"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -12,76 +8,153 @@ import (
 const (
 	modeSeq = "seq" // origin gửi lần lượt cho từng người
 	modePar = "par" // origin gửi song song cho tất cả
-	modeP2P = "p2p" // ai có file thì gửi tiếp (GĐ2–3)
+	modeP2P = "p2p" // ai đã có file đúng thì gửi tiếp (mục 7)
 )
 
-// pickTargets chọn các member mà origin sẽ BẮT ĐẦU gửi ngay bây giờ.
-//
-//	waiting: ID các member đang chờ nhận, theo thứ tự tham gia nhóm
-//	active:  số lượt origin đang gửi dở
-//
-// seq: chỉ khi origin đang rảnh mới gửi cho người đầu tiên đang chờ.
-// par: gửi cho tất cả những người đang chờ cùng lúc.
-// Hàm không đụng tới mạng nên test được dễ dàng (schedule_test.go).
-func pickTargets(mode string, waiting []int, active int) []int {
-	if len(waiting) == 0 {
-		return nil
-	}
-	switch mode {
-	case modeSeq:
-		if active > 0 {
-			return nil
-		}
-		return waiting[:1]
-	case modePar:
-		return append([]int(nil), waiting...)
-	default:
-		return nil
-	}
-}
+// originID là ID của origin khi nó đóng vai nguồn. Member có ID từ 1 trở đi.
+const originID = 0
+
+// noSource: member chưa thất bại lượt nào.
+const noSource = -1
 
 // Một member thất bại nhiều lần thế này thì đánh dấu FAILED (mục 7).
 const maxAttempts = 5
+
+// sourceInfo: một máy đang có file đầy đủ và đúng (origin, hoặc member đã nhận xong).
+type sourceInfo struct {
+	id      int       // originID = origin
+	active  int       // số lượt máy này đang gửi
+	readyAt time.Time // lúc trở thành nguồn (origin: lúc nhóm bắt đầu)
+	online  bool
+	banned  bool // đã gửi file sai SHA-256 → không bao giờ được chọn nữa
+}
+
+// targetInfo: một member đang chờ nhận.
+type targetInfo struct {
+	id         int
+	lastFailed int // nguồn của lượt thất bại gần nhất (noSource nếu chưa thất bại)
+}
+
+// planInput là mọi thứ hàm lập lịch cần biết. Không có gì về mạng hay croc ở
+// đây, nên hàm lập lịch test được dễ dàng (schedule_test.go).
+type planInput struct {
+	mode        string
+	slots       int          // p2p: mỗi nguồn gửi cùng lúc tối đa chừng này lượt
+	waiting     []targetInfo // member đang chờ, theo thứ tự tham gia
+	sources     []sourceInfo
+	sameCluster func(a, b int) bool
+}
+
+// plannedTransfer: một lượt nên bắt đầu ngay: nguồn source gửi cho target.
+type plannedTransfer struct {
+	source, target int
+}
+
+// planTransfers chọn các lượt bắt đầu ngay bây giờ (mục 7 của brief):
+//
+//	với mỗi w trong waiting (theo thứ tự tham gia):
+//	    ứng viên = nguồn online, không bị cấm, còn chỗ (đang gửi < slots),
+//	               và không phải nguồn vừa thất bại với w
+//	    chọn theo ưu tiên: 1. cùng cụm LAN với w
+//	                       2. không phải origin
+//	                       3. đang gửi ít nhất
+//	                       4. trở thành nguồn sớm nhất
+//
+// Chế độ seq/par chỉ dùng origin làm nguồn (để đo so sánh).
+func planTransfers(in planInput) []plannedTransfer {
+	// Làm việc trên bản sao để đếm "đang gửi" của các lượt vừa chọn trong lần gọi này.
+	sources := append([]sourceInfo(nil), in.sources...)
+	var plan []plannedTransfer
+	for _, w := range in.waiting {
+		index := chooseSource(in, sources, w)
+		if index < 0 {
+			continue
+		}
+		sources[index].active++
+		plan = append(plan, plannedTransfer{source: sources[index].id, target: w.id})
+	}
+	return plan
+}
+
+// chooseSource trả về vị trí (trong sources) của nguồn được chọn cho w, hoặc -1.
+func chooseSource(in planInput, sources []sourceInfo, w targetInfo) int {
+	switch in.mode {
+	case modeSeq, modePar:
+		for i, s := range sources {
+			if s.id != originID {
+				continue
+			}
+			if in.mode == modeSeq && s.active > 0 {
+				return -1 // seq: origin chỉ gửi một lượt một lúc
+			}
+			return i
+		}
+		return -1
+	case modeP2P:
+		return chooseP2PSource(in, sources, w)
+	default:
+		return -1
+	}
+}
+
+func chooseP2PSource(in planInput, sources []sourceInfo, w targetInfo) int {
+	slots := max(in.slots, 1)
+	usable := func(s sourceInfo) bool { return s.online && !s.banned }
+	// Tránh nguồn vừa thất bại với w, NHƯNG nếu đó là nguồn dùng được duy nhất
+	// (ví dụ mới chỉ có origin) thì vẫn phải dùng, không thì w chờ mãi.
+	avoidLastFailed := false
+	for _, s := range sources {
+		if usable(s) && s.id != w.lastFailed {
+			avoidLastFailed = true
+			break
+		}
+	}
+	best := -1
+	for i, s := range sources {
+		if !usable(s) || s.active >= slots || (avoidLastFailed && s.id == w.lastFailed) {
+			continue
+		}
+		if best < 0 || betterSource(in, s, sources[best], w) {
+			best = i
+		}
+	}
+	return best
+}
+
+// betterSource: a có tốt hơn b để gửi cho w không (theo thứ tự ưu tiên mục 7).
+func betterSource(in planInput, a, b sourceInfo, w targetInfo) bool {
+	if in.sameCluster != nil {
+		aNear, bNear := in.sameCluster(a.id, w.id), in.sameCluster(b.id, w.id)
+		if aNear != bNear {
+			return aNear // 1. cùng cụm LAN
+		}
+	}
+	if (a.id == originID) != (b.id == originID) {
+		return a.id != originID // 2. không phải origin
+	}
+	if a.active != b.active {
+		return a.active < b.active // 3. đang gửi ít nhất
+	}
+	if !a.readyAt.Equal(b.readyAt) {
+		return a.readyAt.Before(b.readyAt) // 4. trở thành nguồn sớm nhất
+	}
+	return a.id < b.id // hòa hết thì lấy ID nhỏ hơn, để kết quả luôn giống nhau
+}
 
 // transferDeadline: thời gian tối đa cho một lượt truyền (mục 7 của brief):
 //
 //	30 s + kích thước / tốc độ + 60 s
 //
-// Tốc độ lấy 1 MiB/s, hoặc tốc độ của --throttleUpload nếu nhỏ hơn; nếu
-// không, file 100 MB gửi với giới hạn 500k (≈ 200 s) sẽ luôn bị coi là quá hạn.
-func transferDeadline(size int64, throttleBytesPerSecond int64) time.Duration {
+// Tốc độ cơ sở là 1 MiB/s, hoặc giới hạn --throttleUpload nếu nhỏ hơn. Nguồn
+// gửi nhiều lượt cùng lúc thì các lượt chia nhau băng thông, nên tốc độ mỗi
+// lượt chia cho số lượt chạy song song (concurrency).
+func transferDeadline(size int64, throttleBytesPerSecond int64, concurrency int) time.Duration {
 	const oneMiB = 1 << 20
-	speed := int64(oneMiB)
-	if throttleBytesPerSecond > 0 && throttleBytesPerSecond < speed {
-		speed = throttleBytesPerSecond
+	speed := float64(oneMiB)
+	if throttleBytesPerSecond > 0 && float64(throttleBytesPerSecond) < speed {
+		speed = float64(throttleBytesPerSecond)
 	}
-	transfer := time.Duration(float64(size) / float64(speed) * float64(time.Second))
+	speed /= float64(max(concurrency, 1))
+	transfer := time.Duration(float64(size) / speed * float64(time.Second))
 	return 30*time.Second + transfer + 60*time.Second
-}
-
-// parseRate đọc giá trị --throttleUpload giống croc: số nguyên dương, có thể
-// thêm k, m, g (bội số 1024). Ví dụ "500k" = 512000 byte/s. "" = không giới hạn.
-func parseRate(value string) (int64, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0, nil
-	}
-	multiplier := int64(1)
-	switch value[len(value)-1] {
-	case 'k', 'K':
-		multiplier = 1 << 10
-	case 'm', 'M':
-		multiplier = 1 << 20
-	case 'g', 'G':
-		multiplier = 1 << 30
-	}
-	number := value
-	if multiplier != 1 {
-		number = value[:len(value)-1]
-	}
-	n, err := strconv.ParseInt(number, 10, 64)
-	if err != nil || n <= 0 || n > math.MaxInt64/multiplier {
-		return 0, fmt.Errorf("giá trị --throttleUpload %q không hợp lệ: dùng số nguyên dương, có thể thêm k, m hoặc g, ví dụ 500k", value)
-	}
-	return n * multiplier, nil
 }

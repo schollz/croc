@@ -2,16 +2,39 @@ package group
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/redact"
+	"golang.org/x/time/rate"
 )
+
+// newLimiter tạo bộ giới hạn tốc độ gửi từ giá trị kiểu --throttleUpload
+// ("500k", "2M"...). "" = không giới hạn (trả về nil).
+func newLimiter(throttle string) (*rate.Limiter, error) {
+	limiter, err := croc.NewUploadLimiter(throttle)
+	if err != nil {
+		return nil, fmt.Errorf("giá trị --throttleUpload %q không hợp lệ: dùng số nguyên dương, có thể thêm k, m hoặc g, ví dụ 500k", throttle)
+	}
+	return limiter, nil
+}
+
+// limiterRate: tốc độ (byte/s) của bộ giới hạn; 0 = không giới hạn.
+func limiterRate(limiter *rate.Limiter) int64 {
+	if limiter == nil {
+		return 0
+	}
+	return int64(limiter.Limit())
+}
 
 // crocSettings là các thiết lập chung cho mọi phiên croc của một máy trong nhóm.
 type crocSettings struct {
 	relay     string // địa chỉ relay, ví dụ "192.168.1.10:9009"
 	relayPass string // mật khẩu relay: BÍ MẬT, không in ra
-	throttle  string // giới hạn tốc độ gửi (--throttleUpload), "" = không giới hạn
+	// limiter: bộ giới hạn tốc độ gửi DÙNG CHUNG cho mọi phiên gửi của máy này
+	// (--throttleUpload). Máy gửi 3 lượt cùng lúc thì tổng 3 lượt vẫn chỉ bằng
+	// giới hạn, đúng như một "đường upload hẹp". nil = không giới hạn.
+	limiter *rate.Limiter
 }
 
 // sendOptions là bộ croc.Options cho bên gửi (mục 6.4 và cuối mục 3 của brief).
@@ -31,7 +54,7 @@ func (s crocSettings) sendOptions(code string, onReady func(localRelayPort strin
 		Curve:            "p256",
 		HashAlgorithm:    "xxhash",
 		MulticastAddress: "239.255.255.250",
-		ThrottleUpload:   s.throttle,
+		UploadLimiter:    s.limiter,
 		Quiet:            true, // D12: croc không được in code/mật khẩu ra màn hình (F11)
 		OnRelayReady:     onReady,
 	}

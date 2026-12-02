@@ -14,8 +14,12 @@ import (
 	"github.com/schollz/croc/v11/src/message"
 )
 
-// tempDirName là thư mục tạm (nằm trong thư mục nhận) chứa file đang nhận.
-// Chỉ khi file đúng kích thước và SHA-256 mới được chuyển ra thư mục nhận.
+// tempDirName là thư mục tạm (nằm trong thư mục nhận) của croc group:
+//   - luot-N: file đang nhận ở lượt N. Chỉ khi đúng kích thước và SHA-256 mới
+//     được chuyển ra thư mục nhận.
+//   - demo-sai: bản sao bị sửa 1 byte (chỉ khi chạy --corrupt-forward).
+//
+// Cả thư mục bị xóa khi member kết thúc.
 const tempDirName = ".croc-group"
 
 // MemberConfig là các thiết lập của thành viên (`croc group join`).
@@ -26,6 +30,10 @@ type MemberConfig struct {
 	OutDir        string // thư mục lưu file nhận được (mặc định ".")
 	Name          string // tên hiển thị (mặc định: tên máy)
 	Out           io.Writer
+	// CorruptForward: CHỈ ĐỂ DEMO. Khi gửi tiếp cho người khác, gửi một bản sao
+	// đã bị sửa 1 byte, để thấy bên nhận phát hiện sai SHA-256 và origin cấm
+	// máy này làm nguồn (mục 10 của brief). File của chính máy này vẫn đúng.
+	CorruptForward bool
 }
 
 // MemberResult là kết quả khi nhóm đã hoàn tất.
@@ -42,21 +50,27 @@ type member struct {
 	ctl      *controlConn
 	welcome  welcomeMsg
 	outDir   string
+	corrupt  bool
 
-	mu       sync.Mutex // bảo vệ 2 trường dưới (goroutine nhận file và vòng đọc tin cùng dùng)
-	current  *runningAssignment
-	received string // đường dẫn file đã nhận đủ
+	// mu bảo vệ các trường bên dưới: vòng đọc tin, goroutine nhận và các
+	// goroutine gửi tiếp cùng dùng chúng.
+	mu        sync.Mutex
+	receiving *runningAssignment           // lượt đang nhận (tối đa 1)
+	sending   map[int]context.CancelFunc // các lượt đang gửi tiếp: ID → hàm hủy
+	received  string                     // đường dẫn file đã nhận đủ và đúng
+	tampered  string                     // bản sao bị sửa (demo), tạo một lần
 
 	printMu sync.Mutex // nhiều goroutine cùng in: khóa để các dòng không lẫn vào nhau
 }
 
-// runningAssignment là lượt đang nhận (GĐ1: mỗi member nhận tối đa 1 lượt một lúc).
+// runningAssignment là lượt đang nhận.
 type runningAssignment struct {
 	id     int
 	cancel context.CancelFunc
 }
 
-// RunMember vào nhóm và nhận file tới khi origin báo cả nhóm đã xong.
+// RunMember vào nhóm, nhận file, gửi tiếp khi được giao, tới khi origin báo
+// cả nhóm đã xong.
 func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	code, err := parseGroupCode(cfg.Code)
 	if err != nil {
@@ -81,6 +95,12 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 		out:      out,
 		settings: crocSettings{relay: cfg.RelayAddress, relayPass: cfg.RelayPassword},
 		outDir:   outDir,
+		corrupt:  cfg.CorruptForward,
+		sending:  map[int]context.CancelFunc{},
+	}
+	defer os.RemoveAll(filepath.Join(outDir, tempDirName))
+	if mem.corrupt {
+		mem.printf("[DEMO] Máy này sẽ CỐ Ý SỬA 1 BYTE khi gửi tiếp cho người khác (--corrupt-forward).")
 	}
 
 	// 1. Tìm origin trên relay và làm PAKE.
@@ -113,8 +133,7 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	defer stopLoop()
 	go mem.heartbeat(loopCtx)
 	result, err := mem.loop(loopCtx)
-	mem.cancelCurrent()
-	_ = os.Remove(filepath.Join(outDir, tempDirName)) // xóa thư mục tạm nếu đã trống
+	mem.cancelAll()
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -165,6 +184,12 @@ func (mem *member) readWelcome() error {
 	if len(mem.welcome.SHA256) != 64 {
 		return fmt.Errorf("SHA-256 từ origin không hợp lệ")
 	}
+	// Giới hạn tốc độ gửi tiếp do origin quyết định, giống nhau cho cả nhóm.
+	limiter, err := newLimiter(mem.welcome.Throttle)
+	if err != nil {
+		return err
+	}
+	mem.settings.limiter = limiter
 	return nil
 }
 
@@ -182,7 +207,14 @@ func (mem *member) loop(ctx context.Context) (*MemberResult, error) {
 				mem.printf("[?] group-assign hỏng: %v", err)
 				continue
 			}
-			mem.onAssign(ctx, a)
+			switch a.Role {
+			case roleRecv:
+				mem.startReceive(ctx, a)
+			case roleSend:
+				mem.startSend(ctx, a)
+			default:
+				mem.reportFailed(a.AssignmentID, reasonCrocError, "vai không hợp lệ: "+a.Role)
+			}
 		case message.TypeGroupCancel:
 			var c cancelMsg
 			if err := decode(m, &c); err == nil {
@@ -203,18 +235,18 @@ func (mem *member) loop(ctx context.Context) (*MemberResult, error) {
 	}
 }
 
-func (mem *member) onAssign(ctx context.Context, a assignMsg) {
-	if a.Role != roleRecv {
-		mem.reportFailed(a.AssignmentID, reasonCrocError, "bản này chưa hỗ trợ gửi tiếp (GĐ2)")
-		return
-	}
+// ---------------------------------------------------------------------------
+// Nhận
+// ---------------------------------------------------------------------------
+
+func (mem *member) startReceive(ctx context.Context, a assignMsg) {
 	mem.mu.Lock()
-	busy := mem.current != nil
+	busy := mem.receiving != nil
 	var assignCtx context.Context
 	var cancel context.CancelFunc
 	if !busy {
 		assignCtx, cancel = context.WithTimeout(ctx, time.Duration(a.DeadlineMs)*time.Millisecond)
-		mem.current = &runningAssignment{id: a.AssignmentID, cancel: cancel}
+		mem.receiving = &runningAssignment{id: a.AssignmentID, cancel: cancel}
 	}
 	mem.mu.Unlock()
 	if busy {
@@ -228,7 +260,7 @@ func (mem *member) onAssign(ctx context.Context, a assignMsg) {
 // và SHA-256, rồi mới chuyển vào thư mục nhận và báo group-done.
 func (mem *member) receiveAssignment(ctx context.Context, cancel context.CancelFunc, a assignMsg) {
 	defer cancel()
-	defer mem.clearCurrent(a.AssignmentID)
+	defer mem.clearReceiving(a.AssignmentID)
 
 	senderAddr := ""
 	via := "qua relay chung"
@@ -257,13 +289,16 @@ func (mem *member) receiveAssignment(ctx context.Context, cancel context.CancelF
 	}
 	duration := time.Since(started)
 
+	// Kiểm tra với SHA-256 GỐC mà origin gửi trong group-welcome (qua kênh mã
+	// hóa), KHÔNG phải giá trị do bên gửi tiếp tự khai. Nhờ vậy một máy chuyển
+	// tiếp gian lận không thể làm giả giá trị để so sánh.
 	got := filepath.Join(tempDir, mem.welcome.FileName)
 	if reason, err := verifyFile(got, mem.welcome.Size, mem.welcome.SHA256); reason != "" {
-		mem.reportFailed(a.AssignmentID, reason, err.Error())
+		mem.reportFailed(a.AssignmentID, reason, fmt.Sprintf("file nhận từ %s sai: %v", a.PeerName, err))
 		return
 	}
 	dest := filepath.Join(mem.outDir, mem.welcome.FileName)
-	_ = os.Remove(dest) // ghi đè file cùng tên của lần thử trước (nếu có)
+	_ = os.Remove(dest) // ghi đè file cùng tên của lần chạy trước (nếu có)
 	if err := os.Rename(got, dest); err != nil {
 		mem.reportFailed(a.AssignmentID, reasonIOError, err.Error())
 		return
@@ -280,8 +315,95 @@ func (mem *member) receiveAssignment(ctx context.Context, cancel context.CancelF
 		mem.printf("[!] Không báo được cho origin: %v", err)
 	}
 	speed := float64(mem.welcome.Size) / (1 << 20) / max(duration.Seconds(), 0.001)
-	mem.printf("[✓] Đã nhận đủ, SHA-256 khớp (%.1f s, %.1f MiB/s). Lưu tại %s", duration.Seconds(), speed, dest)
+	mem.printf("[✓] Đã nhận đủ từ %s, SHA-256 khớp (%.1f s, %.1f MiB/s). Lưu tại %s", a.PeerName, duration.Seconds(), speed, dest)
+	mem.printf("    Từ giờ máy này có thể gửi tiếp cho người khác.")
 }
+
+// ---------------------------------------------------------------------------
+// Gửi tiếp
+// ---------------------------------------------------------------------------
+
+func (mem *member) startSend(ctx context.Context, a assignMsg) {
+	mem.mu.Lock()
+	path := mem.received
+	mem.mu.Unlock()
+	if path == "" {
+		mem.reportFailed(a.AssignmentID, reasonIOError, "máy này chưa có file đầy đủ để gửi tiếp")
+		return
+	}
+	if mem.corrupt {
+		tampered, err := mem.tamperedCopy(path)
+		if err != nil {
+			mem.reportFailed(a.AssignmentID, reasonIOError, err.Error())
+			return
+		}
+		path = tampered
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, time.Duration(a.DeadlineMs)*time.Millisecond)
+	mem.mu.Lock()
+	mem.sending[a.AssignmentID] = cancel
+	mem.mu.Unlock()
+	go mem.sendAssignment(sendCtx, cancel, a, path)
+}
+
+// sendAssignment chạy croc Send để gửi tiếp file cho người khác. Khi croc đã
+// vào relay thì báo origin (group-ready) kèm cổng local relay, để origin báo
+// bên nhận nối thẳng tới máy này (D8).
+func (mem *member) sendAssignment(ctx context.Context, cancel context.CancelFunc, a assignMsg, path string) {
+	defer cancel()
+	defer mem.clearSending(a.AssignmentID)
+	mem.printf("[↑] Lượt #%d: gửi tiếp cho #%d %s (lần %d)...", a.AssignmentID, a.PeerID, a.PeerName, a.Attempt)
+	started := time.Now()
+	err := runSend(ctx, mem.settings, a.Code, path, func(port string) {
+		if err := mem.ctl.send(message.TypeGroupReady, readyMsg{AssignmentID: a.AssignmentID, LocalRelayPort: port}); err != nil {
+			mem.printf("[!] Không báo được cho origin: %v", err)
+		}
+	})
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		mem.printf("[↑] Lượt #%d: origin đã hủy.", a.AssignmentID)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		mem.reportFailed(a.AssignmentID, reasonDeadline, "phía gửi tiếp quá hạn")
+	case err != nil:
+		mem.reportFailed(a.AssignmentID, reasonCrocError, err.Error())
+	default:
+		mem.printf("[↑] Lượt #%d: đã gửi xong cho %s (%.1f s).", a.AssignmentID, a.PeerName, time.Since(started).Seconds())
+	}
+}
+
+// tamperedCopy (CHỈ DEMO) tạo một bản sao của file với 1 byte ở giữa bị đảo
+// bit, trong thư mục tạm, cùng tên file. Bản gốc của máy này không bị đụng tới.
+func (mem *member) tamperedCopy(path string) (string, error) {
+	mem.mu.Lock()
+	defer mem.mu.Unlock()
+	if mem.tampered != "" {
+		return mem.tampered, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 0 {
+		return "", errors.New("file rỗng, không sửa được byte nào")
+	}
+	position := len(data) / 2
+	data[position] ^= 0xff
+	dir := filepath.Join(mem.outDir, tempDirName, "demo-sai")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tampered := filepath.Join(dir, filepath.Base(path))
+	if err := os.WriteFile(tampered, data, 0o644); err != nil {
+		return "", err
+	}
+	mem.tampered = tampered
+	mem.printf("[DEMO] Đã tạo bản sao sửa byte thứ %d để gửi tiếp.", position)
+	return tampered, nil
+}
+
+// ---------------------------------------------------------------------------
+// Báo cáo, heartbeat, hủy
+// ---------------------------------------------------------------------------
 
 func (mem *member) reportFailed(assignmentID int, reason, detail string) {
 	mem.printf("[✗] Lượt #%d hỏng (%s): %s", assignmentID, reason, detail)
@@ -290,7 +412,7 @@ func (mem *member) reportFailed(assignmentID int, reason, detail string) {
 	}
 }
 
-// heartbeat báo origin "còn sống" mỗi 5 s.
+// heartbeat báo origin "còn sống" mỗi 5 s, kèm các lượt đang chạy.
 func (mem *member) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(heartbeatEvery)
 	defer ticker.Stop()
@@ -299,42 +421,61 @@ func (mem *member) heartbeat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			var active []int
-			mem.mu.Lock()
-			if mem.current != nil {
-				active = []int{mem.current.id}
-			}
-			mem.mu.Unlock()
-			if err := mem.ctl.send(message.TypeGroupHeartbeat, heartbeatMsg{Active: active}); err != nil {
+			if err := mem.ctl.send(message.TypeGroupHeartbeat, heartbeatMsg{Active: mem.activeIDs()}); err != nil {
 				return
 			}
 		}
 	}
 }
 
+func (mem *member) activeIDs() []int {
+	mem.mu.Lock()
+	defer mem.mu.Unlock()
+	var ids []int
+	if mem.receiving != nil {
+		ids = append(ids, mem.receiving.id)
+	}
+	for id := range mem.sending {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// cancelAssignment hủy lượt id (dù máy này đang nhận hay đang gửi tiếp lượt đó).
 func (mem *member) cancelAssignment(id int) {
 	mem.mu.Lock()
 	defer mem.mu.Unlock()
-	if mem.current != nil && mem.current.id == id {
-		mem.printf("Origin hủy lượt #%d.", id)
-		mem.current.cancel()
+	if mem.receiving != nil && mem.receiving.id == id {
+		mem.receiving.cancel()
+	}
+	if cancel, ok := mem.sending[id]; ok {
+		cancel()
 	}
 }
 
-func (mem *member) cancelCurrent() {
+func (mem *member) cancelAll() {
 	mem.mu.Lock()
 	defer mem.mu.Unlock()
-	if mem.current != nil {
-		mem.current.cancel()
+	if mem.receiving != nil {
+		mem.receiving.cancel()
+	}
+	for _, cancel := range mem.sending {
+		cancel()
 	}
 }
 
-func (mem *member) clearCurrent(id int) {
+func (mem *member) clearReceiving(id int) {
 	mem.mu.Lock()
 	defer mem.mu.Unlock()
-	if mem.current != nil && mem.current.id == id {
-		mem.current = nil
+	if mem.receiving != nil && mem.receiving.id == id {
+		mem.receiving = nil
 	}
+}
+
+func (mem *member) clearSending(id int) {
+	mem.mu.Lock()
+	defer mem.mu.Unlock()
+	delete(mem.sending, id)
 }
 
 func (mem *member) printf(format string, args ...any) {

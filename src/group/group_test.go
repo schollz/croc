@@ -19,8 +19,14 @@ import (
 type testGroupOptions struct {
 	relayPass string
 	mode      string
+	slots     int
 	members   int
-	out       io.Writer // nil: origin in vào buffer (in ra khi lỗi), member bỏ đi
+	fileSize  int    // mặc định 1 MiB
+	throttle  string // --throttleUpload của origin (áp dụng cho mọi máy)
+	// corruptFirst: member thứ nhất vào nhóm trước những người khác và GIAN LẬN
+	// khi gửi tiếp (sửa 1 byte), giống bài demo ở mục 10 của brief.
+	corruptFirst bool
+	out          io.Writer // nil: origin in vào buffer (in ra khi lỗi), member bỏ đi
 }
 
 type testGroupRun struct {
@@ -33,7 +39,11 @@ type testGroupRun struct {
 func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	t.Helper()
 	relay := startTestRelay(t, opts.relayPass)
-	source, sha := writeRandomFile(t, t.TempDir(), "phim.bin", 1<<20)
+	size := opts.fileSize
+	if size == 0 {
+		size = 1 << 20
+	}
+	source, sha := writeRandomFile(t, t.TempDir(), "phim.bin", size)
 
 	var originBuffer bytes.Buffer
 	originOut, memberOut := io.Writer(&originBuffer), io.Discard
@@ -42,7 +52,7 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	}
 	origin, err := NewOrigin(OriginConfig{
 		RelayAddress: relay, RelayPassword: opts.relayPass, FilePath: source,
-		Expect: opts.members, Mode: opts.mode, Out: originOut,
+		Expect: opts.members, Mode: opts.mode, Slots: opts.slots, ThrottleUpload: opts.throttle, Out: originOut,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,13 +74,20 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	memberErrs := make(chan error, opts.members)
 	for i := range opts.members {
 		outDirs[i] = t.TempDir()
+		cheater := opts.corruptFirst && i == 0
 		go func() {
 			_, err := RunMember(ctx, MemberConfig{
 				RelayAddress: relay, RelayPassword: opts.relayPass, Code: origin.Code(),
 				OutDir: outDirs[i], Name: fmt.Sprintf("may-%d", i+1), Out: memberOut,
+				CorruptForward: cheater,
 			})
 			memberErrs <- err
 		}()
+		if cheater {
+			// Cho máy gian lận vào nhóm trước hẳn, để nó là người nhận đầu tiên
+			// và vì thế là member đầu tiên được giao gửi tiếp.
+			time.Sleep(1500 * time.Millisecond)
+		}
 	}
 
 	got := <-originDone
@@ -127,6 +144,72 @@ func TestGroupSequentialThreeMembers(t *testing.T) {
 	checkAllReceived(t, run)
 	if run.origin.MaxConcurrent != 1 {
 		t.Errorf("seq: origin gửi cùng lúc tối đa %d lượt, mong đợi 1", run.origin.MaxConcurrent)
+	}
+}
+
+// TestGroupP2PForwarding: chế độ p2p, mỗi nguồn gửi 1 lượt một lúc. Origin chỉ
+// gửi cho người đầu tiên; người đó nhận xong phải được giao gửi tiếp (mục 7:
+// ưu tiên nguồn không phải origin). Tiêu chí GĐ2: có người nhận file từ một
+// người nhận khác.
+func TestGroupP2PForwarding(t *testing.T) {
+	run := runTestGroup(t, testGroupOptions{relayPass: testRelayPass, mode: modeP2P, slots: 1, members: 3})
+	checkAllReceived(t, run)
+	if run.origin.MemberSent < 1 {
+		t.Fatalf("không ai nhận từ member khác: origin gửi %d, member gửi %d", run.origin.OriginSent, run.origin.MemberSent)
+	}
+	fromMember := 0
+	for _, m := range run.origin.Members {
+		if m.From != "origin" {
+			fromMember++
+		}
+	}
+	if fromMember != run.origin.MemberSent || run.origin.OriginSent+run.origin.MemberSent != 3 {
+		t.Fatalf("thống kê sai: %+v", run.origin)
+	}
+	if run.origin.MaxConcurrent != 1 {
+		t.Errorf("p2p slots 1: origin gửi cùng lúc %d lượt, mong đợi 1", run.origin.MaxConcurrent)
+	}
+}
+
+// TestGroupCorruptSourceIsBanned: bài demo ở mục 10 của brief. Member #1 nhận
+// đúng nhưng khi gửi tiếp thì cố ý sửa 1 byte. Bên nhận phải phát hiện sai
+// SHA-256, origin phải cấm #1 làm nguồn, và người bị gửi sai phải nhận lại
+// được file đúng từ nguồn khác.
+func TestGroupCorruptSourceIsBanned(t *testing.T) {
+	run := runTestGroup(t, testGroupOptions{
+		relayPass: testRelayPass, mode: modeP2P, slots: 1, members: 3, corruptFirst: true,
+	})
+	checkAllReceived(t, run) // mọi người vẫn có file ĐÚNG
+	cheater := run.origin.Members[0]
+	if cheater.Name != "may-1" || !cheater.Banned {
+		t.Fatalf("máy gian lận may-1 phải bị cấm: %+v", cheater)
+	}
+	if cheater.Sent != 0 {
+		t.Errorf("máy gian lận không được tính là đã gửi thành công: %+v", cheater)
+	}
+	retried := false
+	for _, m := range run.origin.Members[1:] {
+		if m.From == "#1 may-1" {
+			t.Errorf("#%d nhận file từ máy gian lận mà không bị phát hiện", m.ID)
+		}
+		if m.Attempts > 1 {
+			retried = true
+		}
+	}
+	if !retried {
+		t.Error("không ai phải nhận lại, tức là máy gian lận chưa từng được giao gửi tiếp")
+	}
+}
+
+// TestGroupThrottleIsPerMachine: --throttleUpload 512k ở chế độ par với 2
+// member. Hai lượt của origin DÙNG CHUNG một bộ giới hạn, nên 2 × 1 MiB phải
+// mất ít nhất (2048 − 512) KiB ÷ 512 KiB/s = 3 s (512 KiB là lượng "burst"
+// cho phép gửi ngay lúc đầu). Nếu mỗi lượt có giới hạn riêng thì chỉ mất 1 s.
+func TestGroupThrottleIsPerMachine(t *testing.T) {
+	run := runTestGroup(t, testGroupOptions{relayPass: testRelayPass, mode: modePar, members: 2, throttle: "512k"})
+	checkAllReceived(t, run)
+	if run.origin.Total < 2500*time.Millisecond {
+		t.Fatalf("2 lượt dùng chung giới hạn 512k chỉ mất %v; mong đợi ít nhất khoảng 3 s", run.origin.Total)
 	}
 }
 
@@ -239,8 +322,12 @@ func groupSecretsChild(t *testing.T) {
 	}
 	defer func() { newTransferCode = original }()
 
-	run := runTestGroup(t, testGroupOptions{relayPass: relayPass, mode: modePar, members: 2, out: os.Stdout})
+	// p2p để có cả code croc gửi cho member làm NGUỒN (role send), không chỉ bên nhận.
+	run := runTestGroup(t, testGroupOptions{relayPass: relayPass, mode: modeP2P, slots: 1, members: 3, out: os.Stdout})
 	checkAllReceived(t, run)
+	if run.origin.MemberSent < 1 {
+		t.Fatal("không có lượt chuyển tiếp nào; test chưa kiểm tra code gửi cho member làm nguồn")
+	}
 
 	mu.Lock()
 	secrets := append(append([]string{}, codes...), relayPass)

@@ -30,7 +30,8 @@ const (
 	reasonSizeMismatch = "size_mismatch"
 	reasonDeadline     = "deadline"
 	reasonIOError      = "io_error"
-	reasonOffline      = "offline" // chỉ origin dùng nội bộ: member mất kết nối
+	reasonOffline      = "offline"       // chỉ origin dùng nội bộ: member mất kết nối
+	reasonSourceBanned = "source_banned" // chỉ origin dùng nội bộ: nguồn của lượt vừa bị cấm
 )
 
 // Nội dung (payload) của từng loại tin. Mỗi tin đi trên kênh điều khiển là một
@@ -53,6 +54,9 @@ type welcomeMsg struct {
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256"`
 	Mode     string `json:"mode"`
+	// Throttle: giới hạn tốc độ gửi (kiểu --throttleUpload) mà MỌI máy trong
+	// nhóm dùng khi gửi tiếp, để kết quả đo của các chế độ so sánh được.
+	Throttle string `json:"throttle,omitempty"`
 }
 
 // assignMsg: origin → member, giao một lượt truyền.
@@ -71,7 +75,8 @@ type assignMsg struct {
 	DeadlineMs   int64  `json:"deadlineMs"`           // thời gian tối đa của lượt (tính từ lúc nhận tin)
 }
 
-// readyMsg: member (bên gửi) → origin, khi croc đã vào relay (GĐ2).
+// readyMsg: member (bên gửi tiếp) → origin, khi croc của member đã vào relay.
+// Origin chỉ báo bên nhận vào SAU tin này (tránh F5).
 type readyMsg struct {
 	AssignmentID   int    `json:"assignmentID"`
 	LocalRelayPort string `json:"localRelayPort"`
