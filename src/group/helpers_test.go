@@ -16,6 +16,12 @@ import (
 	"github.com/schollz/croc/v11/src/tcp"
 )
 
+func init() {
+	// Local relay của các phiên gửi trong test dùng dải cổng 39000+, không đụng
+	// tới 9009–9013 mà test gốc của croc (TestFindOpenPorts) cần trống.
+	localRelayFirstPort = 39000
+}
+
 // startTestRelay chạy một relay croc (1 cổng điều khiển + 4 cổng dữ liệu)
 // trong tiến trình test, trên 127.0.0.1, với giới hạn join giống lệnh
 // `croc relay --source-join-limit 600 --room-join-limit 60`.

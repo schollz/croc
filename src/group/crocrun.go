@@ -3,11 +3,27 @@ package group
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/redact"
 	"golang.org/x/time/rate"
 )
+
+// localRelayFirstPort là cổng đầu tiên mà local relay của bên gửi thử dùng;
+// cổng bận thì croc tự thử các cổng sau (F4). 9009 giống croc gốc. Đây là biến
+// để test dùng dải cổng khác, không tranh cổng 9009 với test gốc của croc
+// (TestFindOpenPorts) khi `go test ./...` chạy nhiều package cùng lúc.
+var localRelayFirstPort = 9009
+
+// localRelayPorts: 5 cổng (1 điều khiển + 4 dữ liệu) bắt đầu từ localRelayFirstPort.
+func localRelayPorts() []string {
+	ports := make([]string, 5)
+	for i := range ports {
+		ports[i] = strconv.Itoa(localRelayFirstPort + i)
+	}
+	return ports
+}
 
 // newLimiter tạo bộ giới hạn tốc độ gửi từ giá trị kiểu --throttleUpload
 // ("500k", "2M"...). "" = không giới hạn (trả về nil).
@@ -46,7 +62,7 @@ func (s crocSettings) sendOptions(code string, onReady func(localRelayPort strin
 		SharedSecret:     code,
 		RelayAddress:     s.relay,
 		RelayPassword:    s.relayPass,
-		RelayPorts:       []string{"9009", "9010", "9011", "9012", "9013"},
+		RelayPorts:       localRelayPorts(),
 		NoPrompt:         true,
 		DisableClipboard: true,
 		NoUpdateCheck:    true,
