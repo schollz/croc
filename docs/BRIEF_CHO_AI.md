@@ -31,6 +31,8 @@ Yêu cầu của thầy cho nhóm: nhiều người cùng một mạng local th�
 | D10 | (Chốt 02/12) Thêm purpose `group-control` vào `src/pakekey` cho kênh điều khiển | F10 |
 | D11 | (Chốt 02/12) Script đọc log là lệnh Go `croc group report <file.jsonl>` | Không phải cài Python |
 | D12 | (Chốt 02/12) Mọi phiên croc trong `croc group` chạy với `Quiet: true`; giao diện của `croc group` in ra stdout | F11: `Send` tự in code croc và mật khẩu relay |
+| D13 | (Chốt 03/12) Mã nhóm là **4 từ EFF** (danh sách từ của croc). Room kênh điều khiển thứ N = `hex(SHA-256("croc-group-v1\|ctl-N\|" + 2 từ đầu))`; mật khẩu PAKE = 2 từ sau, không bao giờ gửi tới relay. Hàm sinh/tách mã 4 từ đặt trong `src/codephrase` | Tránh relay dò ngược ra mã (mục 6.6); 2 nhóm chỉ đụng room với xác suất 1/1.679.616 |
+| D14 | (Chốt 03/12) Chia lại giai đoạn (mục 9): GĐ1 kênh điều khiển + `OnRelayReady` + D8 + chế độ `seq`/`par`; GĐ2 chuyển tiếp + kiểm tra SHA-256 + cấm nguồn; GĐ3 lập lịch `p2p` + probe có kiểm tra memberID; GĐ4 log, report, hướng dẫn demo | Chế độ `par` cần kênh điều khiển để phát code mà không in ra màn hình, và cần D8 vì origin chạy nhiều phiên gửi cùng lúc |
 
 Ngoài phạm vi: gửi thư mục, chia mảnh kiểu BitTorrent, giao diện đồ họa, tự viết đục lỗ NAT, máy chủ điều phối riêng.
 
@@ -131,6 +133,23 @@ Origin sinh ngẫu nhiên bằng `crypto/rand`, dạng 4 từ × 8 chữ a–z (
 ### 6.5 Sửa nhỏ trong croc
 Thêm vào `croc.Options` một callback `OnRelayReady func(localRelayPort string)`, gọi khi bên gửi đã vào room trên relay (sau `connectRelayControl` thành công, trước `senderWaitForHandshake` trong `Send`, `src/croc/croc.go:1903-1919`). Tham số là cổng điều khiển của local relay mà phiên gửi này đang chạy (rỗng nếu `DisableLocal`), dùng cho D8. Đây là cách báo `group-ready` chắc chắn, thay cho việc chờ cố định vài giây. Callback để `nil` thì croc chạy y như cũ. Giữ thay đổi trong `croc.go` nhỏ nhất có thể và có unit test.
 
+### 6.6 Mã nhóm, room kênh điều khiển và bảo mật (D13)
+
+**Cách tính.** Mã nhóm gồm 4 từ lấy ngẫu nhiên (`crypto/rand`) từ danh sách 1296 từ EFF của croc, ví dụ `apple-river-stone-candle`.
+- *Phần room* = 2 từ đầu (`apple-river`). Room thứ N của kênh điều khiển = `hex(SHA-256("croc-group-v1|ctl-N|apple-river"))`, ví dụ N = 1, 2, 3…
+- *Phần PAKE* = 2 từ sau (`stone-candle`). Chỉ dùng làm mật khẩu PAKE (purpose `group-control`, gắn với tên room), **không bao giờ gửi đi**, kể cả gửi cho relay.
+
+**Vì sao không băm cả mã để làm tên room.** Relay nhìn thấy tên room. Nếu tên room = SHA-256(toàn bộ mã), thì người chạy relay có thể thử lần lượt mọi mã có thể có, băm từng mã và so với tên room:
+- Mã 3 từ EFF: 1296³ ≈ 2,2 tỉ khả năng. Một laptop băm SHA-256 được hàng chục triệu lần mỗi giây trên mỗi nhân CPU, nên **thử hết chỉ mất vài phút**.
+- Tìm ra mã tức là biết luôn mật khẩu PAKE. Khi đó người chạy relay có thể đứng giữa kênh điều khiển: đọc SHA-256, đọc code croc của từng lượt, giả làm origin.
+- PAKE vốn được thiết kế để chống đoán mật khẩu: kẻ tấn công chỉ được đoán **một lần cho mỗi lần kết nối** và không kiểm tra đoán thử "tại chỗ" được. Băm cả mã vào tên room sẽ phá đúng tính chất đó.
+
+Croc gốc tránh vấn đề này bằng cách tách code: từ làm room khác từ làm mật khẩu PAKE (F2). `croc group` làm giống hệt. Relay chỉ biết hash của 2 từ đầu, hoàn toàn không biết gì về 2 từ sau. Muốn giả làm origin, kẻ tấn công phải đoán đúng 2 từ sau ngay trong một lần PAKE (xác suất 1/1.679.616 mỗi lần thử).
+
+**Đụng room giữa 2 nhóm** chỉ xảy ra khi trùng cả 2 từ đầu: xác suất 1/1.679.616 cho mỗi cặp nhóm. Code 3 từ của croc gốc chỉ dùng 1 từ cho room nên xác suất là 1/1296. Nếu có đụng, PAKE sẽ thất bại (khác mật khẩu) và member thử room tiếp theo, không lộ dữ liệu.
+
+**Cách member tìm origin (F1).** Origin luôn giữ sẵn vài room đang chờ (`ctl-1`, `ctl-2`…, mở thêm khi có người vào). Member thử lần lượt từ `ctl-1`: relay từ chối (`relay admission rejected`, nghĩa là room đầy) thì thử room sau; vào được nhưng không có origin trả lời PAKE trong vài giây thì cũng thử room sau.
+
 ## 7. Lập lịch
 
 Chạy mỗi khi có sự kiện (`done`, `failed`, member mới, rớt) và mỗi 1 s:
@@ -165,17 +184,19 @@ Kèm một script nhỏ (Python hoặc Go) đọc log và in: thời gian cả n
 
 Thí nghiệm: N ∈ {2, 3, 4} (theo số máy thật), file 100 MB và 800 MB ngẫu nhiên, ép tốc độ bằng `--throttleUpload` để mô phỏng đường upload hẹp, mỗi điểm đo 3 lần. Wireshark trên máy origin: đếm luồng dữ liệu ra, chứng minh trong LAN dữ liệu đi giữa các IP `192.168.x.x` và với relay chỉ có gói điều khiển.
 
-## 9. Giai đoạn thực hiện (2 tuần)
+## 9. Giai đoạn thực hiện (chia lại 03/12, D14)
 
-| Giai đoạn | Việc | Xong khi |
-|---|---|---|
-| 0. Thử nghiệm sớm (2 ngày đầu) | Build croc trên Windows; chạy `croc relay` trên 1 laptop; thử F5 (bên nhận vào trước), F11 (nhiều Client trong 1 tiến trình), `--transport relay` có còn đi thẳng trong LAN, wifi trường có chặn kết nối thẳng, F12 (2 bên gửi cùng lúc trong 1 LAN thì bên nhận có vào nhầm không) | Có ghi chú kết quả từng câu trong `docs/PHASE0.md` |
-| 1. Gửi song song | `croc group send` gửi cho N người bằng N phiên croc trong tiến trình (`--mode par`) | 3 người nhận đủ file |
-| 2. Kênh điều khiển + chuyển tiếp | Tin nhắn mục 6.2, member nhận xong gửi tiếp khi được giao, kiểm tra SHA-256, callback 6.5 | Có người nhận file từ người nhận khác |
-| 3. Lập lịch + phân cụm | Lập lịch mục 7, probe LAN, deadline, giao lại, cấm nguồn | Tự chạy hết nhóm không cần thao tác tay |
-| 4. Đo đạc + demo | Log, script, 3 chế độ, Wireshark, tập demo | Bảng số liệu và kịch bản demo |
+| Giai đoạn | Việc | Xong khi | Hạn |
+|---|---|---|---|
+| 0. Thử nghiệm sớm | Build croc trên Windows; chạy `croc relay` trên 1 laptop; thử F5 (bên nhận vào trước), F11 (nhiều Client trong 1 tiến trình), `--transport relay` có còn đi thẳng trong LAN, wifi trường có chặn kết nối thẳng, F12 (2 bên gửi cùng lúc trong 1 LAN thì bên nhận có vào nhầm không) | Có ghi chú kết quả từng câu trong `docs/PHASE0.md` | 03/12 |
+| 1. Kênh điều khiển + gửi `seq`/`par` | Mã nhóm 4 từ (6.6), kênh điều khiển (6.1, các tin hello/welcome/assign/ready/done/failed/cancel/heartbeat/finished), callback `OnRelayReady` (6.5), D8 (đi thẳng bằng `Options.IP`, hỏng thì lần sau qua relay), `croc group send --mode seq\|par` và `croc group join` | 3 người nhận đủ file từ origin, SHA-256 khớp, không lộ code croc/mật khẩu relay | 04/12 |
+| 2. Chuyển tiếp | Member nhận xong trở thành nguồn và gửi tiếp khi được giao; kiểm tra SHA-256; cấm nguồn gửi sai | Có người nhận file từ người nhận khác | 06/12 |
+| 3. Lập lịch `p2p` + phân cụm | Lập lịch mục 7, probe LAN (bên trả lời phải xác nhận đúng memberID, vì card mạng ảo có thể trùng IP), deadline, giao lại | Tự chạy hết nhóm không cần thao tác tay | 08/12 |
+| 4. Đo đạc + demo | Log JSONL, `croc group report`, 3 chế độ, Wireshark, `docs/HUONG_DAN_DEMO.md`, tập demo | Bảng số liệu và kịch bản demo | 09/12 |
 
-Nếu chậm tiến độ: bỏ phân cụm bằng probe (gom theo dải /24 của IP LAN khi relay ở LAN, theo IP công cộng khi relay ở Internet — D9), bỏ cấm nguồn, giữ lại các phần còn lại.
+Hết mỗi giai đoạn dừng lại để nhóm chạy thử trên laptop thật rồi mới làm tiếp.
+
+Nếu chậm tiến độ: GĐ3 bỏ probe, gom cụm theo dải /24 của IP LAN (D9); bỏ cấm nguồn; giữ lại các phần còn lại.
 
 ## 10. Tiêu chí hoàn thành (demo)
 
