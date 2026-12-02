@@ -145,6 +145,14 @@ type Options struct {
 	// stdin. It runs on a croc goroutine and must return when ctx ends. An
 	// error other than ctx's counts as no.
 	Prompt func(ctx context.Context, q Question) (bool, error) `json:"-"`
+
+	// OnRelayReady, when set on a sender, is called once after the sender has
+	// joined its room on the relay, before any receiver is accepted there.
+	// localRelayPort is the control port of this transfer's own local relay
+	// ("" with DisableLocal), so a receiver may dial it directly through
+	// Options.IP. It runs on a croc goroutine and must return quickly. It is
+	// not called with OnlyLocal or when the relay cannot be reached.
+	OnRelayReady func(localRelayPort string) `json:"-"`
 }
 
 // TransportMode controls how a sender selects the file-data connection after
@@ -1916,6 +1924,9 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			// switch the sender to its own loopback relay.
 			c.ExternalIP = route.externalIP
 			c.markExternalIPReady()
+			if c.Options.OnRelayReady != nil {
+				c.Options.OnRelayReady(c.localRelayPort)
+			}
 			if routeErr = c.senderWaitForHandshake(route.connection); routeErr != nil {
 				errchan <- routeErr
 				return
