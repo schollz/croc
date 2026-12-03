@@ -1,0 +1,43 @@
+name: Relay health check
+
+on:
+  schedule:
+    # Monday at 17:23 UTC; avoid the busy start of the hour.
+    - cron: '23 17 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-health-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  relay-health:
+    name: Public relay file transfers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build relay-only client
+        run: |
+          go build -tags croc_no_tailcat -o "$RUNNER_TEMP/croc-relay-health" .
+          printf 'CROC_HEALTHCHECK_BINARY=%s/croc-relay-health\nCROC_HEALTHCHECK_ARTIFACTS=%s/relay-health\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Validate health-check harness locally
+        run: go test -tags croc_no_tailcat ./.github/tests/relayhealth -run '^(TestRunTransfer|TestCheckRelayRetriesAndContinues|TestLocalRelayTransfer)$' -count=1 -v -timeout=1m
+      - name: Check every public relay
+        run: go test -tags croc_no_tailcat ./.github/tests/relayhealth -run '^TestPublicRelays$' -count=1 -v -timeout=15m
+      - name: Retain transfer logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relay-health-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay-health/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
