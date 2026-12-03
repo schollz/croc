@@ -49,7 +49,7 @@ func promptTransfer(t *testing.T, files, existing map[string]string, sender, rec
 	secret := fmt.Sprintf("prompt-%d", time.Now().UnixNano())
 	for _, o := range []*Options{&sender, &receiver} {
 		o.SharedSecret, o.RelayAddress, o.RelayPassword = secret, relay.address, "pass123"
-		o.DisableLocal, o.DisableClipboard, o.Curve = true, true, "siec"
+		o.DisableLocal, o.DisableClipboard, o.Curve = true, true, "p384"
 	}
 	sender.IsSender, sender.Transport, sender.RelayPorts = true, TransportRelay, slices.Clone(relay.allPorts)
 	s, err := newTestClient(sender)

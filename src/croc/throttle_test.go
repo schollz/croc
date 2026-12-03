@@ -39,7 +39,7 @@ func TestNewRejectsInvalidUploadLimit(t *testing.T) {
 		_, err := New(Options{
 			SharedSecret:   "throttle-invalid-limit",
 			IsSender:       true,
-			Curve:          "p256",
+			Curve:          "p384",
 			ThrottleUpload: value,
 		})
 		if err == nil {
@@ -59,7 +59,7 @@ func TestNewUploadLimitIsExact(t *testing.T) {
 		client, err := New(Options{
 			SharedSecret:   "throttle-exact-limit",
 			IsSender:       true,
-			Curve:          "p256",
+			Curve:          "p384",
 			ThrottleUpload: value,
 		})
 		if err != nil {

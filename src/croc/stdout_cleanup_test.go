@@ -121,7 +121,7 @@ func TestStdoutDoesNotDeleteUnwrittenLocalFile(t *testing.T) {
 				NoPrompt:      true,
 				DisableLocal:  false,
 				OnlyLocal:     true,
-				Curve:         "ed25519",
+				Curve:         "p384",
 				GitIgnore:     false,
 				NoCompress:    true,
 			})
@@ -137,7 +137,7 @@ func TestStdoutDoesNotDeleteUnwrittenLocalFile(t *testing.T) {
 				Stdout:        true,
 				NoPrompt:      true,
 				DisableLocal:  false,
-				Curve:         "ed25519",
+				Curve:         "p384",
 				NoCompress:    true,
 			})
 			if err != nil {

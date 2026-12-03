@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Check, ShieldCheck } from "lucide-react";
 import type { SASChallenge } from "./protocol/types";
 
@@ -50,7 +50,10 @@ export function useSASVerification() {
       </div>
       <p className="sas-words" aria-label="Verification words">
         {pending.challenge.words.map((word, index) => (
-          <strong className="sas-word" key={index}>{word}</strong>
+          <Fragment key={index}>
+            {index > 0 && " "}
+            <strong className="sas-word">{word}</strong>
+          </Fragment>
         ))}
       </p>
       <div className="sas-actions">

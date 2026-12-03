@@ -1,3 +1,4 @@
+import { strictJSON, canonicalHandshakeFields } from "./strict-json";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -50,14 +51,33 @@ export async function decodeMessage(
 ) {
   let bytes = payload;
   if (key) bytes = await protocolEngine.decrypt(bytes, key);
-  bytes = await protocolEngine.decompress(bytes, maxOutputSize);
-  const wire = JSON.parse(textDecoder.decode(bytes)) as WireMessage;
+  bytes = await protocolEngine.decompress(
+    bytes,
+    key ? maxOutputSize : Math.min(maxOutputSize, 24 << 10),
+  );
+  const wire = (
+    key
+      ? JSON.parse(textDecoder.decode(bytes))
+      : strictJSON(textDecoder.decode(bytes))
+  ) as WireMessage;
   if (!wire.t) throw new Error("Peer message did not include a type");
   if (
     wire.t.startsWith("bundle-") &&
     bytes.byteLength > BUNDLE_MAX_CONTROL_BYTES
   )
     throw new Error("Bundle control exceeds 16 KiB");
+  if (!key) {
+    canonicalHandshakeFields(
+      wire,
+      ["t", "v", "m", "b", "b2", "n", "f"],
+      ["b", "b2"],
+    );
+    if (
+      wire.f !== undefined &&
+      (!Array.isArray(wire.f) || wire.f.some((f) => typeof f !== "string"))
+    )
+      throw new Error("Invalid handshake features");
+  }
   return {
     t: wire.t,
     v: wire.v,

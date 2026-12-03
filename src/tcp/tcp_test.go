@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/hybrid"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,10 +46,15 @@ func TestRelayReportsSSHRendezvousWithoutChangingForwardedMessage(t *testing.T) 
 	require.NoError(t, err)
 	defer second.Close()
 
+	h, e := hybrid.New([]byte("test"), 0, hybrid.Curve, pakekey.PurposeSSH, "room")
+	require.NoError(t, e)
+	defer h.Close()
+	offer, e := h.Offer([]string{message.FeatureSSHRendezvous})
+	require.NoError(t, e)
 	want := message.Message{
 		Type:     message.TypePAKE,
-		Version:  2,
-		Bytes:    []byte("public-pake-value"),
+		Version:  hybrid.Version,
+		Bytes:    offer,
 		Features: []string{message.FeatureSSHRendezvous},
 	}
 	require.NoError(t, message.Send(second, nil, want))
@@ -1027,4 +1034,27 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, got)
+}
+
+func TestRelayObservesFullHybridEnvelopeAndForwardsUnchanged(t *testing.T) {
+	h, e := hybrid.New([]byte("test"), 0, hybrid.Curve, pakekey.PurposeSSH, "room")
+	require.NoError(t, e)
+	defer h.Close()
+	offer, e := h.Offer([]string{message.FeatureSSHRendezvous})
+	require.NoError(t, e)
+	payload, e := message.Encode(nil, message.Message{Type: message.TypePAKE, Version: hybrid.Version, Bytes: offer, Features: []string{message.FeatureSSHRendezvous}})
+	require.NoError(t, e)
+	protocol, ok := observedRoomProtocol(payload)
+	require.True(t, ok)
+	require.Equal(t, RoomProtocolSSH, protocol)
+	frame := append([]byte("croc"), binary.LittleEndian.AppendUint32(nil, uint32(len(payload)))...)
+	frame = append(frame, payload...)
+	var captured []byte
+	observer := &firstFrameObserver{onFrame: func(b []byte) { captured = bytes.Clone(b) }}
+	for _, part := range [][]byte{frame[:7], frame[7:17], frame[17:]} {
+		n, e := observer.Write(part)
+		require.NoError(t, e)
+		require.Equal(t, len(part), n)
+	}
+	require.Equal(t, payload, captured)
 }

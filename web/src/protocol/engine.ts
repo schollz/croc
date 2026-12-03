@@ -118,6 +118,51 @@ export class CrocProtocolEngine {
     });
   }
 
+  hybridInit(
+    password: Uint8Array,
+    role: 0 | 1,
+    curve: string,
+    purpose: string,
+    room: string,
+    features: string[],
+    signal?: AbortSignal,
+  ) {
+    return this.ownContext(
+      this.call<PakeStart>("hybridInit", [
+        password,
+        role,
+        curve,
+        purpose,
+        room,
+        features,
+      ]),
+      (value) => this.hybridRelease(value.handle),
+      signal,
+    );
+  }
+  hybridExchange(
+    handle: number,
+    peer: Uint8Array,
+    peerFeatures: string[],
+    ourFeatures: string[],
+  ) {
+    return this.call<Uint8Array>("hybridExchange", [
+      handle,
+      peer,
+      peerFeatures,
+      ourFeatures,
+    ]);
+  }
+  hybridConfirm(handle: number, tag: Uint8Array) {
+    return this.call<Uint8Array>("hybridConfirm", [handle, tag]);
+  }
+  hybridKeys(handle: number) {
+    return this.call<PeerKeys>("hybridKeys", [handle]);
+  }
+  hybridRelease(handle: number) {
+    return this.call<void>("hybridRelease", [handle]);
+  }
+
   pakeInit(
     password: Uint8Array,
     role: 0 | 1,

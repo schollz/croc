@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Real pre-extension CLI compatibility; artifacts stay outside the checkout.
+"""Hybrid migration: reject version 2 peers and verify new bundles through an old relay.
+Artifacts stay outside the checkout.
 
 python3 scripts/test-bundle-compatibility.py --artifacts /tmp/croc-bundle-compat
 The old executable is built from a Git archive of ebcdc31b, never a feature-
@@ -50,7 +51,7 @@ def ports(count):
             connection.close()
 
 
-def transfer(sender, receiver, relay, source, output, extra_send=(), extra_receive=()):
+def transfer(sender, receiver, relay, source, output, extra_send=(), extra_receive=(), reject_role=None):
     output.mkdir()
     destination = output / "received"
     destination.mkdir()
@@ -101,21 +102,38 @@ def transfer(sender, receiver, relay, source, output, extra_send=(), extra_recei
                 processes.append(process)
                 if name == "sender":
                     time.sleep(0.15)
-            for process in reversed(processes):
-                if process.wait(timeout=120) != 0:
-                    raise RuntimeError(f"Transfer failed; see {output}")
+            if reject_role:
+                modern = processes[0 if reject_role == "sender" else 1]
+                if modern.wait(timeout=30) == 0:
+                    raise RuntimeError(f"Version 2 peer was accepted; see {output}")
+                for process in processes:
+                    stop_process(process)
+            else:
+                for process in reversed(processes):
+                    if process.wait(timeout=120) != 0:
+                        raise RuntimeError(f"Transfer failed; see {output}")
         elapsed = time.monotonic() - started
-        expected = manifest(source)
-        actual = manifest(destination / source.name)
-        if expected != actual:
-            raise RuntimeError(f"Path, size, or SHA-256 mismatch; see {output}")
+        if reject_role:
+            actual = {}
+            if any(destination.rglob("*")):
+                raise RuntimeError(f"Rejected peer wrote destination data; see {output}")
+        else:
+            expected = manifest(source)
+            actual = manifest(destination / source.name)
+            if expected != actual:
+                raise RuntimeError(f"Path, size, or SHA-256 mismatch; see {output}")
         sender_log = (output / "sender.log").read_text(
             encoding="utf-8", errors="replace"
         )
         receiver_log = (output / "receiver.log").read_text(
             encoding="utf-8", errors="replace"
         )
+        if reject_role:
+            modern_log = sender_log if reject_role == "sender" else receiver_log
+            if "upgrade both croc clients" not in modern_log:
+                raise RuntimeError(f"Missing actionable version 2 rejection; see {output}")
         result = {
+            "rejected_version_2": bool(reject_role),
             "seconds": elapsed,
             "files": len(actual),
             "manifest": actual,
@@ -160,7 +178,7 @@ def main():
     with (artifacts / "relay.log").open("w") as relay_log:
         relay = subprocess.Popen(
             [
-                str(new),
+                str(old),
                 "relay",
                 "--host",
                 "127.0.0.1",
@@ -204,9 +222,10 @@ def main():
                         relay_address,
                         source,
                         artifacts / f"{label}-{count}",
+                        reject_role="sender" if label == "new-old" else "receiver" if label == "old-new" else None,
                     )
                     expected_bundles = (
-                        (count + 127) // 128 if label == "new-new" and count >= 4 else 0
+                        (count + 1023) // 1024 if label == "new-new" and count >= 4 else 0
                     )
                     if result["bundle_requests"] != expected_bundles:
                         raise RuntimeError(
@@ -217,10 +236,8 @@ def main():
                             f"{label}/{count}: bundle messages reached an old peer"
                         )
                     results.append({"case": f"{label}/{count}", **result})
-                    print(
-                        f"{label}/{count}: {result['seconds']:.3f}s, {result['bundle_requests']} bundles, SHA-256 verified",
-                        flush=True,
-                    )
+                    status = "version 2 rejected before metadata" if result["rejected_version_2"] else "SHA-256 verified through old relay"
+                    print(f"{label}/{count}: {result['seconds']:.3f}s, {result['bundle_requests']} bundles, {status}", flush=True)
             (artifacts / "compatibility.json").write_text(
                 json.dumps(results, indent=2) + "\n"
             )

@@ -149,7 +149,7 @@ function commonCLIArgs() {
 async function chooseTask(page: Page, name: "Send live" | "Store files" | "Receive files" | "Join SSH") {
   const launcher = page.locator(".task-launcher");
   if (await launcher.isVisible()) {
-    await page.getByRole("button", {name,exact:true}).click();
+    await page.getByRole("button", {name: name === "Send live" ? /^(Send files|Send live)$/ : name,exact:true}).click();
   } else {
     const hashes = {"Send live":"send-panel","Store files":"store","Receive files":"receive","Join SSH":"ssh"};
     await page.evaluate(hash => {window.location.hash=hash;},hashes[name]);
@@ -1711,7 +1711,7 @@ for (const [label, oldBrowser, oldCLI] of [
   ["frozen browser and new CLI", true, false],
 ] as const) {
   for (const direction of ["CLI → Web", "Web → CLI"] as const)
-    test(`frozen bundle compatibility ${label} ${direction}`, async ({
+    test(`Hybrid rejects frozen version 2 ${label} ${direction}`, async ({
       page,
     }, info) => {
       test.skip(
@@ -1748,12 +1748,10 @@ for (const [label, oldBrowser, oldCLI] of [
           binary,
         );
         try {
-          const downloads = await acceptAsDownloads(page, panel);
-          await expect(panel).toContainText("All files received and verified", {
-            timeout: transferTimeout,
-          });
-          await cli.done;
-          await expectDownloads(downloads, fixtures);
+          if(oldBrowser) await expect.poll(()=>cli.output()).toContain("upgrade both croc clients");
+          else await expect(panel).toContainText("upgrade both croc clients");
+          await expect(panel.getByRole("button",{name:"Download files"})).toHaveCount(0);
+
         } finally {
           cli.stop();
           await cli.done.catch(() => undefined);
@@ -1768,11 +1766,10 @@ for (const [label, oldBrowser, oldCLI] of [
           binary,
         );
         try {
-          await expect(panel).toContainText("All files arrived safely", {
-            timeout: transferTimeout,
-          });
-          await cli.done;
-          await expectDirectory(destination, fixtures);
+          if(oldBrowser) await expect.poll(()=>cli.output()).toContain("upgrade both croc clients");
+          else await expect(panel).toContainText("upgrade both croc clients");
+          expect(await fs.readdir(destination)).toEqual([]);
+
         } finally {
           cli.stop();
           await cli.done.catch(() => undefined);
@@ -1784,7 +1781,7 @@ for (const [label, oldBrowser, oldCLI] of [
 }
 
 for (const oldSender of [true, false])
-  test(`frozen bundle compatibility ${oldSender ? "frozen → new" : "new → frozen"} browser`, async ({
+  test(`Hybrid rejects frozen version 2 ${oldSender ? "frozen → new" : "new → frozen"} browser`, async ({
     browser,
   }, info) => {
     test.skip(
@@ -1821,16 +1818,8 @@ for (const oldSender of [true, false])
         receiver,
         await readGeneratedSecret(send),
       );
-      const downloads = await acceptAsDownloads(receiver, receive);
-      await Promise.all([
-        expect(send).toContainText("All files arrived safely", {
-          timeout: transferTimeout,
-        }),
-        expect(receive).toContainText("All files received and verified", {
-          timeout: transferTimeout,
-        }),
-      ]);
-      await expectDownloads(downloads, fixtures);
+      await expect(oldSender ? receive : send).toContainText("upgrade both croc clients");
+      await expect(receive.getByRole("button",{name:"Download files"})).toHaveCount(0);
       expect(await bundleControls(sender)).toEqual([]);
       expect(await bundleControls(receiver)).toEqual([]);
       await verifyA();
@@ -2158,7 +2147,7 @@ test("SAS Enter refuses despite --yes and cancels the browser comparison", async
 
 for (const direction of ["legacy → Web", "Web → legacy"]) {
   for (const confirm of [false, true]) {
-    test(`SAS compatibility ${direction} confirm=${confirm}`, async ({ page }, info) => {
+    test(`Hybrid rejects version 2 ${direction} confirm=${confirm}`, async ({ page }, info) => {
       const legacy = process.env.CROC_E2E_SAS_LEGACY_BINARY;
       test.skip(!legacy, "Set CROC_E2E_SAS_LEGACY_BINARY to a pre-SAS croc binary");
       const fixtures = await createFixtures(info);
@@ -2186,19 +2175,10 @@ for (const direction of ["legacy → Web", "Web → legacy"]) {
       }
       void cli.done.catch(() => undefined);
       try {
-        if (confirm) {
-          await expect(panel).toContainText("upgrade both croc clients");
-          await expect(cli.done).rejects.toThrow();
-          expect(await fs.readdir(destination)).toEqual([]);
-        } else if (direction === "legacy → Web") {
-          const downloads = await acceptAsDownloads(page, panel);
-          await expectDownloads(downloads, fixtures);
-          await cli.done;
-        } else {
-          await expect(panel).toContainText("All files arrived safely", { timeout: transferTimeout });
-          await cli.done;
-          await expectDirectory(destination, fixtures);
-        }
+        await expect(panel).toContainText("upgrade both croc clients");
+        await expect(panel.getByRole("button",{name:"Download files"})).toHaveCount(0);
+        expect(await fs.readdir(destination)).toEqual([]);
+
       } finally { cli.stop(); await cli.done.catch(() => undefined); }
     });
   }

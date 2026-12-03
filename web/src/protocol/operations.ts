@@ -1,3 +1,4 @@
+import { HybridHandshake } from "./hybrid";
 import { Pake } from "./pake";
 import { XXH64 } from "./xxh64";
 import { compress, decompress } from "./compression";
@@ -13,6 +14,61 @@ import {
 // One instance belongs to one worker. Context handles never escape that owner.
 export class ProtocolOperations {
   private next = 1;
+  private hybrids = new Map<number, HybridHandshake>();
+  hybridInit(
+    password: Uint8Array,
+    role: 0 | 1,
+    curve: string,
+    purpose: string,
+    room: string,
+    features: string[],
+  ) {
+    const h = new HybridHandshake(password, role, curve, purpose, room);
+    try {
+      const bytes = role === 0 ? h.offer(features) : new Uint8Array();
+      const handle = this.next++;
+      this.hybrids.set(handle, h);
+      return { handle, bytes };
+    } catch (e) {
+      h.release();
+      throw e;
+    }
+  }
+  async hybridExchange(
+    handle: number,
+    peer: Uint8Array,
+    peerFeatures: string[],
+    ourFeatures: string[],
+  ) {
+    try {
+      return await this.get(this.hybrids, handle).exchange(
+        peer,
+        peerFeatures,
+        ourFeatures,
+      );
+    } catch (e) {
+      this.hybridRelease(handle);
+      throw e;
+    }
+  }
+  hybridConfirm(handle: number, tag: Uint8Array) {
+    try {
+      return this.get(this.hybrids, handle).confirm(tag);
+    } catch (e) {
+      this.hybridRelease(handle);
+      throw e;
+    }
+  }
+  hybridKeys(handle: number) {
+    const keys = this.get(this.hybrids, handle).keys();
+    this.hybrids.delete(handle);
+    return keys;
+  }
+  hybridRelease(handle: number) {
+    this.hybrids.get(handle)?.release();
+    this.hybrids.delete(handle);
+  }
+
   private pakes = new Map<number, Pake>();
   private ciphers = new Map<number, CryptoKey>();
   private hashes = new Map<number, XXH64>();

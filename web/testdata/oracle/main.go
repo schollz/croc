@@ -3,12 +3,14 @@ package main
 
 import (
 	"bufio"
+	"crypto/mlkem"
 	"encoding/json"
 	"fmt"
 	"github.com/cespare/xxhash/v2"
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/compress"
 	"github.com/schollz/croc/v11/src/crypt"
+	"github.com/schollz/croc/v11/src/hybrid"
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/pake/v3"
 	"os"
@@ -16,6 +18,7 @@ import (
 
 type request struct {
 	Method                                           string
+	Features, OurFeatures                            []string
 	Password, Bytes, Key, Salt, Initiator, Responder []byte
 	Role, Handle, Count                              int
 	Curve, Purpose, Room, Code                       string
@@ -24,9 +27,60 @@ type request struct {
 
 var instances = map[int]*pake.Pake{}
 var next int
+var hybrids = map[int]*hybrid.Handshake{}
 
 func call(q request) (any, error) {
 	switch q.Method {
+	case "hybrid-init":
+		h, err := hybrid.New(q.Password, q.Role, q.Curve, q.Purpose, q.Room)
+		if err != nil {
+			return nil, err
+		}
+		var wire []byte
+		if q.Role == 0 {
+			wire, err = h.Offer(q.Features)
+		}
+		if err != nil {
+			return nil, err
+		}
+		next++
+		hybrids[next] = h
+		return map[string]any{"handle": next, "bytes": wire}, nil
+	case "hybrid-exchange":
+		h := hybrids[q.Handle]
+		if h == nil {
+			return nil, fmt.Errorf("unknown hybrid handle")
+		}
+		return h.Exchange(q.Bytes, q.Features, q.OurFeatures)
+	case "hybrid-confirm":
+		h := hybrids[q.Handle]
+		if h == nil {
+			return nil, fmt.Errorf("unknown hybrid handle")
+		}
+		return h.Confirm(q.Bytes)
+	case "hybrid-keys":
+		h := hybrids[q.Handle]
+		if h == nil {
+			return nil, fmt.Errorf("unknown hybrid handle")
+		}
+		k, e := h.Keys()
+		if e != nil {
+			return nil, e
+		}
+		delete(hybrids, q.Handle)
+		return map[string]any{"key": k.EncryptionKey, "sasRoot": k.SASRoot, "sessionID": k.SessionID, "confirmationA": k.ConfirmationA, "confirmationB": k.ConfirmationB}, nil
+	case "mlkem-keygen":
+		dk, e := mlkem.NewDecapsulationKey768(q.Bytes)
+		if e != nil {
+			return nil, e
+		}
+		return dk.EncapsulationKey().Bytes(), nil
+	case "mlkem-decap":
+		dk, e := mlkem.NewDecapsulationKey768(q.Key)
+		if e != nil {
+			return nil, e
+		}
+		return dk.Decapsulate(q.Bytes)
 	case "init":
 		var p *pake.Pake
 		var err error

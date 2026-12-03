@@ -33,6 +33,7 @@ describe("human SAS comparison", () => {
       for (const word of challenge.words) {
         expect(screen.getByText(word, { exact: true })).toBeVisible();
       }
+      expect(screen.getByLabelText("Verification words").textContent).toBe("aardvark adroitness");
       expect(screen.getByText(/trusted call or channel/)).toBeTruthy();
       fireEvent.click(
         screen.getByRole("button", {

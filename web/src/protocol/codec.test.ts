@@ -28,6 +28,12 @@ describe("control message codec", () => {
     });
     expect((await decodeMessage(engine, legacy)).b?.byteLength).toBe(16384);
   });
+  it("rejects duplicate keys, case aliases, malformed features and noncanonical base64 before authentication",async()=>{
+    const engine=identityWasm();
+    for(const json of ['{"t":"pake","v":3,"v":3}','{"t":"pake","v":3,"V":3}','{"t":"pake","b":"AB=="}','{"t":"pake","b":"AA==\\n"}','{"t":"pake","f":"sas-v1"}']) {
+      await expect(decodeMessage(engine,new TextEncoder().encode(json))).rejects.toThrow();
+    }
+  });
   it("round trips croc's compact JSON and base64 byte fields", async () => {
     const engine = identityWasm();
     const encoded = await encodeMessage(

@@ -77,6 +77,34 @@ describe("native engine worker lifecycle", () => {
     worker.result();
     engine.close();
   });
+  it("releases hybrid KEM state allocated after cancellation and terminates it on worker failure", async () => {
+    const worker = new FakeWorker(),
+      engine = new CrocProtocolEngine(worker as unknown as Worker),
+      controller = new AbortController();
+    const result = engine.hybridInit(
+      Uint8Array.of(1),
+      0,
+      "p384",
+      "peer-transfer",
+      "room",
+      [],
+      controller.signal,
+    );
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    worker.result({ handle: 99, bytes: new Uint8Array() });
+    await vi.waitFor(() =>
+      expect(worker.calls.at(-1)).toMatchObject({
+        method: "hybridRelease",
+        args: [99],
+      }),
+    );
+    worker.result();
+    const exchange = engine.hybridExchange(99, new Uint8Array(), [], []);
+    worker.dispatchEvent(new ErrorEvent("error", { message: "crashed" }));
+    await expect(exchange).rejects.toThrow("crashed");
+    expect(worker.terminated).toBe(true);
+  });
   it("rejects errors whose browser DOMException message is empty", async () => {
     const worker = new FakeWorker(),
       engine = new CrocProtocolEngine(worker as unknown as Worker);

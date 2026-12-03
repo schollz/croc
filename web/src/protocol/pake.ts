@@ -90,12 +90,13 @@ export class Pake {
     private curve: string,
     purpose?: string,
     room?: string,
+    identityVersion = 2,
   ) {
     if (role !== 0 && role !== 1) throw new Error("Invalid PAKE role");
     if (!Object.hasOwn(groups, curve))
       throw new Error("Unsupported PAKE curve");
     this.group = groups[curve];
-    if (purpose !== undefined) this.ids = identities(purpose, room ?? "");
+    if (purpose !== undefined) this.ids = identities(purpose, room ?? "", identityVersion);
     this.password = password.slice();
     const [ux, uy, vx, vy] = fixed[curve];
     this.u = this.point(ux, uy);

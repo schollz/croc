@@ -29,8 +29,8 @@ import (
 
 	"github.com/denisbrodbeck/machineid"
 	ignore "github.com/sabhiram/go-gitignore"
+	"github.com/schollz/croc/v11/src/hybrid"
 	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/pake/v3"
 	"github.com/schollz/peerdiscovery"
 	"github.com/schollz/progressbar/v3"
 	"github.com/skip2/go-qrcode"
@@ -215,7 +215,7 @@ type Client struct {
 	bundleCommitted                 map[string]FileInfo
 	bundles                         bundleClientState
 	Options                         Options
-	Pake                            *pake.Pake
+	hybridHandshake                 *hybrid.Handshake
 	Key                             []byte
 	ExternalIP, ExternalIPConnected string
 	startup                         startupTiming
@@ -257,7 +257,6 @@ type Client struct {
 	pakePassphrase             string
 	pakeInitiator              []byte
 	pakeResponder              []byte
-	pakeCurve                  string
 	pakeKeys                   pakekey.Keys
 	pakeConfirmationPending    bool
 	peerSAS                    bool
@@ -446,6 +445,12 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 
 	// setup basic info
 	c.Options = ops
+	if c.Options.Curve == "" {
+		c.Options.Curve = hybrid.Curve
+	}
+	if err = hybrid.ValidateCurve(c.Options.Curve); err != nil {
+		return nil, err
+	}
 	c.Options.Transport, err = ParseTransportMode(string(c.Options.Transport))
 	if err != nil {
 		return nil, err
@@ -494,20 +499,6 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 		minBurstSize := max(int(uploadLimit), models.TCP_BUFFER_SIZE)
 		c.limiter = rate.NewLimiter(rate.Limit(uploadLimit), minBurstSize)
 		log.Debugf("Throttling Upload to %#v", c.limiter.Limit())
-	}
-
-	// initialize pake for recipient
-	if !c.Options.IsSender {
-		c.Pake, err = pakekey.Init(
-			[]byte(c.pakePassphrase),
-			0,
-			c.Options.Curve,
-			pakekey.PurposeTransfer,
-			c.Options.RoomName,
-		)
-	}
-	if err != nil {
-		return
 	}
 
 	c.mutex = &sync.Mutex{}
@@ -793,8 +784,11 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.dataAEAD = nil
 	c.pakeInitiator = nil
 	c.pakeResponder = nil
-	c.pakeCurve = ""
 	c.pakeKeys = pakekey.Keys{}
+	if c.hybridHandshake != nil {
+		c.hybridHandshake.Close()
+		c.hybridHandshake = nil
+	}
 	c.pakeConfirmationPending = false
 	c.peerSAS = false
 	c.sasVerified = false
@@ -823,19 +817,7 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.TotalSent = 0
 	c.TotalChunksTransferred = 0
 	c.numfinished = 0
-	if !c.Options.IsSender {
-		pakeInstance, err := pakekey.Init(
-			[]byte(c.pakePassphrase),
-			0,
-			c.Options.Curve,
-			pakekey.PurposeTransfer,
-			c.Options.RoomName,
-		)
-		if err != nil {
-			return err
-		}
-		c.Pake = pakeInstance
-	}
+
 	return nil
 }
 
@@ -1615,18 +1597,24 @@ func (c *Client) transferOverLocalRelay(errchan chan<- error) {
 
 func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
 	var kB []byte
+	var probe *hybrid.Handshake
+	defer func() {
+		if probe != nil {
+			probe.Close()
+		}
+	}()
 	for {
 		if err := c.ctxErr(); err != nil {
 			return err
 		}
 		var dataMessage SimpleMessage
 		log.Trace("waiting for bytes")
-		data, errConn := conn.Receive()
+		data, errConn := conn.ReceiveWithDeadlineLimit(time.Now().Add(localProbeReadTimeout), 24<<10)
 		if errConn != nil {
 			log.Tracef("[%+v] had error: %s", conn, errConn.Error())
 			return errConn
 		}
-		json.Unmarshal(data, &dataMessage)
+		message.DecodeJSONObject(data, &dataMessage)
 		log.Tracef("received local-probe frame (%d bytes)", len(data))
 		if kB != nil {
 			var decryptErr error
@@ -1669,60 +1657,49 @@ func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
 				return err
 			}
 		} else if dataMessage.Kind == "pake1" {
-			log.Trace("got pake1")
-			if dataMessage.Version != pakekey.ProtocolVersion {
+			if probe != nil || kB != nil {
+				return errors.New("duplicate local hybrid offer")
+			}
+			if dataMessage.Version != hybrid.Version {
 				return incompatiblePakeVersionError{got: dataMessage.Version}
 			}
-			if dataMessage.Curve == "" {
-				return pakeHandshakeError{err: fmt.Errorf("local probe did not specify a curve")}
+			if dataMessage.Curve != hybrid.Curve || len(dataMessage.Bytes2) != 0 {
+				return errors.New("invalid local hybrid curve or fields")
 			}
-			B, pakeError := pakekey.Init(
-				[]byte(c.pakePassphrase),
-				1,
-				dataMessage.Curve,
-				pakekey.PurposeLocalProbe,
-				c.Options.RoomName,
-			)
-			initiator := append([]byte(nil), dataMessage.Bytes...)
-			if pakeError == nil {
-				pakeError = B.Update(initiator)
+			var e error
+			probe, e = hybrid.New([]byte(c.pakePassphrase), 1, c.Options.Curve, pakekey.PurposeLocalProbe, c.Options.RoomName)
+			if e != nil {
+				return e
 			}
-			if pakeError == nil {
-				var sharedKey []byte
-				sharedKey, pakeError = B.SessionKey()
-				if pakeError == nil {
-					responder := B.Bytes()
-					salt := make([]byte, pakekey.SaltSize)
-					if _, pakeError = rand.Read(salt); pakeError != nil {
-						return pakeError
-					}
-					var keys pakekey.Keys
-					keys, pakeError = pakekey.Derive(sharedKey, pakekey.Context{
-						Purpose:   pakekey.PurposeLocalProbe,
-						Room:      c.Options.RoomName,
-						Curve:     dataMessage.Curve,
-						Initiator: initiator,
-						Responder: responder,
-						Salt:      salt,
-					})
-					if pakeError != nil {
-						return pakeError
-					}
-					kB = keys.EncryptionKey
-					dataMessage.Bytes = responder
-					dataMessage.Bytes2 = salt
-					dataMessage.Kind = "pake2"
-					dataMessage.Version = pakekey.ProtocolVersion
-					data, _ = json.Marshal(dataMessage)
-					if pakeError = conn.Send(data); pakeError != nil {
-						return pakeError
-					}
-				}
+			out, e := probe.Exchange(dataMessage.Bytes, nil, nil)
+			if e != nil {
+				return e
 			}
-			if pakeError != nil {
-				return pakeError
+			data, _ = json.Marshal(SimpleMessage{Kind: "pake2", Version: hybrid.Version, Curve: hybrid.Curve, Bytes: out})
+			if e = conn.Send(data); e != nil {
+				return e
 			}
+		} else if dataMessage.Kind == "confirm1" {
+			if probe == nil || dataMessage.Version != hybrid.Version || dataMessage.Curve != hybrid.Curve || len(dataMessage.Bytes2) != 0 {
+				return errors.New("unexpected local hybrid confirmation")
+			}
+			out, e := probe.Confirm(dataMessage.Bytes)
+			if e != nil {
+				return e
+			}
+			data, _ = json.Marshal(SimpleMessage{Kind: "confirm2", Version: hybrid.Version, Curve: hybrid.Curve, Bytes: out})
+			if e = conn.Send(data); e != nil {
+				return e
+			}
+			keys, e := probe.Keys()
+			if e != nil {
+				return e
+			}
+			kB = keys.EncryptionKey
 		} else if bytes.Equal(data, handshakeRequest) {
+			if probe != nil {
+				probe.Close()
+			}
 			log.Trace("got handshake")
 			return nil
 		} else if bytes.Equal(data, []byte{1}) {
@@ -1747,7 +1724,7 @@ func receiveControlFrame(conn *comm.Comm) ([]byte, error) {
 	budget := started.Add(localProbeResponseTimeout)
 	deadline := started.Add(localProbeReadTimeout)
 	for {
-		data, err := conn.ReceiveWithDeadline(deadline)
+		data, err := conn.ReceiveWithDeadlineLimit(deadline, 24<<10)
 		if err != nil {
 			return nil, err
 		}
@@ -2181,65 +2158,56 @@ func (c *Client) Receive() (err error) {
 		// and try to connect to them
 		var ips []string
 		err = func() (err error) {
-			var A *pake.Pake
-			var data []byte
-			A, err = pakekey.Init(
-				[]byte(c.pakePassphrase),
-				0,
-				c.Options.Curve,
-				pakekey.PurposeLocalProbe,
-				c.Options.RoomName,
-			)
+			A, err := hybrid.New([]byte(c.pakePassphrase), 0, c.Options.Curve, pakekey.PurposeLocalProbe, c.Options.RoomName)
 			if err != nil {
 				return err
 			}
-			initiator := A.Bytes()
-			dataMessage := SimpleMessage{
-				Bytes:   initiator,
-				Kind:    "pake1",
-				Version: pakekey.ProtocolVersion,
-				Curve:   c.Options.Curve,
+			defer A.Close()
+			offer, err := A.Offer(nil)
+			if err != nil {
+				return err
 			}
-			data, _ = json.Marshal(dataMessage)
+			data, _ := json.Marshal(SimpleMessage{Kind: "pake1", Version: hybrid.Version, Curve: hybrid.Curve, Bytes: offer})
 			if err = c.connection(0).Send(data); err != nil {
-				log.Errorf("dataMessage send error: %v", err)
-				return
+				return err
 			}
 			data, err = receiveControlFrame(c.connection(0))
 			if err != nil {
-				return
+				return err
 			}
-			err = json.Unmarshal(data, &dataMessage)
-			if err != nil || dataMessage.Kind != "pake2" {
-				log.Debugf("received invalid local PAKE response (%d bytes)", len(data))
-				return fmt.Errorf("dataMessage %s pake failed", ipRequest)
+			var response SimpleMessage
+			if err = message.DecodeJSONObject(data, &response); err != nil {
+				return err
 			}
-			if dataMessage.Version != pakekey.ProtocolVersion {
-				return incompatiblePakeVersionError{got: dataMessage.Version}
+			if response.Version != hybrid.Version {
+				return incompatiblePakeVersionError{got: response.Version}
 			}
-			if dataMessage.Curve != c.Options.Curve {
-				return fmt.Errorf("local PAKE curve changed from %s to %s", c.Options.Curve, dataMessage.Curve)
+			if response.Kind != "pake2" || response.Curve != hybrid.Curve || len(response.Bytes2) != 0 {
+				return errors.New("invalid local hybrid response")
 			}
-			if len(dataMessage.Bytes2) != pakekey.SaltSize {
-				return fmt.Errorf("invalid local PAKE salt length %d", len(dataMessage.Bytes2))
-			}
-			err = A.Update(dataMessage.Bytes)
+			tag, err := A.Exchange(response.Bytes, nil, nil)
 			if err != nil {
-				return
+				return err
 			}
-			var sharedKey []byte
-			sharedKey, err = A.SessionKey()
+			data, _ = json.Marshal(SimpleMessage{Kind: "confirm1", Version: hybrid.Version, Curve: hybrid.Curve, Bytes: tag})
+			if err = c.connection(0).Send(data); err != nil {
+				return err
+			}
+			data, err = receiveControlFrame(c.connection(0))
 			if err != nil {
-				return
+				return err
 			}
-			keys, err := pakekey.Derive(sharedKey, pakekey.Context{
-				Purpose:   pakekey.PurposeLocalProbe,
-				Room:      c.Options.RoomName,
-				Curve:     c.Options.Curve,
-				Initiator: initiator,
-				Responder: dataMessage.Bytes,
-				Salt:      dataMessage.Bytes2,
-			})
+			response = SimpleMessage{}
+			if err = message.DecodeJSONObject(data, &response); err != nil {
+				return err
+			}
+			if response.Kind != "confirm2" || response.Version != hybrid.Version || response.Curve != hybrid.Curve || len(response.Bytes2) != 0 {
+				return errors.New("invalid local hybrid confirmation")
+			}
+			if _, err = A.Confirm(response.Bytes); err != nil {
+				return err
+			}
+			keys, err := A.Keys()
 			if err != nil {
 				return err
 			}
@@ -2271,7 +2239,7 @@ func (c *Client) Receive() (err error) {
 		}()
 		if err != nil {
 			if !errors.Is(err, errLocalProbeExpired) {
-				return fmt.Errorf("local discovery failed: %w", err)
+				return fmt.Errorf("local discovery failed (hybrid version 3 required; upgrade both croc clients): %w", err)
 			}
 			log.Debug("local discovery exceeded its budget; using relay")
 		}
@@ -2357,6 +2325,17 @@ func (c *Client) Receive() (err error) {
 }
 
 func (c *Client) transfer() (err error) {
+	defer func() {
+		if err != nil && c.Key == nil {
+			err = fmt.Errorf("hybrid peer handshake failed (version 3 required; upgrade both croc clients): %w", err)
+		}
+	}()
+	defer func() {
+		if c.hybridHandshake != nil {
+			c.hybridHandshake.Close()
+			c.hybridHandshake = nil
+		}
+	}()
 	// connect to the server
 
 	// quit with c.quit <- true
@@ -2402,14 +2381,17 @@ func (c *Client) transfer() (err error) {
 	// if recipient, initialize with sending pake information
 	log.Debug("ready")
 	if !c.Options.IsSender && !c.lifecycleSnapshot().ChannelSecured {
-		c.pakeInitiator = append([]byte(nil), c.Pake.Bytes()...)
-		c.pakeCurve = c.Options.Curve
-		err = message.Send(c.connection(0), c.Key, message.Message{
-			Type:     message.TypePAKE,
-			Version:  pakekey.ProtocolVersion,
-			Bytes:    c.pakeInitiator,
-			Bytes2:   []byte(c.Options.Curve),
-			Features: c.pakeFeatures(),
+		c.hybridHandshake, err = hybrid.New([]byte(c.pakePassphrase), 0, c.Options.Curve, pakekey.PurposeTransfer, c.Options.RoomName)
+		if err != nil {
+			return err
+		}
+		defer c.hybridHandshake.Close()
+		c.pakeInitiator, err = c.hybridHandshake.Offer(c.pakeFeatures())
+		if err != nil {
+			return err
+		}
+		err = message.Send(c.connection(0), nil, message.Message{
+			Type: message.TypePAKE, Version: hybrid.Version, Bytes: c.pakeInitiator, Features: c.pakeFeatures(),
 		})
 		if err != nil {
 			return
@@ -2421,19 +2403,26 @@ func (c *Client) transfer() (err error) {
 		err  error
 	}
 	frames := make(chan controlResult)
-	readRequests := make(chan struct{})
+	readRequests := make(chan bool)
 	readPending := false
 	readerStop := make(chan struct{})
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
 		for {
+			var authenticated bool
 			select {
-			case <-readRequests:
+			case authenticated = <-readRequests:
 			case <-readerStop:
 				return
 			}
-			data, receiveErr := attempt.control.Receive()
+			var data []byte
+			var receiveErr error
+			if authenticated {
+				data, receiveErr = attempt.control.Receive()
+			} else {
+				data, receiveErr = attempt.control.ReceiveWithDeadlineLimit(time.Now().Add(30*time.Second), 24<<10)
+			}
 			if receiveErr != nil {
 				cancelAttempt(transferDisconnectError{err: receiveErr})
 			}
@@ -2459,7 +2448,7 @@ controlLoop:
 		var data []byte
 		var done bool
 		if !readPending {
-			readRequests <- struct{}{}
+			readRequests <- (c.Key != nil)
 			readPending = true
 		}
 		select {
@@ -2896,7 +2885,7 @@ func (c *Client) processMessagePake(m message.Message, attempt *transferAttemptS
 	if !c.Options.IsSender {
 		c.setReceiveStatus(receiveStatusAuthenticatingCode)
 	}
-	if m.Version != pakekey.ProtocolVersion {
+	if m.Version != hybrid.Version {
 		return incompatiblePakeVersionError{got: m.Version}
 	}
 	c.peerSAS = supportsFeature(m.Features, sas.Feature)
@@ -2913,122 +2902,53 @@ func (c *Client) processMessagePake(m message.Message, attempt *transferAttemptS
 		return pakeHandshakeError{err: fmt.Errorf("unexpected duplicate PAKE payload")}
 	}
 
-	var salt []byte
+	if len(m.Bytes2) != 0 {
+		return errors.New("unexpected legacy PAKE fields; upgrade both croc clients")
+	}
 	if c.Options.IsSender {
-		// initialize curve based on the recipient's choice
-		c.pakeCurve = string(m.Bytes2)
-		log.Debugf("using curve %s", c.pakeCurve)
-		c.Pake, err = pakekey.Init(
-			[]byte(c.pakePassphrase),
-			1,
-			c.pakeCurve,
-			pakekey.PurposeTransfer,
-			c.Options.RoomName,
-		)
+		c.hybridHandshake, err = hybrid.New([]byte(c.pakePassphrase), 1, c.Options.Curve, pakekey.PurposeTransfer, c.Options.RoomName)
 		if err != nil {
-			log.Error(err)
-			return pakeHandshakeError{err: err}
-		}
-
-		// update the pake
-		c.pakeInitiator = append([]byte(nil), m.Bytes...)
-		err = c.Pake.Update(m.Bytes)
-		if err != nil {
-			return pakeHandshakeError{err: err}
-		}
-		c.pakeResponder = append([]byte(nil), c.Pake.Bytes()...)
-
-		// generate salt and send it back to recipient
-		log.Debug("generating salt")
-		salt = make([]byte, pakekey.SaltSize)
-		if _, rerr := rand.Read(salt); rerr != nil {
-			log.Errorf("can't generate random numbers: %v", rerr)
-			return pakeHandshakeError{err: rerr}
-		}
-		if err = c.derivePakeKeys(salt); err != nil {
-			return pakeHandshakeError{err: err}
-		}
-		c.pakeConfirmationPending = true
-		log.Debug("sender sending pake+salt")
-		err = message.Send(c.connection(0), nil, message.Message{
-			Type:     message.TypePAKE,
-			Version:  pakekey.ProtocolVersion,
-			Bytes:    c.pakeResponder,
-			Bytes2:   salt,
-			Features: c.pakeFeatures(),
-		})
-		if err != nil {
-			return pakeHandshakeError{err: err}
-		}
-	} else {
-		if len(c.pakeInitiator) == 0 || c.pakeCurve == "" {
-			return pakeHandshakeError{err: fmt.Errorf("PAKE response arrived before initialization")}
-		}
-		if len(m.Bytes2) != pakekey.SaltSize {
-			return pakeHandshakeError{err: fmt.Errorf("invalid PAKE salt length %d", len(m.Bytes2))}
-		}
-		c.pakeResponder = append([]byte(nil), m.Bytes...)
-		err = c.Pake.Update(m.Bytes)
-		if err != nil {
-			return pakeHandshakeError{err: err}
-		}
-		salt = append([]byte(nil), m.Bytes2...)
-		if err = c.derivePakeKeys(salt); err != nil {
-			return pakeHandshakeError{err: err}
-		}
-		c.pakeConfirmationPending = true
-		err = message.Send(c.connection(0), nil, message.Message{
-			Type:    message.TypePAKEConfirm,
-			Version: pakekey.ProtocolVersion,
-			Bytes:   c.pakeKeys.ConfirmationA,
-		})
-		if err != nil {
-			return pakeHandshakeError{err: err}
+			return err
 		}
 	}
-	return nil
-}
-
-func (c *Client) derivePakeKeys(salt []byte) error {
-	sharedKey, err := c.Pake.SessionKey()
+	if c.hybridHandshake == nil {
+		return errors.New("hybrid response before initialization")
+	}
+	out, err := c.hybridHandshake.Exchange(m.Bytes, m.Features, c.pakeFeatures())
 	if err != nil {
-		return err
+		return pakeHandshakeError{err: err}
 	}
-	c.pakeKeys, err = pakekey.Derive(sharedKey, pakekey.Context{
-		Purpose:   pakekey.PurposeTransfer,
-		Room:      c.Options.RoomName,
-		Curve:     c.pakeCurve,
-		Initiator: c.pakeInitiator,
-		Responder: c.pakeResponder,
-		Salt:      salt,
-	})
-	if err != nil {
-		return err
+	c.pakeConfirmationPending = true
+	kind := message.TypePAKEConfirm
+	features := []string(nil)
+	if c.Options.IsSender {
+		kind = message.TypePAKE
+		features = c.pakeFeatures()
+		c.pakeResponder = out
 	}
-	return nil
+	return message.Send(c.connection(0), nil, message.Message{Type: kind, Version: hybrid.Version, Bytes: out, Features: features})
 }
 
 func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferAttemptState) error {
-	if m.Version != pakekey.ProtocolVersion {
+	if m.Version != hybrid.Version {
 		return incompatiblePakeVersionError{got: m.Version}
 	}
-	if !c.pakeConfirmationPending || len(c.pakeKeys.EncryptionKey) == 0 || c.Key != nil {
+	if !c.pakeConfirmationPending || c.hybridHandshake == nil || c.Key != nil || len(m.Bytes2) != 0 || len(m.Features) != 0 {
 		return pakeHandshakeError{err: fmt.Errorf("unexpected PAKE confirmation")}
 	}
-
+	reply, err := c.hybridHandshake.Confirm(m.Bytes)
+	if err != nil {
+		return pakeHandshakeError{err: err}
+	}
 	if c.Options.IsSender {
-		if !pakekey.Confirm(c.pakeKeys.ConfirmationA, m.Bytes) {
-			return pakeHandshakeError{err: fmt.Errorf("recipient PAKE confirmation failed")}
+		if err = message.Send(c.connection(0), nil, message.Message{Type: message.TypePAKEConfirm, Version: hybrid.Version, Bytes: reply}); err != nil {
+			c.hybridHandshake.Close()
+			return err
 		}
-		if err := message.Send(c.connection(0), nil, message.Message{
-			Type:    message.TypePAKEConfirm,
-			Version: pakekey.ProtocolVersion,
-			Bytes:   c.pakeKeys.ConfirmationB,
-		}); err != nil {
-			return pakeHandshakeError{err: err}
-		}
-	} else if !pakekey.Confirm(c.pakeKeys.ConfirmationB, m.Bytes) {
-		return pakeHandshakeError{err: fmt.Errorf("sender PAKE confirmation failed")}
+	}
+	c.pakeKeys, err = c.hybridHandshake.Keys()
+	if err != nil {
+		return err
 	}
 
 	c.Key = append([]byte(nil), c.pakeKeys.EncryptionKey...)
@@ -3195,7 +3115,12 @@ func (c *Client) processExternalIP(m message.Message) (done bool, err error) {
 }
 
 func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (done bool, err error) {
-	m, err := message.Decode(c.Key, payload)
+	var m message.Message
+	if c.Key == nil {
+		m, err = message.DecodeWithLimit(nil, payload, 24<<10)
+	} else {
+		m, err = message.Decode(c.Key, payload)
+	}
 	if err != nil {
 		err = fmt.Errorf("problem with decoding: %w", err)
 		log.Debug(err)

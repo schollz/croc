@@ -694,6 +694,7 @@ export function App() {
   const [sshActive, setSSHActive] = useState(false);
   const [sendCode, setSendCode] = useState("");
   const [sendConfirm, setSendConfirm] = useState(false);
+  const [receiveConfirm,setReceiveConfirm]=useState(false);
   const sendSAS = useSASVerification();
   const receiveSAS = useSASVerification();
   useEffect(() => { if (sendMode === "stored") setSendConfirm(false); }, [sendMode]);
@@ -1218,7 +1219,7 @@ export function App() {
 
   async function receiveDirect(signal: AbortSignal) {
     return receiveFiles({
-      confirm: false,
+      confirm: receiveConfirm,
       secret: receiveCode.trim(),
       settings,
       signal,
@@ -1840,6 +1841,14 @@ export function App() {
                 or select Receive.
               </p>
             </>
+          )}
+
+          {!receiveOnly && !isStoredShareValue(receiveCode) && (
+            <label className="send-content-link send-verification-option">
+              <input type="checkbox" checked={receiveConfirm} disabled={receiveBusy}
+                onChange={event=>setReceiveConfirm(event.target.checked)} />
+              Confirm with verification words
+            </label>
           )}
 
           {offer && (

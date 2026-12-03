@@ -159,11 +159,11 @@ func TestTotalLogicalTransferSizeAndAutoThreshold(t *testing.T) {
 
 func TestReceiverCannotSelectTransport(t *testing.T) {
 	provider := &fakeTailcatTransport{available: true}
-	if _, err := newClient(Options{SharedSecret: "receiver-auto", Curve: "p256", Transport: TransportAuto}, provider); err != nil {
+	if _, err := newClient(Options{SharedSecret: "receiver-auto", Curve: "p384", Transport: TransportAuto}, provider); err != nil {
 		t.Fatalf("receiver auto transport rejected: %v", err)
 	}
 	for _, mode := range []TransportMode{TransportDERP, TransportRelay} {
-		_, err := newClient(Options{SharedSecret: "receiver-explicit", Curve: "p256", Transport: mode}, provider)
+		_, err := newClient(Options{SharedSecret: "receiver-explicit", Curve: "p384", Transport: mode}, provider)
 		if err == nil || err.Error() != "transport selection is sender-only" {
 			t.Fatalf("receiver transport %q error = %v", mode, err)
 		}
@@ -201,7 +201,7 @@ func TestUnavailableTailcatUsesRelayInAutoAndDowngradesStrict(t *testing.T) {
 	auto, err := newClient(Options{
 		SharedSecret: "tailcat-unavailable-auto",
 		Transport:    TransportAuto,
-		Curve:        "p256",
+		Curve:        "p384",
 	}, provider)
 	if err != nil {
 		t.Fatalf("auto transport rejected: %v", err)
@@ -213,7 +213,7 @@ func TestUnavailableTailcatUsesRelayInAutoAndDowngradesStrict(t *testing.T) {
 		SharedSecret: "tailcat-unavailable-strict",
 		IsSender:     true,
 		Transport:    TransportDERP,
-		Curve:        "p256",
+		Curve:        "p384",
 		ShowQrCode:   true,
 	}, provider)
 	if err != nil {

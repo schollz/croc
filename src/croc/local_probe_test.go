@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"github.com/schollz/croc/v11/src/hybrid"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"io"
 	"net"
 	"os"
@@ -45,7 +48,7 @@ func TestReceiveFallsBackToRelayAfterDelayedLocalProbe(t *testing.T) {
 			options := Options{
 				IsSender: true, SharedSecret: "probe-delayed-response", RelayAddress: address,
 				RelayPassword: "pass123", NoPrompt: true, DisableLocal: true,
-				DisableClipboard: true, Curve: "p256", Transport: TransportRelay,
+				DisableClipboard: true, Curve: "p384", Transport: TransportRelay,
 			}
 			sender, err := newTestClient(options)
 			require.NoError(t, err)
@@ -160,4 +163,38 @@ func startDelayedLocalProbeProxy(t *testing.T, relayAddress string, delayIPs boo
 		}
 	})
 	return listener.Addr().String(), delayed
+}
+
+// Even after a valid public offer/response, neither an IP request nor endpoint
+// information may use the pending combined key until mutual confirmation.
+func TestLocalProbeWithholdsEndpointsUntilHybridConfirmation(t *testing.T) {
+	for _, sendOffer := range []bool{false, true} {
+		t.Run(fmt.Sprint(sendOffer), func(t *testing.T) {
+			server, peer := net.Pipe()
+			defer server.Close()
+			defer peer.Close()
+			c := &Client{Options: Options{Curve: hybrid.Curve, RoomName: "room"}, pakePassphrase: "password", stop: newStop(t.Context())}
+			defer c.stop.Cancel()
+			done := make(chan error, 1)
+			go func() { done <- c.senderWaitForHandshake(comm.New(server)) }()
+			wire := comm.New(peer)
+			if sendOffer {
+				h, e := hybrid.New([]byte("password"), 0, hybrid.Curve, pakekey.PurposeLocalProbe, "room")
+				require.NoError(t, e)
+				defer h.Close()
+				offer, e := h.Offer(nil)
+				require.NoError(t, e)
+				b, e := json.Marshal(SimpleMessage{Kind: "pake1", Version: hybrid.Version, Curve: hybrid.Curve, Bytes: offer})
+				require.NoError(t, e)
+				require.NoError(t, wire.Send(b))
+				response, e := wire.ReceiveWithDeadline(time.Now().Add(time.Second))
+				require.NoError(t, e)
+				var m SimpleMessage
+				require.NoError(t, json.Unmarshal(response, &m))
+				require.Equal(t, "pake2", m.Kind)
+			}
+			require.NoError(t, wire.Send(ipRequest))
+			require.ErrorContains(t, <-done, "before PAKE authentication")
+		})
+	}
 }

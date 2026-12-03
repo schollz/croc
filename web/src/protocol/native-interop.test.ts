@@ -1,3 +1,5 @@
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
+import acvp from "../../../src/hybrid/testdata/mlkem-acvp.json";
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -167,7 +169,10 @@ describe("Go ↔ native protocol", () => {
               Initiator: initiator,
               Responder: responder,
             };
-            const expected = await oracle<Record<string, string>>("peer-sas", args);
+            const expected = await oracle<Record<string, string>>(
+              "peer-sas",
+              args,
+            );
             const actual = await engine.derivePeerKeys(
               js.key,
               salt,
@@ -341,7 +346,9 @@ describe("Go ↔ native protocol", () => {
       "about-search-other-the-and-laos-extra",
     ]) {
       await expect(sshCodeComponents(code)).rejects.toThrow("invalid SSH code");
-      await expect(oracle("sshCode", { Code: code })).rejects.toThrow("invalid SSH code");
+      await expect(oracle("sshCode", { Code: code })).rejects.toThrow(
+        "invalid SSH code",
+      );
     }
   });
   it("rejects wrong passwords through confirmation", async () => {
@@ -381,5 +388,124 @@ describe("Go ↔ native protocol", () => {
     await expect(
       engine.encodeChunk(cipher, new Uint8Array(), false),
     ).rejects.toThrow(/context/);
+  });
+});
+
+describe("Go ↔ browser hybrid v3", () => {
+  for (const purpose of ["peer-transfer", "local-ip-probe", "peer-ssh"]) {
+    for (const role of [0, 1] as const) {
+      it(`${purpose}, browser role ${role}, no keys before mutual confirmation`, async () => {
+        const features = ["sas-v1"];
+        const remote = await oracle<Start>("hybrid-init", {
+          Password: password,
+          Role: 1 - role,
+          Curve: "p384",
+          Purpose: purpose,
+          Room: "hybrid-room",
+          Features: features,
+        });
+        const local = engine.hybridInit(
+          password,
+          role,
+          "p384",
+          purpose,
+          "hybrid-room",
+          features,
+        );
+        await expect(
+          oracle("hybrid-keys", { Handle: remote.handle }),
+        ).rejects.toThrow();
+        expect(() => engine.hybridKeys(local.handle)).toThrow();
+        let tag: Uint8Array;
+        if (role === 0) {
+          const response = decode(
+            await oracle<string>("hybrid-exchange", {
+              Handle: remote.handle,
+              Bytes: local.bytes,
+              Features: features,
+              OurFeatures: features,
+            }),
+          );
+          tag = await engine.hybridExchange(
+            local.handle,
+            response,
+            features,
+            features,
+          );
+          const reply = decode(
+            await oracle<string>("hybrid-confirm", {
+              Handle: remote.handle,
+              Bytes: tag,
+            }),
+          );
+          engine.hybridConfirm(local.handle, reply);
+        } else {
+          const response = await engine.hybridExchange(
+            local.handle,
+            decode(remote.bytes),
+            features,
+            features,
+          );
+          tag = decode(
+            await oracle<string>("hybrid-exchange", {
+              Handle: remote.handle,
+              Bytes: response,
+              Features: features,
+            }),
+          );
+          const reply = engine.hybridConfirm(local.handle, tag);
+          await oracle("hybrid-confirm", {
+            Handle: remote.handle,
+            Bytes: reply,
+          });
+        }
+        const native = await oracle<Record<string, string>>("hybrid-keys", {
+          Handle: remote.handle,
+        });
+        const browser = engine.hybridKeys(local.handle);
+        for (const name of [
+          "key",
+          "sasRoot",
+          "sessionID",
+          "confirmationA",
+          "confirmationB",
+        ] as const)
+          expect(browser[name]).toEqual(decode(native[name]));
+        expect(() => engine.hybridKeys(local.handle)).toThrow();
+      });
+    }
+  }
+  it("checks NIST ACVP key generation and encapsulation vectors, and native decapsulation", async () => {
+    const hex = (s: string) => new Uint8Array(Buffer.from(s, "hex"));
+    const seed = hex(acvp.keygen.d + acvp.keygen.z);
+    const pair = ml_kem768.keygen(seed);
+    expect(pair.publicKey).toEqual(hex(acvp.keygen.ek));
+    expect(
+      decode(await oracle<string>("mlkem-keygen", { Bytes: seed })),
+    ).toEqual(pair.publicKey);
+    const k = ml_kem768.encapsulate(hex(acvp.encap.ek), hex(acvp.encap.m));
+    expect(k.cipherText).toEqual(hex(acvp.encap.c));
+    expect(k.sharedSecret).toEqual(hex(acvp.encap.k));
+    expect(ml_kem768.decapsulate(k.cipherText, hex(acvp.encap.dk))).toEqual(
+      k.sharedSecret,
+    );
+    const live = ml_kem768.encapsulate(pair.publicKey);
+    expect(
+      decode(
+        await oracle<string>("mlkem-decap", {
+          Bytes: live.cipherText,
+          Key: seed,
+        }),
+      ),
+    ).toEqual(live.sharedSecret);
+    live.cipherText[0] ^= 1;
+    expect(
+      decode(
+        await oracle<string>("mlkem-decap", {
+          Bytes: live.cipherText,
+          Key: seed,
+        }),
+      ),
+    ).not.toEqual(live.sharedSecret);
   });
 });

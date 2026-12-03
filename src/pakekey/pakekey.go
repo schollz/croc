@@ -1,5 +1,6 @@
-// Package pakekey binds croc's peer PAKE exchanges to their participants,
-// session, purpose, and exact wire transcript.
+// Package pakekey defines peer key types, purposes and confirmation comparison.
+// Its version 2 identity/schedule helpers are retained for frozen test vectors;
+// production peer exchanges use package hybrid (version 3).
 package pakekey
 
 import (
@@ -14,7 +15,7 @@ import (
 )
 
 const (
-	// ProtocolVersion is the fail-closed croc peer PAKE protocol version.
+	// ProtocolVersion identifies the legacy version 2 test-vector schedule.
 	ProtocolVersion = 2
 	// SaltSize is the required peer key-schedule salt size.
 	SaltSize = 32

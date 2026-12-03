@@ -10,14 +10,14 @@ import type { CrocMessage, TransferSettings } from "./types";
 import { protocolEngine } from "./engine";
 import { SSHWasmClient, type SSHWorkerEvent } from "../wasm/ssh-client";
 
-const PAKE_PROTOCOL_VERSION = 2;
+const PAKE_PROTOCOL_VERSION = 3;
 const SSH_PROTOCOL_VERSION = 2;
 const SSH_RENDEZVOUS_FEATURE = "ssh-rendezvous-v1";
 const PAKE_PURPOSE_SSH = "peer-ssh";
-const PAKE_CURVE = "p256";
-const PAKE_SALT_SIZE = 32;
+const PAKE_CURVE = "p384";
+
 const MAX_CONTROL_SIZE = 1 << 20;
-const MAX_PAKE_SIZE = 4 << 10;
+const MAX_PAKE_SIZE = 12 << 10;
 const MAX_HOST_KEY_SIZE = 16 << 10;
 const MAX_TAILCAT_ADDRESS_SIZE = 512 << 10;
 const AUTH_TIMEOUT_MS = 30_000;
@@ -148,12 +148,13 @@ async function authorize(
   let trafficKey: Uint8Array | undefined;
   let clientAuth: Uint8Array | undefined;
   try {
-    const initiator = await engine.pakeInitWithIdentities(
+    const initiator = await engine.hybridInit(
       textEncoder.encode(components.passphrase),
       0,
       PAKE_CURVE,
       PAKE_PURPOSE_SSH,
       components.room,
+      [SSH_RENDEZVOUS_FEATURE],
       signal,
     );
     pakeHandle = initiator.handle;
@@ -161,29 +162,22 @@ async function authorize(
       t: "pake",
       v: PAKE_PROTOCOL_VERSION,
       b: initiator.bytes,
-      b2: textEncoder.encode(PAKE_CURVE),
       f: [SSH_RENDEZVOUS_FEATURE],
     });
     const response = await receiveControl(socket, undefined, MAX_CONTROL_SIZE);
     validatePakeMessage(response, "pake");
-    if (!response.b2 || response.b2.byteLength !== PAKE_SALT_SIZE) {
-      throw new Error("SSH host sent an invalid PAKE salt");
-    }
-    const finished = await engine.pakeUpdate(initiator.handle, response.b!);
-    const keys = await engine.derivePeerKeys(
-      finished.key,
-      response.b2,
-      PAKE_PURPOSE_SSH,
-      components.room,
-      PAKE_CURVE,
-      initiator.bytes,
+    if (response.b2?.length)
+      throw new Error("Unexpected legacy SSH PAKE fields");
+    const tag = await engine.hybridExchange(
+      initiator.handle,
       response.b!,
+      response.f ?? [],
+      [],
     );
-    trafficKey = keys.key;
     await sendControl(socket, {
       t: "pake-confirm",
       v: PAKE_PROTOCOL_VERSION,
-      b: keys.confirmationA,
+      b: tag,
     });
     const confirmation = await receiveControl(
       socket,
@@ -191,9 +185,10 @@ async function authorize(
       MAX_CONTROL_SIZE,
     );
     validatePakeMessage(confirmation, "pake-confirm");
-    if (!(await engine.confirmPeerKey(keys.confirmationB, confirmation.b!))) {
-      throw new Error("SSH host failed PAKE key confirmation");
-    }
+    if (confirmation.b2?.length || confirmation.f?.length)
+      throw new Error("Invalid hybrid SSH confirmation");
+    await engine.hybridConfirm(initiator.handle, confirmation.b!);
+    trafficKey = (await engine.hybridKeys(initiator.handle)).key;
 
     const compatibilityKey = randomBytes(32);
     if (compatibilityKey.every((byte) => byte === 0)) compatibilityKey[0] = 1;
@@ -222,7 +217,7 @@ async function authorize(
     throw error;
   } finally {
     if (pakeHandle !== undefined)
-      await engine.pakeRelease(pakeHandle).catch(() => undefined);
+      await engine.hybridRelease(pakeHandle).catch(() => undefined);
     trafficKey?.fill(0);
   }
 }
@@ -232,8 +227,7 @@ export class SSHJoinSession {
 
   private readonly controller = new AbortController();
   private active:
-    | { worker: SSHWasmClient; handle: number; role: SSHRole }
-    | undefined;
+    { worker: SSHWasmClient; handle: number; role: SSHRole } | undefined;
   private size: SSHTerminalSize;
   private inputQueue = Promise.resolve();
   private attached = false;

@@ -8,7 +8,7 @@ test("native worker primitives enforce boundaries with WebAssembly unavailable",
 }) => {
   const verify = await disableWasm(context);
   await page.goto("/");
-  await page.getByRole("button", { name: "Send live", exact: true }).click();
+  await page.getByRole("button", { name: "Send files", exact: true }).click();
   await page.locator('.send-panel input[type="file"]').setInputFiles({
     name: "probe.bin",
     mimeType: "application/octet-stream",

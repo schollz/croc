@@ -1,3 +1,4 @@
+import { strictJSON, canonicalHandshakeFields } from "./strict-json";
 import { SAS_FEATURE, verifySAS } from "./sas";
 import {
   BUNDLE_FEATURE,
@@ -57,8 +58,8 @@ const MAX_DECOMPRESSED_CHUNK_SIZE = CHUNK_SIZE + 8;
 const PER_FILE_COMPRESSION_FEATURE = "per-file-compression-v1";
 const HANDSHAKE = textEncoder.encode("handshake");
 const IP_REQUEST = textEncoder.encode("ips?");
-const PAKE_PROTOCOL_VERSION = 2;
-const PAKE_SALT_SIZE = 32;
+const PAKE_PROTOCOL_VERSION = 3;
+
 const PAKE_PURPOSE_TRANSFER = "peer-transfer";
 const PAKE_PURPOSE_LOCAL_PROBE = "local-ip-probe";
 
@@ -150,46 +151,81 @@ async function waitForHandshake(
       Curve?: string;
     };
     try {
-      probe = JSON.parse(textDecoder.decode(plain)) as typeof probe;
+      probe = strictJSON(textDecoder.decode(plain)) as typeof probe;
     } catch {
       throw new Error("Peer sent an unexpected control handshake");
     }
     if (probe.Kind !== "pake1" || !probe.Bytes || !probe.Curve) {
       throw new Error("Peer sent an unexpected control handshake");
     }
+    canonicalHandshakeFields(
+      probe,
+      ["Bytes", "Bytes2", "Kind", "Version", "Curve"],
+      ["Bytes", "Bytes2"],
+    );
     requirePakeVersion(probe.Version);
-    const initiator = base64ToBytes(probe.Bytes);
-    const pake = await engine.pakeInitWithIdentities(
+    if (localKey || probe.Curve !== "p384" || probe.Bytes2)
+      throw new Error("Invalid or duplicate local hybrid offer");
+    const pake = await engine.hybridInit(
       textEncoder.encode(passphrase),
       1,
-      probe.Curve,
+      "p384",
       PAKE_PURPOSE_LOCAL_PROBE,
       room,
+      [],
       signal,
     );
-    const finished = await engine.pakeUpdate(pake.handle, initiator);
-    const salt = randomBytes(PAKE_SALT_SIZE);
-    const keys = await engine.derivePeerKeys(
-      finished.key,
-      salt,
-      PAKE_PURPOSE_LOCAL_PROBE,
-      room,
-      probe.Curve,
-      initiator,
-      finished.bytes,
-    );
-    localKey = keys.key;
-    await socket.send(
-      textEncoder.encode(
-        JSON.stringify({
-          Bytes: bytesToBase64(finished.bytes),
-          Bytes2: bytesToBase64(salt),
-          Kind: "pake2",
-          Version: PAKE_PROTOCOL_VERSION,
-          Curve: probe.Curve,
-        }),
-      ),
-    );
+    try {
+      const response = await engine.hybridExchange(
+        pake.handle,
+        base64ToBytes(probe.Bytes),
+        [],
+        [],
+      );
+      await socket.send(
+        textEncoder.encode(
+          JSON.stringify({
+            Kind: "pake2",
+            Version: 3,
+            Curve: "p384",
+            Bytes: bytesToBase64(response),
+          }),
+        ),
+      );
+      const confirmation = strictJSON(
+        textDecoder.decode(await socket.receive()),
+      ) as typeof probe;
+      canonicalHandshakeFields(
+        confirmation,
+        ["Bytes", "Bytes2", "Kind", "Version", "Curve"],
+        ["Bytes", "Bytes2"],
+      );
+      requirePakeVersion(confirmation.Version);
+      if (
+        confirmation.Kind !== "confirm1" ||
+        confirmation.Curve !== "p384" ||
+        !confirmation.Bytes ||
+        confirmation.Bytes2
+      )
+        throw new Error("Invalid local hybrid confirmation");
+      const tag = await engine.hybridConfirm(
+        pake.handle,
+        base64ToBytes(confirmation.Bytes),
+      );
+      await socket.send(
+        textEncoder.encode(
+          JSON.stringify({
+            Kind: "confirm2",
+            Version: 3,
+            Curve: "p384",
+            Bytes: bytesToBase64(tag),
+          }),
+        ),
+      );
+      localKey = (await engine.hybridKeys(pake.handle)).key;
+    } finally {
+      await engine.hybridRelease(pake.handle).catch(() => undefined);
+    }
   }
 }
 
@@ -436,58 +472,62 @@ export async function sendFiles(options: {
     callbacks.onConnectionPhase?.("connected");
 
     const peerPake = await receiveControl(control);
-    if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
+    if (peerPake.t !== "pake" || !peerPake.b) {
       throw new Error("Recipient did not start a croc PAKE handshake");
     }
     requirePakeVersion(peerPake.v);
-    const curve = textDecoder.decode(peerPake.b2);
-    const pake = await engine.pakeInitWithIdentities(
+    if (peerPake.b2?.length) throw new Error("Unexpected legacy PAKE fields");
+    const features = [BUNDLE_FEATURE, SAS_FEATURE];
+    const pake = await engine.hybridInit(
       textEncoder.encode(passphrase),
       1,
-      curve,
+      "p384",
       PAKE_PURPOSE_TRANSFER,
       room,
+      features,
       signal,
     );
     pakeHandle = pake.handle;
-    const finished = await engine.pakeUpdate(pake.handle, peerPake.b);
-    const salt = randomBytes(PAKE_SALT_SIZE);
-    const peerKeys = await engine.derivePeerKeys(
-      finished.key,
-      salt,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      curve,
-      peerPake.b,
-      finished.bytes,
+    const response = await engine.hybridExchange(
+      pake.handle,
+      peerPake.b!,
+      peerPake.f ?? [],
+      features,
     );
     await sendControl(control, {
       t: "pake",
       v: PAKE_PROTOCOL_VERSION,
-      b: finished.bytes,
-      b2: salt,
-      f: [BUNDLE_FEATURE, SAS_FEATURE],
+      b: response,
+      f: features,
     });
     const confirmationA = await receiveControl(control);
-    if (confirmationA.t !== "pake-confirm" || !confirmationA.b) {
-      throw new Error("Recipient did not confirm the croc PAKE handshake");
-    }
-    requirePakeVersion(confirmationA.v);
     if (
-      !(await engine.confirmPeerKey(peerKeys.confirmationA, confirmationA.b))
-    ) {
-      throw new Error("Recipient PAKE confirmation failed");
-    }
+      confirmationA.t !== "pake-confirm" ||
+      !confirmationA.b ||
+      confirmationA.b2?.length ||
+      confirmationA.f?.length
+    )
+      throw new Error("Invalid hybrid confirmation");
+    requirePakeVersion(confirmationA.v);
+    const tag = await engine.hybridConfirm(pake.handle, confirmationA.b);
     await sendControl(control, {
       t: "pake-confirm",
       v: PAKE_PROTOCOL_VERSION,
-      b: peerKeys.confirmationB,
+      b: tag,
     });
+    const peerKeys = await engine.hybridKeys(pake.handle);
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
-    await verifySAS({ control, key, peerKeys, isSender: true,
-      confirm: options.confirm ?? false, peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
-      callbacks, signal });
+    await verifySAS({
+      control,
+      key,
+      peerKeys,
+      isSender: true,
+      confirm: options.confirm ?? false,
+      peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
+      callbacks,
+      signal,
+    });
 
     callbacks.onStatus?.("Opening encrypted data channels…");
     data = await openDataConnections(
@@ -688,7 +728,7 @@ export async function sendFiles(options: {
     throw error;
   } finally {
     if (pakeHandle !== undefined)
-      await engine.pakeRelease(pakeHandle).catch(() => undefined);
+      await engine.hybridRelease(pakeHandle).catch(() => undefined);
     if (cipherHandle !== undefined) {
       await engine.cipherRelease(cipherHandle).catch(() => {});
     }
@@ -893,13 +933,14 @@ export async function receiveFiles(options: {
     await control.send(HANDSHAKE);
 
     callbacks.onStatus?.("Authenticating code…");
-    const curve = "p256";
-    const pake = await engine.pakeInitWithIdentities(
+    const features = [BUNDLE_FEATURE, SAS_FEATURE];
+    const pake = await engine.hybridInit(
       textEncoder.encode(passphrase),
       0,
-      curve,
+      "p384",
       PAKE_PURPOSE_TRANSFER,
       room,
+      features,
       signal,
     );
     pakeHandle = pake.handle;
@@ -907,49 +948,46 @@ export async function receiveFiles(options: {
       t: "pake",
       v: PAKE_PROTOCOL_VERSION,
       b: pake.bytes,
-      b2: textEncoder.encode(curve),
-      f: [BUNDLE_FEATURE, SAS_FEATURE],
+      f: features,
     });
     const peerPake = await receiveControl(control);
-    if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
-      throw new Error("Sender did not complete the croc PAKE handshake");
-    }
+    if (peerPake.t !== "pake" || !peerPake.b || peerPake.b2?.length)
+      throw new Error("Invalid hybrid response");
     requirePakeVersion(peerPake.v);
-    if (peerPake.b2.byteLength !== PAKE_SALT_SIZE) {
-      throw new Error(
-        `Sender provided an invalid ${peerPake.b2.byteLength}-byte PAKE salt`,
-      );
-    }
-    const finished = await engine.pakeUpdate(pake.handle, peerPake.b);
-    const peerKeys = await engine.derivePeerKeys(
-      finished.key,
-      peerPake.b2,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      curve,
-      pake.bytes,
+    const tag = await engine.hybridExchange(
+      pake.handle,
       peerPake.b,
+      peerPake.f ?? [],
+      features,
     );
     await sendControl(control, {
       t: "pake-confirm",
       v: PAKE_PROTOCOL_VERSION,
-      b: peerKeys.confirmationA,
+      b: tag,
     });
     const confirmationB = await receiveControl(control);
-    if (confirmationB.t !== "pake-confirm" || !confirmationB.b) {
-      throw new Error("Sender did not confirm the croc PAKE handshake");
-    }
-    requirePakeVersion(confirmationB.v);
     if (
-      !(await engine.confirmPeerKey(peerKeys.confirmationB, confirmationB.b))
-    ) {
-      throw new Error("Sender PAKE confirmation failed");
-    }
+      confirmationB.t !== "pake-confirm" ||
+      !confirmationB.b ||
+      confirmationB.b2?.length ||
+      confirmationB.f?.length
+    )
+      throw new Error("Invalid hybrid confirmation");
+    requirePakeVersion(confirmationB.v);
+    await engine.hybridConfirm(pake.handle, confirmationB.b);
+    const peerKeys = await engine.hybridKeys(pake.handle);
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
-    await verifySAS({ control, key, peerKeys, isSender: false,
-      confirm: options.confirm ?? false, peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
-      callbacks, signal });
+    await verifySAS({
+      control,
+      key,
+      peerKeys,
+      isSender: false,
+      confirm: options.confirm ?? false,
+      peerCapable: peerPake.f?.includes(SAS_FEATURE) ?? false,
+      callbacks,
+      signal,
+    });
     callbacks.onStatus?.("Opening transfer channels…");
     data = await openDataConnections(
       settings,
@@ -1225,7 +1263,7 @@ export async function receiveFiles(options: {
   } finally {
     receiver?.stop();
     if (pakeHandle !== undefined)
-      await engine.pakeRelease(pakeHandle).catch(() => undefined);
+      await engine.hybridRelease(pakeHandle).catch(() => undefined);
     if (cipherHandle !== undefined) {
       await engine.cipherRelease(cipherHandle).catch(() => {});
     }

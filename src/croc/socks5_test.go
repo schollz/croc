@@ -69,7 +69,7 @@ func TestSOCKS5TransferWithoutClientDNS(t *testing.T) {
 			options := Options{
 				IsSender: true, SharedSecret: "socks-remote-dns", RelayAddress: tt.relay,
 				RelayPassword: "pass123", NoPrompt: true, DisableLocal: true,
-				Curve: "siec", Overwrite: true, Transport: TransportRelay,
+				Curve: "p384", Overwrite: true, Transport: TransportRelay,
 			}
 			sender, err := NewCtx(ctx, options)
 			require.NoError(t, err)

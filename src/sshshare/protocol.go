@@ -4,7 +4,6 @@ package sshshare
 
 import (
 	"bytes"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,9 +11,9 @@ import (
 
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/hybrid"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/pakekey"
-	"github.com/schollz/pake/v3"
 	go4mem "go4.org/mem"
 	"tailscale.com/types/key"
 )
@@ -30,7 +29,7 @@ const (
 	sshClientAuthSize    = 32
 	readWritePort        = uint16(22)
 	readOnlyPort         = uint16(23)
-	legacyClientMessage  = "this is a croc ssh invitation; SSH sharing requires croc v11.4.0 or newer; upgrade from https://github.com/schollz/croc/releases/latest"
+	legacyClientMessage  = "this is a croc ssh invitation; join with 'croc ssh' using hybrid peer handshake version 3; upgrade both croc clients"
 )
 
 var errLegacyClientNotified = errors.New("legacy croc client was notified that SSH sharing requires an upgrade")
@@ -111,67 +110,47 @@ func guestPAKE(c *comm.Comm, components codephrase.SSHComponents, curve string) 
 		return nil, time.Time{}, err
 	}
 	deadline := time.Now().Add(authTimeout)
-	initiator, err := pakekey.Init(
-		[]byte(components.PAKEPassphrase), 0, curve,
-		pakekey.PurposeSSH, components.RoomName,
-	)
+	h, err := hybrid.New([]byte(components.PAKEPassphrase), 0, curve, pakekey.PurposeSSH, components.RoomName)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	initiatorBytes := append([]byte(nil), initiator.Bytes()...)
-	if err = sendMessageUntil(c, nil, message.Message{
-		Type: message.TypePAKE, Version: pakekey.ProtocolVersion,
-		Bytes: initiatorBytes, Bytes2: []byte(curve),
-		Features: []string{message.FeatureSSHRendezvous},
-	}, deadline); err != nil {
+	defer h.Close()
+	features := []string{message.FeatureSSHRendezvous}
+	offer, err := h.Offer(features)
+	if err != nil {
 		return nil, time.Time{}, err
 	}
-
+	if err = sendMessageUntil(c, nil, message.Message{Type: message.TypePAKE, Version: hybrid.Version, Bytes: offer, Features: features}, deadline); err != nil {
+		return nil, time.Time{}, err
+	}
 	response, err := receiveMessageUntil(c, nil, deadline)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if response.Type != message.TypePAKE || response.Version != pakekey.ProtocolVersion {
-		return nil, time.Time{}, errors.New("invalid SSH PAKE response")
+	if response.Type != message.TypePAKE || response.Version != hybrid.Version || len(response.Bytes2) != 0 || !hasFeature(response.Features, message.FeatureSSHRendezvous) {
+		return nil, time.Time{}, errors.New("unsupported hybrid SSH peer; upgrade both croc clients")
 	}
-	if !hasFeature(response.Features, message.FeatureSSHRendezvous) {
-		return nil, time.Time{}, errors.New("SSH host did not advertise SSH rendezvous support")
-	}
-	if len(response.Bytes) == 0 || len(response.Bytes) > maxPAKEPayload {
-		return nil, time.Time{}, fmt.Errorf("invalid SSH PAKE response length %d", len(response.Bytes))
-	}
-	if len(response.Bytes2) != pakekey.SaltSize {
-		return nil, time.Time{}, fmt.Errorf("invalid SSH PAKE salt length %d", len(response.Bytes2))
-	}
-	if err = initiator.Update(response.Bytes); err != nil {
-		return nil, time.Time{}, fmt.Errorf("SSH PAKE response: %w", err)
-	}
-	keys, err := derivePeerKeys(
-		initiator, components, curve, pakekey.PurposeSSH, initiatorBytes, response.Bytes, response.Bytes2,
-	)
+	tag, err := h.Exchange(response.Bytes, response.Features, nil)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if err = sendMessageUntil(c, nil, message.Message{
-		Type: message.TypePAKEConfirm, Version: pakekey.ProtocolVersion,
-		Bytes: keys.ConfirmationA,
-	}, deadline); err != nil {
+	if err = sendMessageUntil(c, nil, message.Message{Type: message.TypePAKEConfirm, Version: hybrid.Version, Bytes: tag}, deadline); err != nil {
 		return nil, time.Time{}, err
 	}
 	confirmation, err := receiveMessageUntil(c, nil, deadline)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if confirmation.Type != message.TypePAKEConfirm ||
-		confirmation.Version != pakekey.ProtocolVersion ||
-		!pakekey.Confirm(keys.ConfirmationB, confirmation.Bytes) {
-		return nil, time.Time{}, errors.New("SSH host failed PAKE key confirmation")
+	if confirmation.Type != message.TypePAKEConfirm || confirmation.Version != hybrid.Version || len(confirmation.Bytes2) != 0 || len(confirmation.Features) != 0 {
+		return nil, time.Time{}, errors.New("invalid hybrid SSH confirmation")
 	}
-	return keys.EncryptionKey, deadline, nil
+	if _, err = h.Confirm(confirmation.Bytes); err != nil {
+		return nil, time.Time{}, err
+	}
+	keys, err := h.Keys()
+	return keys.EncryptionKey, deadline, err
 }
 
-// hostPAKE authenticates the host as PAKE party B and returns a transcript-
-// bound traffic key after mutual key confirmation.
 func hostPAKE(c *comm.Comm, components codephrase.SSHComponents) ([]byte, time.Time, error) {
 	if err := validateRendezvous(c); err != nil {
 		return nil, time.Time{}, err
@@ -181,74 +160,50 @@ func hostPAKE(c *comm.Comm, components codephrase.SSHComponents) ([]byte, time.T
 		return nil, time.Time{}, err
 	}
 	deadline := time.Now().Add(authTimeout)
-	if request.Type != message.TypePAKE || request.Version != pakekey.ProtocolVersion {
-		return nil, time.Time{}, errors.New("invalid SSH PAKE request")
+	if request.Type != message.TypePAKE || request.Version != hybrid.Version || len(request.Bytes2) != 0 {
+		return nil, time.Time{}, errors.New("unsupported hybrid SSH peer; upgrade both croc clients")
 	}
-	if len(request.Bytes) == 0 || len(request.Bytes) > maxPAKEPayload {
-		return nil, time.Time{}, fmt.Errorf("invalid SSH PAKE request length %d", len(request.Bytes))
-	}
-	if len(request.Bytes2) == 0 || len(request.Bytes2) > 64 {
-		return nil, time.Time{}, errors.New("invalid SSH PAKE curve")
-	}
-	purpose := pakekey.PurposeSSH
 	sshClient := hasFeature(request.Features, message.FeatureSSHRendezvous)
+	purpose := pakekey.PurposeSSH
 	if !sshClient {
-		// croc versions released before SSH sharing interpret `croc ssh` as a
-		// normal receive operation. Complete their authenticated transfer PAKE
-		// so they can display a useful encrypted error instead of hanging.
 		purpose = pakekey.PurposeTransfer
 	}
-	curve := string(request.Bytes2)
-	responder, err := pakekey.Init(
-		[]byte(components.PAKEPassphrase), 1, curve,
-		purpose, components.RoomName,
-	)
+	h, err := hybrid.New([]byte(components.PAKEPassphrase), 1, hybrid.Curve, purpose, components.RoomName)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if err = responder.Update(request.Bytes); err != nil {
-		return nil, time.Time{}, fmt.Errorf("SSH PAKE request: %w", err)
-	}
-	responderBytes := append([]byte(nil), responder.Bytes()...)
-	salt := make([]byte, pakekey.SaltSize)
-	if _, err = rand.Read(salt); err != nil {
-		return nil, time.Time{}, fmt.Errorf("generate SSH PAKE salt: %w", err)
-	}
-	keys, err := derivePeerKeys(
-		responder, components, curve, purpose, request.Bytes, responderBytes, salt,
-	)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	response := message.Message{
-		Type: message.TypePAKE, Version: pakekey.ProtocolVersion,
-		Bytes: responderBytes, Bytes2: salt,
-	}
+	defer h.Close()
+	features := []string(nil)
 	if sshClient {
-		response.Features = []string{message.FeatureSSHRendezvous}
+		features = []string{message.FeatureSSHRendezvous}
 	}
-	if err = sendMessageUntil(c, nil, response, deadline); err != nil {
+	out, err := h.Exchange(request.Bytes, request.Features, features)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if err = sendMessageUntil(c, nil, message.Message{Type: message.TypePAKE, Version: hybrid.Version, Bytes: out, Features: features}, deadline); err != nil {
 		return nil, time.Time{}, err
 	}
 	confirmation, err := receiveMessageUntil(c, nil, deadline)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if confirmation.Type != message.TypePAKEConfirm ||
-		confirmation.Version != pakekey.ProtocolVersion ||
-		!pakekey.Confirm(keys.ConfirmationA, confirmation.Bytes) {
-		return nil, time.Time{}, errors.New("SSH guest failed PAKE key confirmation")
+	if confirmation.Type != message.TypePAKEConfirm || confirmation.Version != hybrid.Version || len(confirmation.Bytes2) != 0 || len(confirmation.Features) != 0 {
+		return nil, time.Time{}, errors.New("invalid hybrid SSH confirmation")
 	}
-	if err = sendMessageUntil(c, nil, message.Message{
-		Type: message.TypePAKEConfirm, Version: pakekey.ProtocolVersion,
-		Bytes: keys.ConfirmationB,
-	}, deadline); err != nil {
+	tag, err := h.Confirm(confirmation.Bytes)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if err = sendMessageUntil(c, nil, message.Message{Type: message.TypePAKEConfirm, Version: hybrid.Version, Bytes: tag}, deadline); err != nil {
+		return nil, time.Time{}, err
+	}
+	keys, err := h.Keys()
+	if err != nil {
 		return nil, time.Time{}, err
 	}
 	if !sshClient {
-		if err = sendMessageUntil(c, keys.EncryptionKey, message.Message{
-			Type: message.TypeError, Message: legacyClientMessage,
-		}, deadline); err != nil {
+		if err = sendMessageUntil(c, keys.EncryptionKey, message.Message{Type: message.TypeError, Message: legacyClientMessage}, deadline); err != nil {
 			return nil, time.Time{}, err
 		}
 		return nil, time.Time{}, errLegacyClientNotified
@@ -256,34 +211,21 @@ func hostPAKE(c *comm.Comm, components codephrase.SSHComponents) ([]byte, time.T
 	return keys.EncryptionKey, deadline, nil
 }
 
-func derivePeerKeys(
-	p *pake.Pake,
-	components codephrase.SSHComponents,
-	curve, purpose string,
-	initiator, responder, salt []byte,
-) (pakekey.Keys, error) {
-	shared, err := p.SessionKey()
-	if err != nil {
-		return pakekey.Keys{}, err
-	}
-	return pakekey.Derive(shared, pakekey.Context{
-		Purpose:   purpose,
-		Room:      components.RoomName,
-		Curve:     curve,
-		Initiator: initiator,
-		Responder: responder,
-		Salt:      salt,
-	})
-}
-
 func hasFeature(features []string, expected string) bool {
 	return slices.Contains(features, expected)
 }
 
 func receiveMessageUntil(c *comm.Comm, encryptionKey []byte, deadline time.Time) (message.Message, error) {
+	limit := maxSSHControlMessage
+	if encryptionKey == nil {
+		limit = 24 << 10
+	}
 	for {
-		b, err := c.ReceiveWithDeadlineLimit(deadline, maxSSHControlMessage)
+		b, err := c.ReceiveWithDeadlineLimit(deadline, limit)
 		if err != nil {
+			if encryptionKey == nil {
+				return message.Message{}, fmt.Errorf("hybrid SSH handshake failed; upgrade both croc clients: %w", err)
+			}
 			return message.Message{}, err
 		}
 		// A relay sends this framed byte once per second while this side is
@@ -292,8 +234,11 @@ func receiveMessageUntil(c *comm.Comm, encryptionKey []byte, deadline time.Time)
 		if bytes.Equal(b, []byte{1}) {
 			continue
 		}
-		m, err := message.DecodeWithLimit(encryptionKey, b, maxSSHControlMessage)
+		m, err := message.DecodeWithLimit(encryptionKey, b, int64(limit))
 		if err != nil {
+			if encryptionKey == nil {
+				return message.Message{}, fmt.Errorf("hybrid SSH handshake failed; upgrade both croc clients: %w", err)
+			}
 			return message.Message{}, err
 		}
 		return m, nil

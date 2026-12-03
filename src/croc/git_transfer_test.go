@@ -82,7 +82,7 @@ func TestCrocGitRepository(t *testing.T) {
 		NoPrompt:         true,
 		DisableLocal:     true,
 		DisableClipboard: true,
-		Curve:            "siec",
+		Curve:            "p384",
 		Transport:        TransportRelay,
 	})
 	if err != nil {
@@ -96,7 +96,7 @@ func TestCrocGitRepository(t *testing.T) {
 		NoPrompt:         true,
 		DisableLocal:     true,
 		DisableClipboard: true,
-		Curve:            "siec",
+		Curve:            "p384",
 	})
 	if err != nil {
 		t.Fatal(err)

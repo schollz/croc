@@ -633,7 +633,7 @@ func TestBundleReconnectRestartsFirstUnfinishedPayload(t *testing.T) {
 			}
 			port, stopRelay := startReconnectRelay(t)
 			defer stopRelay()
-			options := Options{SharedSecret: fmt.Sprintf("bundle-reconnect-%d", time.Now().UnixNano()), RelayAddress: "127.0.0.1:" + port, RelayPassword: "pass123", NoPrompt: true, DisableLocal: true, DisableClipboard: true, Curve: "siec", Overwrite: true, NoCompress: true, NoMultiplexing: true}
+			options := Options{SharedSecret: fmt.Sprintf("bundle-reconnect-%d", time.Now().UnixNano()), RelayAddress: "127.0.0.1:" + port, RelayPassword: "pass123", NoPrompt: true, DisableLocal: true, DisableClipboard: true, Curve: "p384", Overwrite: true, NoCompress: true, NoMultiplexing: true}
 			sendOptions := options
 			sendOptions.IsSender = true
 			sendOptions.Transport = TransportRelay

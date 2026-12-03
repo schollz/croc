@@ -118,7 +118,7 @@ func runTailcatMultiStreamTransfer(t *testing.T, confirm bool) {
 		RelayPassword:    "pass123",
 		NoPrompt:         true,
 		DisableLocal:     true,
-		Curve:            "p256",
+		Curve:            "p384",
 		Overwrite:        true,
 		Transport:        TransportAuto,
 		DisableClipboard: true,

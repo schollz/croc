@@ -31,7 +31,20 @@ For more information about `croc`, see [my blog post](https://schollz.com/tinker
 
 You can use croc without installing anything at [getcroc.com](https://getcroc.com).
 
-The browser version is fully compatible with the CLI, so you can send and receive files between them.
+Matching browser and CLI versions can send and receive files between them.
+
+This development version uses an **experimental P-384 + ML-KEM-768 peer
+handshake** for live files, text, local discovery, and SSH sharing. Upgrade both
+peers (including self-hosted browser clients); version 2 peers fail with an
+upgrade error. `--curve` defaults to `p384`, and other curves are rejected.
+There is no automatic downgrade or legacy peer mode. Relays can continue
+forwarding the messages without upgrading.
+
+The change targets confidentiality of newly recorded live sessions against a
+future break of classical key exchange. Password authentication remains
+classical, and external cryptographic review is pending. It does not upgrade
+historical transfers, stored uploads, relay authentication, or SSH signatures.
+See the [protocol and migration details](src/docs/HYBRID_HANDSHAKE.md).
 
 ## Install
 

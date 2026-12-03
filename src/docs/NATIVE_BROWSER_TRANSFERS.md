@@ -2,15 +2,17 @@
 
 Direct files, direct text, and stored files run without WebAssembly. SSH uses
 the same native authentication primitives and retains its separate Go WASM
-transport. The CLI protocol version and relay deployment requirements are
-unchanged.
+transport. Peers require handshake version 3 and P-384 plus ephemeral ML-KEM-768.
+Both peer clients must upgrade; relay deployment requirements are unchanged.
+See [the experimental hybrid protocol](HYBRID_HANDSHAKE.md) for the exact
+schema, migration policy, security scope and review status.
 
 ## Implementation
 
 `web/src/protocol/engine.ts` exposes `CrocProtocolEngine`. Code generation,
 compatibility parsing, and SHA-256 relay selection stay on the calling thread;
 none starts a worker. A module worker starts on the first protocol operation
-and owns PAKE, AES-GCM cipher, compression, and incremental XXH64 contexts.
+and owns PAKE, ML-KEM, pending hybrid keys, AES-GCM cipher, compression, and incremental XXH64 contexts.
 Operations are ordered, and callers continue applying the existing transfer
 backpressure. Each data cipher imports its AES key once. Contexts have explicit
 release operations; closing or crashing a worker rejects pending requests and
@@ -18,7 +20,7 @@ destroys its state. Cancellation during PAKE or hash allocation rejects the
 caller immediately and releases any handle returned later.
 
 PAKE uses exactly pinned `@noble/curves` 2.4.0 and repository adapters for
-P-256, P-384, P-521, SIEC, and Ed25519. `lossless-json` 4.3.3 preserves Go's
+P-256, P-384, P-521, SIEC, and Ed25519. `lossless-json` 4.3.4 preserves Go's
 large decimal coordinates. The adapter reproduces fixed points, scalar
 normalization, Ed25519 clamping, public JSON field order, and all public null
 fields. It rejects invalid roles, unknown curves, oversized coordinate
@@ -26,12 +28,14 @@ integers, and invalid points before deriving a session key. Key derivation
 uses the exact received wire bytes, including their representation.
 
 Web Crypto supplies PBKDF2-SHA-256 with 100 iterations and 32-byte relay keys,
-HMAC-SHA-256, SHA-256, and AES-GCM. Peer keys use the existing identity-bound
-HKDF schedule and role-specific confirmation tags. Some Web Crypto providers
-cap HKDF's `info` argument at 1024 bytes, below croc's transcript size. The
-adapter therefore performs RFC 5869 extract and expand with Web Crypto HMAC;
-it neither truncates nor hashes the transcript before expansion. The Go
-oracle verifies identical traffic keys and confirmations.
+SHA-256 and AES-GCM. Peer authentication uses P-384 and pinned
+`@noble/post-quantum` 0.7.1 ML-KEM-768. The domain-separated RFC 5869 hybrid
+schedule uses noble HMAC-SHA-256 directly, preserving the entire framed
+transcript without Web Crypto HKDF info limits. Version 2 identity/schedule
+helpers remain for frozen algorithm vectors only. The Go oracle checks version
+3 keys, confirmations, SAS roots and session IDs for all peer purposes in both
+roles. Relay login retains its separate classical SIEC exchange.
+
 
 AES-GCM retains the 12-byte nonce followed by ciphertext and the 16-byte tag.
 Browser `CompressionStream` and `DecompressionStream` use raw DEFLATE.

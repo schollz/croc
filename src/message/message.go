@@ -149,7 +149,11 @@ func DecodeWithLimit(key []byte, b []byte, maxJSONSize int64) (m Message, err er
 			return m, fmt.Errorf("%w: bundle control exceeds 16 KiB", ErrMessageTooLarge)
 		}
 	}
-	err = json.Unmarshal(b, &m)
+	if key == nil {
+		err = DecodeJSONObject(b, &m)
+	} else {
+		err = json.Unmarshal(b, &m)
+	}
 	if err == nil {
 		if key != nil {
 			log.Debugf("read %s message (encrypted)", m.Type)

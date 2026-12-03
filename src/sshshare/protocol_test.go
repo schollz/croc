@@ -13,6 +13,7 @@ import (
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/compress"
+	"github.com/schollz/croc/v11/src/hybrid"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/stretchr/testify/require"
@@ -63,7 +64,7 @@ func TestSSHPAKEAndAuthorizationRoundTrip(t *testing.T) {
 		hostErr <- err
 	}()
 
-	encryptionKey, deadline, err := guestPAKE(guest, components, "p256")
+	encryptionKey, deadline, err := guestPAKE(guest, components, "p384")
 	require.NoError(t, err)
 	require.NoError(t, sendAuthorizationRequest(guest, encryptionKey, clientKey.Public(), clientAuth, TransportRelay, deadline))
 	gotOffer, err := receiveOffer(guest, encryptionKey, deadline)
@@ -87,7 +88,7 @@ func TestGuestPAKEAdvertisesSSHRendezvous(t *testing.T) {
 
 	guestDone := make(chan error, 1)
 	go func() {
-		_, _, pakeErr := guestPAKE(guest, components, "p256")
+		_, _, pakeErr := guestPAKE(guest, components, "p384")
 		guestDone <- pakeErr
 	}()
 
@@ -101,7 +102,7 @@ func TestGuestPAKEAdvertisesSSHRendezvous(t *testing.T) {
 	require.Error(t, <-guestDone)
 }
 
-func TestHostPAKESendsEncryptedUpgradeErrorToLegacyTransferClient(t *testing.T) {
+func TestHostPAKERejectsLegacyTransferClientWithoutClassicalResponse(t *testing.T) {
 	components, err := codephrase.ParseSSH("acid-acorn-acre-acts-ahead-alien")
 	require.NoError(t, err)
 	hostConn, guestConn := net.Pipe()
@@ -126,28 +127,8 @@ func TestHostPAKESendsEncryptedUpgradeErrorToLegacyTransferClient(t *testing.T) 
 		Type: message.TypePAKE, Version: pakekey.ProtocolVersion,
 		Bytes: initiator, Bytes2: []byte("p256"),
 	}))
-	response, err := receiveMessageUntil(guest, nil, time.Now().Add(time.Second))
-	require.NoError(t, err)
-	require.NotContains(t, response.Features, message.FeatureSSHRendezvous)
-	require.NoError(t, legacy.Update(response.Bytes))
-	keys, err := derivePeerKeys(
-		legacy, components, "p256", pakekey.PurposeTransfer,
-		initiator, response.Bytes, response.Bytes2,
-	)
-	require.NoError(t, err)
-	require.NoError(t, message.Send(guest, nil, message.Message{
-		Type: message.TypePAKEConfirm, Version: pakekey.ProtocolVersion,
-		Bytes: keys.ConfirmationA,
-	}))
-	confirmation, err := receiveMessageUntil(guest, nil, time.Now().Add(time.Second))
-	require.NoError(t, err)
-	require.True(t, pakekey.Confirm(keys.ConfirmationB, confirmation.Bytes))
+	require.ErrorContains(t, <-hostErr, "upgrade both croc clients")
 
-	upgrade, err := receiveMessageUntil(guest, keys.EncryptionKey, time.Now().Add(time.Second))
-	require.NoError(t, err)
-	require.Equal(t, message.TypeError, upgrade.Type)
-	require.Equal(t, legacyClientMessage, upgrade.Message)
-	require.ErrorIs(t, <-hostErr, errLegacyClientNotified)
 }
 
 func TestReceiveMessageIgnoresRelayKeepalive(t *testing.T) {
@@ -197,7 +178,7 @@ func TestSSHPAKERejectsWrongCode(t *testing.T) {
 		_, _, hostPAKEErr := hostPAKE(host, hostComponents)
 		hostErr <- hostPAKEErr
 	}()
-	_, _, guestErr := guestPAKE(guest, guestComponents, "p256")
+	_, _, guestErr := guestPAKE(guest, guestComponents, "p384")
 	require.Error(t, guestErr)
 	require.Error(t, <-hostErr)
 }
@@ -247,7 +228,7 @@ func TestReceiveMessageBoundsDecompressedControlPayload(t *testing.T) {
 
 	encoded, err := message.Encode(nil, message.Message{
 		Type:    message.TypeSSHOffer,
-		Message: strings.Repeat("a", maxSSHControlMessage+1),
+		Message: strings.Repeat("a", (24<<10)+1),
 	})
 	require.NoError(t, err)
 	require.Less(t, len(encoded), maxSSHControlMessage)
@@ -267,12 +248,12 @@ func TestHostPAKERejectsOversizedWireValue(t *testing.T) {
 
 	go func() {
 		_ = message.Send(guest, nil, message.Message{
-			Type: message.TypePAKE, Version: pakekey.ProtocolVersion,
-			Bytes: make([]byte, maxPAKEPayload+1), Bytes2: []byte("p256"),
+			Type: message.TypePAKE, Version: hybrid.Version,
+			Bytes: make([]byte, hybrid.MaxEnvelope+1),
 		})
 	}()
 	_, _, err = hostPAKE(host, components)
-	require.ErrorContains(t, err, "PAKE request length")
+	require.ErrorContains(t, err, "envelope too large")
 }
 
 func TestAuthorizationRejectsZeroClientKey(t *testing.T) {

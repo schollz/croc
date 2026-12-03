@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/hybrid"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/pakekey"
 )
@@ -100,17 +101,22 @@ func TestChunkedFileInfoCapabilityNegotiatesThroughPAKE(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			const (
 				room  = "manifest-negotiation-room"
-				curve = "p256"
+				curve = "p384"
 			)
-			initiator, err := pakekey.Init([]byte("manifest password"), 0, curve, pakekey.PurposeTransfer, room)
+			initiator, err := hybrid.New([]byte("manifest password"), 0, curve, pakekey.PurposeTransfer, room)
 			if err != nil {
 				t.Fatal(err)
 			}
+			offer, err := initiator.Offer(tt.features)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer initiator.Close()
 			local, peer := net.Pipe()
 			defer local.Close()
 			defer peer.Close()
 			client := &Client{
-				Options:             Options{IsSender: true, Transport: TransportRelay, RoomName: room},
+				Options:             Options{IsSender: true, Transport: TransportRelay, RoomName: room, Curve: curve},
 				pakePassphrase:      "manifest password",
 				conn:                []*comm.Comm{comm.New(local)},
 				peerChunkedFileInfo: !tt.want,
@@ -125,9 +131,8 @@ func TestChunkedFileInfoCapabilityNegotiatesThroughPAKE(t *testing.T) {
 			}()
 			err = client.processMessagePake(message.Message{
 				Type:     message.TypePAKE,
-				Version:  pakekey.ProtocolVersion,
-				Bytes:    initiator.Bytes(),
-				Bytes2:   []byte(curve),
+				Version:  hybrid.Version,
+				Bytes:    offer,
 				Features: tt.features,
 			}, nil)
 			if err != nil {

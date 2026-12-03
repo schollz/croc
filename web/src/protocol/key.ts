@@ -10,13 +10,13 @@ export function frame(...fields: Uint8Array[]) {
   );
 }
 const version = Uint8Array.of(2, 0, 0, 0, 0, 0, 0, 0);
-export function identities(purpose: string, room: string) {
+export function identities(purpose: string, room: string, protocolVersion = 2) {
   if (!["peer-transfer", "local-ip-probe", "peer-ssh"].includes(purpose))
     throw new Error("Unsupported PAKE purpose");
   if (!room) throw new Error("PAKE room is required");
   const fields = [
-    textEncoder.encode("croc/spake2/participant/v2"),
-    version,
+    textEncoder.encode(`croc/spake2/participant/v${protocolVersion}`),
+    Uint8Array.of(protocolVersion, 0, 0, 0, 0, 0, 0, 0),
     textEncoder.encode(purpose),
     textEncoder.encode(room),
   ];

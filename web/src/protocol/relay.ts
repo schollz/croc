@@ -156,5 +156,18 @@ export async function receiveControl(
   key?: Uint8Array,
   maxSize?: number,
 ) {
-  return decodeMessage(protocolEngine(), await socket.receive(), key, maxSize);
+  try {
+    return await decodeMessage(
+      protocolEngine(),
+      await socket.receive(),
+      key,
+      maxSize,
+    );
+  } catch (error) {
+    if (!key)
+      throw new Error(
+        `Hybrid peer handshake failed; upgrade both croc clients: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    throw error;
+  }
 }

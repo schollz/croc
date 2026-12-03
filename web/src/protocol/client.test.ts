@@ -265,8 +265,8 @@ describe("outgoing file preparation", () => {
 
 describe("peer protocol version", () => {
   it("rejects missing, incompatible and future versions before accepting metadata", () => {
-    for (const version of [undefined, 0, 1, 3, NaN])
+    for (const version of [undefined, 0, 1, 2, 4, NaN])
       expect(() => requirePakeVersion(version)).toThrow();
-    expect(() => requirePakeVersion(2)).not.toThrow();
+    expect(() => requirePakeVersion(3)).not.toThrow();
   });
 });

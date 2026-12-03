@@ -67,7 +67,7 @@ jobs:
         env:
           CROC_E2E_FROZEN_SOURCE: ${{ runner.temp }}/croc-bundles/frozen-ebcdc31b
           CROC_E2E_OLD_BINARY: ${{ runner.temp }}/croc-bundles/bin/old
-        run: npm --prefix web run test:e2e -- --grep 'small-file bundles|frozen bundle compatibility'
+        run: npm --prefix web run test:e2e -- --grep 'small-file bundles|Hybrid rejects frozen version 2'
       - name: Retain compatibility evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -99,7 +99,7 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Test portable path, redaction, and PAKE primitives
-        run: go test ./src/receivefs ./src/redact ./src/pakekey
+        run: go test ./src/receivefs ./src/redact ./src/pakekey ./src/hybrid
 
       - name: Test archive and marked-file regressions
         run: go test ./src/utils -run 'Test(ZipDirectorySymlink|UnzipDirectory|RemoveMarkedFiles|ValidFileName)'
@@ -160,6 +160,9 @@ jobs:
           go test -race ./src/tcp -run '^TestRunWithListener'
           go test -race ./src/croc -run '^TestLocalRelay(Reservation|Startup)'
 
+      - name: Race-test hybrid peer handshake
+        run: go test -race ./src/hybrid
+
       - name: Race-test SSH sharing protocol and lifecycle
         run: |
           go test -race ./src/sshshare
@@ -190,6 +193,11 @@ jobs:
 
       - name: Fuzz portable path normalization
         run: go test ./src/receivefs -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s
+
+      - name: Fuzz hybrid envelope and state transitions
+        run: |
+          go test ./src/hybrid -run '^$' -fuzz '^FuzzEnvelope$' -fuzztime 10s
+          go test ./src/hybrid -run '^$' -fuzz '^FuzzHandshakeState$' -fuzztime 10s
 
       - name: Fuzz manifest collision validation
         run: go test ./src/receivefs -run '^$' -fuzz '^FuzzValidateEntries$' -fuzztime 10s

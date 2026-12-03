@@ -18,7 +18,7 @@ func TestRelayOnlyBuildResolvesStrictTailcatToRelay(t *testing.T) {
 		IsSender:     true,
 		Transport:    TransportDERP,
 		ShowQrCode:   true,
-		Curve:        "p256",
+		Curve:        "p384",
 	})
 	if err != nil {
 		t.Fatalf("create relay-only client: %v", err)

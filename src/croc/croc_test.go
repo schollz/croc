@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/hybrid"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/models"
@@ -263,16 +264,26 @@ func TestLocalIPExchangeRequiresAuthenticatedEncryption(t *testing.T) {
 }
 
 func TestFailedPakeConfirmationDoesNotActivateSecureChannel(t *testing.T) {
-	client := &Client{
-		pakeConfirmationPending: true,
-		pakeKeys: pakekey.Keys{
-			EncryptionKey: make([]byte, 32),
-			ConfirmationB: bytes.Repeat([]byte{0x22}, 32),
-		},
+	a, err := hybrid.New([]byte("password"), 0, "p384", pakekey.PurposeTransfer, "room")
+	if err != nil {
+		t.Fatal(err)
 	}
-	err := client.processMessagePakeConfirm(message.Message{
+	defer a.Close()
+	b, err := hybrid.New([]byte("password"), 1, "p384", pakekey.PurposeTransfer, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	offer, _ := a.Offer(nil)
+	response, _ := b.Exchange(offer, nil, nil)
+	if _, err = a.Exchange(response, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{pakeConfirmationPending: true, hybridHandshake: a}
+
+	err = client.processMessagePakeConfirm(message.Message{
 		Type:    message.TypePAKEConfirm,
-		Version: pakekey.ProtocolVersion,
+		Version: hybrid.Version,
 		Bytes:   bytes.Repeat([]byte{0x23}, 32),
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "confirmation failed") {
@@ -845,7 +856,7 @@ func TestCrocReadme(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 		Transport:     TransportDERP,
@@ -867,7 +878,7 @@ func TestCrocReadme(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -969,7 +980,7 @@ func TestCrocNonASCIIFileName(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 	})
@@ -983,7 +994,7 @@ func TestCrocNonASCIIFileName(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -1098,7 +1109,7 @@ func TestCrocRenameExistingFile(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		GitIgnore:     false,
 	})
 	if err != nil {
@@ -1111,7 +1122,7 @@ func TestCrocRenameExistingFile(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Rename:        true,
 	})
 	if err != nil {
@@ -1166,7 +1177,7 @@ func TestCrocEmptyFolder(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -1183,7 +1194,7 @@ func TestCrocEmptyFolder(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -1239,7 +1250,7 @@ func TestCrocSymlink(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 	})
@@ -1257,7 +1268,7 @@ func TestCrocSymlink(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -1532,7 +1543,7 @@ func TestGetFilesInfoContextReturnsCanceledBeforeWalking(t *testing.T) {
 
 func TestNewCtxCancellationClosesBlockedControlConnection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	client, err := NewCtx(ctx, Options{IsSender: true, SharedSecret: "cancel-blocked-control", Curve: "p256"})
+	client, err := NewCtx(ctx, Options{IsSender: true, SharedSecret: "cancel-blocked-control", Curve: "p384"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1578,7 +1589,7 @@ func TestReceiveCancellationClosesPendingRelayConnection(t *testing.T) {
 		RelayAddress:  listener.Addr().String(),
 		RelayPassword: "pass",
 		DisableLocal:  true,
-		Curve:         "p256",
+		Curve:         "p384",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1845,7 +1856,7 @@ func TestCrocLocal(t *testing.T) {
 		NoPrompt:      true,
 		DisableLocal:  false,
 		OnlyLocal:     true,
-		Curve:         "ed25519",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 	})
@@ -1863,7 +1874,7 @@ func TestCrocLocal(t *testing.T) {
 		Stdout:        true,
 		NoPrompt:      true,
 		DisableLocal:  false,
-		Curve:         "ed25519",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -1913,7 +1924,7 @@ func TestSenderAndReceiverPreferLocalRelayOverExternalRelay(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  false,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 		NoCompress:    true,
@@ -1937,7 +1948,7 @@ func TestSenderAndReceiverPreferLocalRelayOverExternalRelay(t *testing.T) {
 		NoPrompt:      true,
 		DisableLocal:  false,
 		TestFlag:      true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		NoCompress:    true,
 	})
@@ -1999,7 +2010,7 @@ func TestSenderLocalProbeDoesNotCorruptExternalRoute(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  false,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 		NoCompress:    true,
@@ -2019,7 +2030,7 @@ func TestSenderLocalProbeDoesNotCorruptExternalRoute(t *testing.T) {
 		RelayPassword: "pass123",
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		NoCompress:    true,
 	})
@@ -2078,7 +2089,7 @@ func TestCrocError(t *testing.T) {
 		Stdout:        true,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	filesInfo, emptyFolders, totalNumberFolders, errGet := GetFilesInfo([]string{tmpfile.Name()}, false, false, []string{})
@@ -2104,7 +2115,7 @@ func TestReceiverStdoutWithInvalidSecret(t *testing.T) {
 		Stdout:        true, // This is the key flag that triggered the panic
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -2421,7 +2432,7 @@ func runReconnectDropTest(t *testing.T, connIndex int, disableReceiverReconnect 
 		RelayPassword:  "pass123",
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		GitIgnore:      false,
 		NoCompress:     true,
@@ -2445,7 +2456,7 @@ func runReconnectDropTest(t *testing.T, connIndex int, disableReceiverReconnect 
 		RelayPassword:  "pass123",
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		NoCompress:     true,
 		NoMultiplexing: true,
@@ -2580,7 +2591,7 @@ func TestReconnectFallsBackToRememberedRelay(t *testing.T) {
 		RelayPassword:  "pass123",
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		NoMultiplexing: true,
 	})
 	if err != nil {
@@ -2594,7 +2605,7 @@ func TestReconnectFallsBackToRememberedRelay(t *testing.T) {
 		RelayPassword:  "pass123",
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		NoMultiplexing: true,
 	})
 	if err != nil {
@@ -2687,7 +2698,7 @@ func TestBase(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 	})
@@ -2709,7 +2720,7 @@ func TestBase(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -2797,7 +2808,7 @@ func TestCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 		GitIgnore:     false,
 	})
@@ -2819,7 +2830,7 @@ func TestCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -2930,7 +2941,7 @@ func TestAllCtx(t *testing.T) {
 		Stdout:         false,
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		GitIgnore:      false,
 		ThrottleUpload: "512K",
@@ -2953,7 +2964,7 @@ func TestAllCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -3048,7 +3059,7 @@ func TestSendCtx(t *testing.T) {
 		Stdout:         false,
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		GitIgnore:      false,
 		ThrottleUpload: "512K",
@@ -3071,7 +3082,7 @@ func TestSendCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -3168,7 +3179,7 @@ func TestReceiveCtx(t *testing.T) {
 		Stdout:         false,
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		GitIgnore:      false,
 		ThrottleUpload: "512K",
@@ -3191,7 +3202,7 @@ func TestReceiveCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {
@@ -3288,7 +3299,7 @@ func TestRunCtx(t *testing.T) {
 		Stdout:         false,
 		NoPrompt:       true,
 		DisableLocal:   true,
-		Curve:          "siec",
+		Curve:          "p384",
 		Overwrite:      true,
 		GitIgnore:      false,
 		ThrottleUpload: "512K",
@@ -3311,7 +3322,7 @@ func TestRunCtx(t *testing.T) {
 		Stdout:        false,
 		NoPrompt:      true,
 		DisableLocal:  true,
-		Curve:         "siec",
+		Curve:         "p384",
 		Overwrite:     true,
 	})
 	if err != nil {

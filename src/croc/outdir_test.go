@@ -40,7 +40,7 @@ func TestReceiveIntoOutDirWithoutChdir(t *testing.T) {
 			}
 			base := Options{
 				SharedSecret: fmt.Sprintf("outdir-%d", time.Now().UnixNano()), RelayAddress: relay.address, RelayPassword: "pass123",
-				DisableLocal: true, DisableClipboard: true, NoPrompt: true, Curve: "siec",
+				DisableLocal: true, DisableClipboard: true, NoPrompt: true, Curve: "p384",
 			}
 			sendOptions, receiveOptions := base, base
 			sendOptions.IsSender, sendOptions.Transport, sendOptions.RelayPorts = true, TransportRelay, slices.Clone(relay.allPorts)
