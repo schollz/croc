@@ -874,13 +874,23 @@ func TestUsesPublicRelayOnlyForUnmodifiedDefaults(t *testing.T) {
 }
 
 func TestAssignPublicRelayForCode(t *testing.T) {
-	tests := map[string]string{
-		"Word-word-word":    "1.getcroc.com:9009",
-		"poker-hedge-floss": "2.getcroc.com:9009",
-		"acid-acorn-acre":   "3.getcroc.com:9009",
-		"custom-passphrase": "4.getcroc.com:9009",
+	relays := publicrelay.Relays()
+	codes := []string{
+		"Word-word-word",
+		"poker-hedge-floss",
+		"acid-acorn-acre",
+		"custom-passphrase",
 	}
-	for code, address := range tests {
+	// Exercise assignment to every current pool member, including new relays.
+	for index := range relays {
+		code, err := codephrase.GenerateForRelay(index, len(relays))
+		require.NoError(t, err)
+		codes = append(codes, code)
+	}
+	for _, code := range codes {
+		index, err := codephrase.RelayIndex(code, len(relays))
+		require.NoError(t, err)
+		address := relays[index]
 		options := croc.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
 		if err := assignPublicRelayForCode(&options); err != nil {
 			t.Fatalf("assign %q: %v", code, err)

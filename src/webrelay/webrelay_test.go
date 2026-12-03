@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/schollz/croc/v11/src/publicrelay"
 	"github.com/schollz/croc/v11/src/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,13 @@ func startEchoServer(t *testing.T) (host, port string) {
 func TestNormalizeConfigAllowsPublicRelayPortPools(t *testing.T) {
 	config, err := normalizeConfig(Config{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"1.getcroc.com", "2.getcroc.com", "3.getcroc.com", "4.getcroc.com"}, config.RelayHosts)
+	var hosts []string
+	for _, address := range publicrelay.Relays() {
+		host, _, err := net.SplitHostPort(address)
+		require.NoError(t, err)
+		hosts = append(hosts, host)
+	}
+	assert.Equal(t, hosts, config.RelayHosts)
 	assert.Equal(
 		t,
 		[]string{"9009", "9010", "9011", "9012", "9013", "9014", "9015", "9016", "9017"},
