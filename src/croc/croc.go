@@ -363,6 +363,8 @@ type FileInfo struct {
 	TempFile     bool        `json:"tf,omitempty"`
 	IsIgnored    bool        `json:"ig,omitempty"`
 	Prepared     bool        `json:"p,omitempty"`
+	// Streaming marks an unknown-length live stream; Size is not its final size.
+	Streaming bool `json:"st,omitempty"`
 
 	// declined is set on the receiver when the user refuses to overwrite
 	// or resume the file, so nothing was written for it.
