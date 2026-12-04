@@ -543,6 +543,14 @@ These concurrent handshake limits are separate from the source and room join
 rate limits. Fast-admission tokens also use the bounded handshake pool; several
 source IPs can still fill it.
 
+Each relay port keeps at most 128 rooms waiting for a second peer; when the limit is
+reached, the oldest waiting room is dropped to make room for a new one. Room joins
+are also rate limited to 30 per source IP and 30 per room within a sliding
+one-minute window. Use `--max-rooms-open`, `--source-join-limit`,
+`--room-join-limit`, and `--join-limit-window` (or `CROC_MAX_ROOMS_OPEN`,
+`CROC_SOURCE_JOIN_LIMIT`, `CROC_ROOM_JOIN_LIMIT`, and `CROC_JOIN_LIMIT_WINDOW`)
+to adjust these limits. All values must be positive.
+
 To send files using your relay:
 
 ```bash
