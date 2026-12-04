@@ -62,7 +62,7 @@ type Writer struct {
 
 // NewWriter prepares a stream using a fresh random salt. It does no I/O until
 // Write or Close, so peers can construct both ends of an unbuffered net.Pipe.
-// key must be a fresh directional transfer key, never the PAKE password itself.
+// key must be a fresh directional transfer key from DeriveKey.
 func NewWriter(dst io.Writer, key []byte) (*Writer, error) {
 	if len(key) != KeySize {
 		return nil, ErrKeySize
@@ -161,7 +161,7 @@ type Reader struct {
 }
 
 // NewReader prepares to read a stream with the same directional transfer key
-// supplied to NewWriter. It performs no I/O until Read is called.
+// supplied to NewWriter (see DeriveKey). It performs no I/O until Read is called.
 func NewReader(src io.Reader, key []byte) (*Reader, error) {
 	if len(key) != KeySize {
 		return nil, ErrKeySize
