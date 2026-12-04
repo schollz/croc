@@ -51,6 +51,7 @@ import type {
 } from "./types";
 import { maxTextTransferBytes } from "./types";
 import { protocolEngine } from "./engine";
+import { DEFAULT_PAKE_CURVE } from "./key";
 
 const CHUNK_SIZE = 32 * 1024;
 const MAX_DECOMPRESSED_CHUNK_SIZE = CHUNK_SIZE + 8;
@@ -893,7 +894,7 @@ export async function receiveFiles(options: {
     await control.send(HANDSHAKE);
 
     callbacks.onStatus?.("Authenticating code…");
-    const curve = "p256";
+    const curve = DEFAULT_PAKE_CURVE;
     const pake = await engine.pakeInitWithIdentities(
       textEncoder.encode(passphrase),
       0,

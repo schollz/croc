@@ -19,6 +19,7 @@ import (
 	"github.com/schollz/croc/v11/internal/tailcat"
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/tcp"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/term"
@@ -126,7 +127,7 @@ func newJoinClient(ctx context.Context, config ClientConfig, deps clientDeps) (*
 		return nil, errors.New("SSH relay password is required")
 	}
 	if config.Curve == "" {
-		config.Curve = "p256"
+		config.Curve = pakekey.DefaultCurve
 	}
 	if config.Input == nil {
 		config.Input = os.Stdin

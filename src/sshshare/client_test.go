@@ -80,7 +80,8 @@ func TestJoinReconnectsAfterEOFButNotAfterCleanExit(t *testing.T) {
 		},
 	}
 	err := joinWithDeps(t.Context(), config, clientDeps{
-		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, _ string, clientKey key.NodePrivate, transport Transport) (authorization, error) {
+		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, curve string, clientKey key.NodePrivate, transport Transport) (authorization, error) {
+			require.Equal(t, "p384", curve)
 			requests++
 			transports = append(transports, transport)
 			clientKeys = append(clientKeys, clientKey.Public())

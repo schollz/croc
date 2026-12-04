@@ -101,10 +101,24 @@ export class Pake {
     this.u = this.point(ux, uy);
     this.v = this.point(vx, vy);
     if (role === 0) {
-      this.secret = randomBytes(32);
+      this.secret = this.randomSecret();
       this.x = this.multiply(this.u, this.password).add(
         this.multiply(this.group.BASE, this.secret),
       );
+    }
+  }
+  private randomSecret() {
+    // Keep the Edwards adapter's existing 32-byte clamping semantics.
+    if (this.curve === "ed25519") return randomBytes(32);
+    const order = this.group.Fn.ORDER;
+    const bits = order.toString(2).length;
+    const length = Math.ceil(bits / 8);
+    const mask = 0xff >>> (length * 8 - bits);
+    for (;;) {
+      const secret = randomBytes(length);
+      secret[0] &= mask;
+      const scalar = integer(secret);
+      if (scalar > 0n && scalar < order) return secret;
     }
   }
   private point(x: bigint, y: bigint) {
@@ -197,7 +211,7 @@ export class Pake {
     let z: Point;
     if (this.role === 1) {
       this.x = peer;
-      this.secret = randomBytes(32);
+      this.secret = this.randomSecret();
       this.y = this.multiply(this.v, this.password).add(
         this.multiply(this.group.BASE, this.secret),
       );

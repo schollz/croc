@@ -29,6 +29,39 @@ type blockingCLIReader struct {
 	release chan struct{}
 }
 
+func TestCurveDefaultAndOverrides(t *testing.T) {
+	for _, test := range []struct {
+		name, explicit, remembered, want string
+	}{
+		{name: "default", want: "p384"},
+		{name: "explicit", explicit: "p521", want: "p521"},
+		{name: "remembered", remembered: "p256", want: "p256"},
+		{name: "explicit beats remembered", explicit: "p384", remembered: "p256", want: "p384"},
+	} {
+		for _, receive := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/receive=%v", test.name, receive), func(t *testing.T) {
+				app := newApp()
+				app.Action = func(ctx *cli.Context) error {
+					options := croc.Options{Curve: ctx.String("curve")}
+					remembered := croc.Options{Curve: test.remembered}
+					if receive {
+						applyRememberedReceiveOptions(ctx, &options, remembered)
+					} else {
+						applyRememberedSendOptions(ctx, &options, remembered)
+					}
+					require.Equal(t, test.want, options.Curve)
+					return nil
+				}
+				args := []string{"croc"}
+				if test.explicit != "" {
+					args = append(args, "--curve", test.explicit)
+				}
+				require.NoError(t, app.Run(args))
+			})
+		}
+	}
+}
+
 func (r *blockingCLIReader) Read([]byte) (int, error) {
 	select {
 	case <-r.started:

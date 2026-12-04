@@ -1,5 +1,7 @@
 import { bytesEqual, concatBytes, randomBytes, textEncoder } from "./bytes";
 
+export const DEFAULT_PAKE_CURVE = "p384";
+
 export function frame(...fields: Uint8Array[]) {
   return concatBytes(
     ...fields.flatMap((field) => {

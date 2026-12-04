@@ -8,13 +8,14 @@ import {
 } from "./relay";
 import type { CrocMessage, TransferSettings } from "./types";
 import { protocolEngine } from "./engine";
+import { DEFAULT_PAKE_CURVE } from "./key";
 import { SSHWasmClient, type SSHWorkerEvent } from "../wasm/ssh-client";
 
 const PAKE_PROTOCOL_VERSION = 2;
 const SSH_PROTOCOL_VERSION = 2;
 const SSH_RENDEZVOUS_FEATURE = "ssh-rendezvous-v1";
 const PAKE_PURPOSE_SSH = "peer-ssh";
-const PAKE_CURVE = "p256";
+const PAKE_CURVE = DEFAULT_PAKE_CURVE;
 const PAKE_SALT_SIZE = 32;
 const MAX_CONTROL_SIZE = 1 << 20;
 const MAX_PAKE_SIZE = 4 << 10;
