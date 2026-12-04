@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// DefaultCurve is the peer PAKE default; explicit curve choices remain supported.
+	DefaultCurve = "p384"
 	// ProtocolVersion is the fail-closed croc peer PAKE protocol version.
 	ProtocolVersion = 2
 	// SaltSize is the required peer key-schedule salt size.

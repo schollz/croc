@@ -4,17 +4,82 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"go4.org/mem"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tstest/integration"
 	"tailscale.com/types/key"
 	"tailscale.com/wgengine/wgcfg"
 )
+
+// DrainTCP reaches into Tailscale's private netstack and waits on gVisor
+// endpoints. Exercise the runtime boundary when either dependency changes.
+func TestDrainTCPCompatibility(t *testing.T) {
+	dm := integration.RunDERPAndSTUN(t, mkLogger(t, "derpstun"), "127.0.0.1")
+	s := &Server{Region: dm.Regions[1], Logf: mkLogger(t, "server")}
+	t.Cleanup(func() { s.Close() })
+	s.OnTCP = func(port uint16) func(net.Conn) {
+		if port != 80 {
+			return nil
+		}
+		return func(conn net.Conn) {
+			defer conn.Close()
+			// Close second, so the server endpoint does not enter TIME-WAIT.
+			if _, err := io.Copy(io.Discard, conn); err == nil {
+				io.WriteString(conn, "drained")
+			}
+		}
+	}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DrainTCP(t.Context()); err != nil {
+		t.Fatalf("drain empty netstack: %v", err)
+	}
+	c := &Client{Server: s.ConnBlob(), Logf: mkLogger(t, "client")}
+	t.Cleanup(func() { c.Close() })
+	PingForTest(t, s, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := c.DialTCPPort(ctx, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if len(tcpipStackOf(s.lb.ns).RegisteredEndpoints()) == 0 {
+		t.Fatal("live TCP connection missing from server netstack")
+	}
+	canceled, cancelDrain := context.WithCancel(t.Context())
+	cancelDrain()
+	if err := s.DrainTCP(canceled); err != context.Canceled {
+		t.Fatalf("draining a live connection with canceled context: %v", err)
+	}
+	cw, ok := conn.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatalf("%T does not support CloseWrite", conn)
+	}
+	if err := cw.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	response, err := io.ReadAll(conn)
+	if err != nil || string(response) != "drained" {
+		t.Fatalf("response after half-close = %q, %v", response, err)
+	}
+	if err := s.DrainTCP(ctx); err != nil {
+		t.Fatalf("drain closed connection: %v", err)
+	}
+}
 
 func TestConnBlobLegacyEmbeddedRegion(t *testing.T) {
 	// Captured from TestConnBlob/remove_implicit_fields_on_marshal before

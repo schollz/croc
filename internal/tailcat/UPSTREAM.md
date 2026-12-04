@@ -44,7 +44,8 @@ wire protocol.
   Only `AllowedIPs` is populated; the optional preshared key stays zero.
 - `tailcat_test.go`: includes croc's client revocation regression test.
 - `croc_compat_test.go`: verifies historical connection blobs, 64-bit region
-  IDs, numeric JSON display, and peer configuration compatibility.
+  IDs, numeric JSON display, peer configuration compatibility, and TCP draining
+  against the live Tailscale/gVisor netstack.
 
 `SOURCE_HASHES.sha256` records SHA-256 hashes of the exact original upstream
 files before local patches. These hashes retain the snapshot's provenance;
@@ -59,9 +60,25 @@ b35b0c74dd88209210756d72e0c9413b8f53078cdf8c57d7cf3b569336fa6af3  tailcat.go
 ```
 
 Croc uses the stable Tailscale module pinned in `go.mod` instead of Tailcat's
-pre-release Tailscale pseudo-version. Builds require Go 1.27.3 or newer. The
-gVisor dependency remains pinned to the Go-compatible snapshot at
-`v0.0.0-20260926034703-66ed76bcb72f`.
+pre-release Tailscale pseudo-version. The root `go.mod` records the required Go
+version. The gVisor dependency is pinned to the Go-compatible snapshot at
+`v0.0.0-20261204211046-3ace1091dd8c` from its `go` branch.
+
+For Go dependency updates, explicitly select gVisor's `go` branch after a broad
+upgrade. Its default branch uses Bazel and lacks generated files required by
+standard Go builds; `@latest` can select that incompatible source tree.
+
+```bash
+GOWORK=off go get -u -v ./...
+GOWORK=off go get gvisor.dev/gvisor@go
+GOWORK=off go mod tidy
+```
+
+Review the resulting versions to ensure the branch selection did not downgrade
+Tailscale or other dependencies. Check native tests, the focused race tests, and
+release cross-builds before keeping an updated snapshot. Croc's TCP draining
+also depends on Tailscale's private `ipstack` field and gVisor's
+`Stack.RegisteredEndpoints`; build checks alone do not validate that path.
 
 ## Updating
 
