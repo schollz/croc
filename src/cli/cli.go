@@ -793,7 +793,7 @@ func send(c *cli.Context) (err error) {
 
 	var fnames []string
 	stdinIsPipe := false
-	if !c.Bool("ignore-stdin") && os.Stdin != nil {
+	if !crocOptions.IgnoreStdin && os.Stdin != nil {
 		stat, statErr := os.Stdin.Stat()
 		stdinIsPipe = statErr == nil && stat != nil && (stat.Mode()&os.ModeCharDevice) == 0
 	}
