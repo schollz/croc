@@ -593,6 +593,15 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("transport") && remembered.Transport != "" {
 		options.Transport = remembered.Transport
 	}
+	if !c.IsSet("ask") {
+		options.Ask = remembered.Ask
+	}
+	if !c.IsSet("confirm") {
+		options.Confirm = remembered.Confirm
+	}
+	if !c.IsSet("quiet") {
+		options.Quiet = remembered.Quiet
+	}
 	if !c.IsSet("relay") && strings.HasPrefix(remembered.RelayAddress, "non-default:") {
 		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress, "non-default:")
 		options.RelayAddress = strings.TrimSpace(rememberedAddr)
