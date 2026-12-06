@@ -1493,3 +1493,38 @@ func TestApplyRememberedSendOptionsThrottleUpload(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyRememberedSendOptionsNoMultiplexing(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		args       []string
+		remembered croc.Options
+		want       bool
+	}{
+		{"inherits remembered no-multi", []string{"croc", "send"}, croc.Options{NoMultiplexing: true}, true},
+		{"explicit false overrides remembered true", []string{"croc", "send", "--no-multi=false"}, croc.Options{NoMultiplexing: true}, false},
+		{"explicit true overrides remembered false", []string{"croc", "send", "--no-multi"}, croc.Options{}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{NoMultiplexing: ctx.Bool("no-multi")}
+					applyRememberedSendOptions(ctx, &options, test.remembered)
+					if options.NoMultiplexing != test.want {
+						t.Errorf("NoMultiplexing=%v, want %v", options.NoMultiplexing, test.want)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}

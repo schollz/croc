@@ -551,6 +551,9 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("no-local") {
 		options.DisableLocal = remembered.DisableLocal
 	}
+	if !c.IsSet("no-multi") {
+		options.NoMultiplexing = remembered.NoMultiplexing
+	}
 	if !c.IsSet("ports") && len(remembered.RelayPorts) > 0 {
 		options.RelayPorts = remembered.RelayPorts
 	}
