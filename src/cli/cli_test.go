@@ -1303,6 +1303,41 @@ func TestApplyRememberedSendOptionsNoCompressAndZip(t *testing.T) {
 	}
 }
 
+func TestApplyRememberedSendOptionsAskConfirmQuiet(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		args       []string
+		remembered croc.Options
+		want       bool
+	}{
+		{"inherits remembered ask confirm quiet", []string{"croc", "send"}, croc.Options{Ask: true, Confirm: true, Quiet: true}, true},
+		{"explicit false overrides remembered true", []string{"croc", "--ask=false", "--confirm=false", "--quiet=false", "send"}, croc.Options{Ask: true, Confirm: true, Quiet: true}, false},
+		{"explicit true overrides remembered false", []string{"croc", "--ask", "--confirm", "--quiet", "send"}, croc.Options{}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{Ask: ctx.Bool("ask"), Confirm: ctx.Bool("confirm"), Quiet: ctx.Bool("quiet")}
+					applyRememberedSendOptions(ctx, &options, test.remembered)
+					if options.Ask != test.want || options.Confirm != test.want || options.Quiet != test.want {
+						t.Errorf("ask=%v confirm=%v quiet=%v, want %v", options.Ask, options.Confirm, options.Quiet, test.want)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}
+
 func TestApplyRememberedSendOptionsTransport(t *testing.T) {
 	for _, test := range []struct {
 		name       string
