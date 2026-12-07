@@ -39,7 +39,7 @@ func TestTXTLookupUsesProvidedTCPDialer(t *testing.T) {
 			if err := question.Unpack(request); err != nil {
 				return
 			}
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: question.Header.ID, Response: true, RecursionAvailable: true}, Questions: question.Questions,
+			response := dnsmessage.Message{ID: question.Header.ID, Response: true, RecursionAvailable: true, Questions: question.Questions,
 				Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Questions[0].Name, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeTXT, TTL: 60}, Body: &dnsmessage.TXTResource{TXT: []string{"v=croc1;relays=", "relay.example:9009"}}}}}
 			bytes, err := response.Pack()
 			if err != nil {

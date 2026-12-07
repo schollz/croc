@@ -83,7 +83,7 @@ func TestDirectoryTXTUsesSOCKSProxyWithoutLocalDNS(t *testing.T) {
 			done <- net.InvalidAddrError("unexpected DNS question")
 			return
 		}
-		response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true}, Questions: query.Questions,
+		response := dnsmessage.Message{ID: query.ID, Response: true, RecursionAvailable: true, Questions: query.Questions,
 			Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Class: dnsmessage.ClassINET, Type: dnsmessage.TypeTXT, TTL: 60}, Body: &dnsmessage.TXTResource{TXT: []string{"v=croc1;relays=proxy.example:9009"}}}}}
 		bytes, err := response.Pack()
 		if err != nil {
