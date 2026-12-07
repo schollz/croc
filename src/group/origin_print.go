@@ -94,7 +94,7 @@ func (o *Origin) printSummary(r *OriginResult) {
 	members := append([]MemberSummary(nil), r.Members...)
 	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
 	w := tabwriter.NewWriter(o.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "#\tThành viên\tKết quả\tXong lúc (s)\tNhận từ\tĐường\tSố lần thử\tGửi tiếp xong\tGửi tiếp hỏng")
+	fmt.Fprintln(w, "#\tThành viên\tCụm\tKết quả\tXong lúc (s)\tNhận từ\tĐường\tSố lần thử\tGửi tiếp xong\tGửi tiếp hỏng")
 	var banned []string
 	memberFailed := 0
 	for _, m := range members {
@@ -108,8 +108,12 @@ func (o *Origin) printSummary(r *OriginResult) {
 			status += " (bị cấm gửi)"
 			banned = append(banned, fmt.Sprintf("#%d %s", m.ID, m.Name))
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n",
-			m.ID, m.Name, status, elapsed, from, route, m.Attempts, m.Sent, m.SendFailed)
+		cluster := m.Cluster
+		if cluster == "" {
+			cluster = "-"
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n",
+			m.ID, m.Name, cluster, status, elapsed, from, route, m.Attempts, m.Sent, m.SendFailed)
 		memberFailed += m.SendFailed
 	}
 	w.Flush()
@@ -123,4 +127,5 @@ func (o *Origin) printSummary(r *OriginResult) {
 	if len(banned) > 0 {
 		fmt.Fprintf(o.out, "Nguồn bị cấm vì gửi file sai: %s (lượt gửi sai được tính vào cột \"Gửi tiếp hỏng\").\n", strings.Join(banned, ", "))
 	}
+	fmt.Fprintf(o.out, "Cụm: A là cụm của origin. Đường \"lan\" = bên nhận nối thẳng tới bên gửi; \"relay\" = đi qua relay chung.\n")
 }

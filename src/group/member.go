@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -46,11 +47,14 @@ type MemberResult struct {
 // member giữ trạng thái của thành viên trong lúc chạy.
 type member struct {
 	out      io.Writer
+	name     string // tên trong nhóm
 	settings crocSettings
 	ctl      *controlConn
 	welcome  welcomeMsg
 	outDir   string
 	corrupt  bool
+	probe    *probeListener // cổng probe của máy này (nil nếu không mở được)
+	probeKey []byte         // BÍ MẬT: khóa probe nhận từ origin
 
 	// mu bảo vệ các trường bên dưới: vòng đọc tin, goroutine nhận và các
 	// goroutine gửi tiếp cùng dùng chúng.
@@ -114,9 +118,15 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	stopClose := context.AfterFunc(ctx, mem.ctl.close) // Ctrl+C → đóng kênh để vòng đọc thoát
 	defer stopClose()
 
-	// 2. Chào origin (group-hello) và chờ group-welcome.
+	// 2. Mở cổng probe, chào origin (group-hello) và chờ group-welcome.
+	mem.probe, err = startProbeListener()
+	if err != nil {
+		mem.printf("[!] Không mở được cổng probe (%v): máy khác sẽ không nối thẳng tới máy này được.", err)
+	}
+	defer mem.probe.close()
 	err = mem.ctl.send(message.TypeGroupHello, helloMsg{
-		Name: name, ObservedIP: joined.observedIP, RouteIP: mem.ctl.localIP, LANIPs: lanIPs(),
+		Name: name, ObservedIP: mem.ctl.observedIP, RouteIP: mem.ctl.localIP, LANIPs: lanIPs(),
+		ProbePort: mem.probe.port(),
 	})
 	if err != nil {
 		return nil, err
@@ -124,11 +134,14 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	if err := mem.readWelcome(); err != nil {
 		return nil, err
 	}
+	mem.name = name
 	mem.printf("Đã vào nhóm: bạn là thành viên #%d. File: %s (%.1f MiB), SHA-256 %s…",
 		mem.welcome.MemberID, mem.welcome.FileName, float64(mem.welcome.Size)/(1<<20), mem.welcome.SHA256[:16])
 	if given := mem.welcome.Name; given != "" && given != name {
 		mem.printf("[!] Tên %q đã có máy khác trong nhóm dùng; origin gọi máy này là %q.", name, given)
+		mem.name = given
 	}
+	mem.printf("IP card mạng thật: %s; cổng probe %d.", strings.Join(lanIPs(), ", "), mem.probe.port())
 	if mem.welcome.Throttle != "" && mem.welcome.Mode == modeP2P {
 		mem.printf("Origin đặt giới hạn %s/s cho máy này khi gửi tiếp cho người khác.", mem.welcome.Throttle)
 	}
@@ -146,8 +159,9 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	return result, err
 }
 
-// joinWithRetry thử vào nhóm; chưa thấy origin (có thể origin chưa chạy) thì
-// chờ 2 s rồi thử lại, tới khi được hoặc người dùng nhấn Ctrl+C.
+// joinWithRetry thử vào nhóm; chưa thấy origin (có thể origin chưa chạy) hoặc
+// relay đang giới hạn số lần vào room thì chờ rồi thử lại, tới khi được hoặc
+// người dùng nhấn Ctrl+C.
 func joinWithRetry(ctx context.Context, relay, relayPass string, code groupCode, printf func(string, ...any)) (*joinedControl, error) {
 	announced := false
 	for {
@@ -155,20 +169,29 @@ func joinWithRetry(ctx context.Context, relay, relayPass string, code groupCode,
 		if err == nil {
 			return joined, nil
 		}
-		if !errors.Is(err, errNoOrigin) {
+		wait := joinRetryEvery
+		switch {
+		case errors.Is(err, errRelayRateLimited):
+			printf("[!] %v", err)
+			wait = rateLimitBackoff
+		case !errors.Is(err, errNoOrigin):
 			return nil, err
-		}
-		if !announced {
+		case !announced:
 			printf("Chưa thấy origin (có thể origin chưa chạy hoặc sai 2 từ đầu của mã). Vẫn đang thử lại...")
 			announced = true
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(wait):
 		}
 	}
 }
+
+// joinRetryEvery: chưa thấy origin thì chờ chừng này rồi dò lại. Mỗi lần dò là
+// ít nhất một lần vào room trên relay, mà relay giới hạn 30 lần/phút cho mỗi
+// IP (F7), nên không dò quá dày.
+const joinRetryEvery = 5 * time.Second
 
 func (mem *member) readWelcome() error {
 	m, err := mem.ctl.receive(30 * time.Second)
@@ -197,7 +220,22 @@ func (mem *member) readWelcome() error {
 		return err
 	}
 	mem.settings.limiter = limiter
+	// Khóa probe: từ giờ cổng probe của máy này trả lời với memberID của nó.
+	key, err := hex.DecodeString(mem.welcome.ProbeKey)
+	if err != nil || len(key) != 32 {
+		return fmt.Errorf("khóa probe từ origin không hợp lệ")
+	}
+	mem.probeKey = key
+	mem.probe.setIdentity(mem.welcome.MemberID, key)
 	return nil
+}
+
+// answerProbe: origin nhờ máy này thử nối thẳng tới vài máy khác (probe.go).
+func (mem *member) answerProbe(ctx context.Context, p probeMsg) {
+	results := runProbes(ctx, mem.name, p.Targets, mem.probeKey)
+	if err := mem.ctl.send(message.TypeGroupProbeResult, probeResultMsg{ProbeID: p.ProbeID, Results: results}); err != nil {
+		mem.printf("[!] Không báo được kết quả probe cho origin: %v", err)
+	}
 }
 
 // loop đọc tin của origin tới khi nhận group-finished hoặc mất kết nối.
@@ -222,6 +260,13 @@ func (mem *member) loop(ctx context.Context) (*MemberResult, error) {
 			default:
 				mem.reportFailed(a.AssignmentID, reasonCrocError, "vai không hợp lệ: "+a.Role)
 			}
+		case message.TypeGroupProbe:
+			var p probeMsg
+			if err := decode(m, &p); err != nil {
+				mem.printf("[?] group-probe hỏng: %v", err)
+				continue
+			}
+			go mem.answerProbe(ctx, p)
 		case message.TypeGroupCancel:
 			var c cancelMsg
 			if err := decode(m, &c); err == nil {
@@ -418,6 +463,10 @@ func (mem *member) startSend(ctx context.Context, a assignMsg) {
 	go mem.sendAssignment(sendCtx, cancel, a, path)
 }
 
+// memberSendHook: CHỈ DÙNG TRONG TEST (ví dụ giả lập máy rớt mạng đúng lúc
+// đang gửi tiếp). nil khi chạy thật.
+var memberSendHook func(name string)
+
 // sendAssignment chạy croc Send để gửi tiếp file cho người khác. Khi croc đã
 // vào relay thì báo origin (group-ready) kèm cổng local relay, để origin báo
 // bên nhận nối thẳng tới máy này (D8).
@@ -425,6 +474,9 @@ func (mem *member) sendAssignment(ctx context.Context, cancel context.CancelFunc
 	defer cancel()
 	defer mem.clearSending(a.AssignmentID)
 	mem.printf("[↑] Lượt #%d: gửi tiếp cho #%d %s (lần %d)...", a.AssignmentID, a.PeerID, a.PeerName, a.Attempt)
+	if memberSendHook != nil {
+		memberSendHook(mem.name)
+	}
 	started := time.Now()
 	err := runSend(ctx, mem.settings, a.Code, path, func(port string) {
 		if err := mem.ctl.send(message.TypeGroupReady, readyMsg{AssignmentID: a.AssignmentID, LocalRelayPort: port}); err != nil {

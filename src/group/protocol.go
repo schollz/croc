@@ -42,8 +42,8 @@ type helloMsg struct {
 	Name       string   `json:"name"`                 // tên máy
 	ObservedIP string   `json:"observedIP,omitempty"` // IP mà relay nhìn thấy (F8)
 	RouteIP    string   `json:"routeIP,omitempty"`    // IP máy này dùng để tới relay
-	LANIPs     []string `json:"lanIPs,omitempty"`     // mọi IPv4 private của máy
-	ProbePort  int      `json:"probePort,omitempty"`  // GĐ3
+	LANIPs     []string `json:"lanIPs,omitempty"`     // IPv4 của các card mạng thật (netinfo.go)
+	ProbePort  int      `json:"probePort,omitempty"`  // cổng probe của máy này (probe.go)
 }
 
 // welcomeMsg: origin → member. SHA-256 đi thẳng từ origin qua kênh mã hóa,
@@ -61,6 +61,37 @@ type welcomeMsg struct {
 	// gửi tiếp. Mặc định giống origin (--throttle-scope all), để kết quả đo của
 	// các chế độ so sánh được; "" khi --throttle-scope origin.
 	Throttle string `json:"throttle,omitempty"`
+	// ProbeKey: khóa (hex) để ký câu trả lời probe (probe.go). BÍ MẬT: không in
+	// ra, không ghi log; chỉ đi qua kênh điều khiển đã mã hóa.
+	ProbeKey string `json:"probeKey"`
+}
+
+// probeTargetMsg: một máy cần thử nối tới.
+type probeTargetMsg struct {
+	ID   int      `json:"id"` // 0 = origin
+	Name string   `json:"name"`
+	IPs  []string `json:"ips"`
+	Port int      `json:"port"`
+}
+
+// probeMsg: origin → member, "hãy thử nối thẳng tới các máy này".
+type probeMsg struct {
+	ProbeID int              `json:"probeID"`
+	Targets []probeTargetMsg `json:"targets"`
+}
+
+// probeResult: kết quả thử một máy. IP khác rỗng = nối được và đúng máy đó.
+type probeResult struct {
+	ID    int    `json:"id"`
+	IP    string `json:"ip,omitempty"`    // IP của máy đó mà máy này nối tới được
+	RTTMs int64  `json:"rttMs,omitempty"` // thời gian khứ hồi
+	Fail  string `json:"fail,omitempty"`  // lý do khi không nối được
+}
+
+// probeResultMsg: member → origin.
+type probeResultMsg struct {
+	ProbeID int           `json:"probeID"`
+	Results []probeResult `json:"results"`
 }
 
 // assignMsg: origin → member, giao một lượt truyền.

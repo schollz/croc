@@ -6,6 +6,7 @@ package group
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -81,7 +82,8 @@ type MemberSummary struct {
 	// SendFailed: số lượt member này làm nguồn nhưng hỏng (gửi file sai, bên
 	// nhận rớt, quá hạn...). Lý do từng lượt nằm trong các dòng [!] của origin.
 	SendFailed int
-	Banned     bool // bị cấm làm nguồn vì gửi file sai
+	Banned     bool   // bị cấm làm nguồn vì gửi file sai
+	Cluster    string // cụm LAN theo probe: "A" là cụm của origin, rồi "B", "C"...
 	// TransferTime: thời gian của lượt thành công (từ lúc member bắt đầu nhận
 	// tới lúc nhận đủ); WaitTime: phần đầu của nó, trước khi có byte đầu tiên.
 	TransferTime time.Duration
@@ -101,6 +103,12 @@ type memberState struct {
 	lastFailedSource int       // nguồn của lượt thất bại gần nhất (noSource nếu chưa)
 	sourceSince      time.Time // lúc nhận xong, tức lúc trở thành nguồn
 	banned           bool      // đã gửi file sai → không được làm nguồn nữa
+	retryAfter       time.Time // relay đang giới hạn số lần vào room: chưa giao lại trước lúc này
+
+	// Probe lúc vào nhóm: member thử nối tới origin và các member khác. Chưa có
+	// kết quả (và chưa quá probeGiveUp) thì chưa giao lượt nhận cho member này.
+	joinProbeID    int
+	probeWaitUntil time.Time
 
 	elapsed      time.Duration // lúc nhận xong (tính từ lúc nhóm bắt đầu)
 	from         int           // nguồn của lượt thành công
@@ -170,6 +178,15 @@ type Origin struct {
 	sha      string
 	originIP string // IP mà origin dùng để tới relay (biết khi member đầu tiên vào)
 
+	// Probe (probe.go, origin_probe.go).
+	probeKey       []byte               // BÍ MẬT: khóa ký câu trả lời probe, gửi cho member trong welcome
+	probe          *probeListener       // cổng probe của origin (nil nếu không mở được)
+	originIPs      []string             // IP card mạng thật của origin
+	originObserved string               // IP của origin mà relay nhìn thấy (F8)
+	reach          map[probeLink]string // kết quả probe: {X, Y} → IP của Y mà X nối tới được
+	nextProbeID    int
+	shownClusters  string // cụm đã in gần nhất (để chỉ in lại khi thay đổi)
+
 	ctx    context.Context
 	events chan any
 
@@ -179,6 +196,7 @@ type Origin struct {
 	lanFailed    map[[2]int]bool // D8: cặp (nguồn, đích) đã hỏng khi đi thẳng → đi relay
 	nextMemberID int
 	nextAssignID int
+	startReason  string // đã có lệnh bắt đầu (đủ người / nhấn Enter), đang chờ probe xong
 	started      bool
 	startTime    time.Time
 	maxActive    int
@@ -234,8 +252,13 @@ func NewOrigin(cfg OriginConfig) (*Origin, error) {
 	if err != nil {
 		return nil, err
 	}
+	probeKey, err := newProbeKey()
+	if err != nil {
+		return nil, err
+	}
 	return &Origin{
-		cfg: cfg, out: out, code: code, parsed: parsed, limiter: limiter,
+		cfg: cfg, out: out, code: code, parsed: parsed, limiter: limiter, probeKey: probeKey,
+		reach:    map[probeLink]string{},
 		croc:     crocSettings{relay: cfg.RelayAddress, relayPass: cfg.RelayPassword, limiter: limiter},
 		fileName: filepath.Base(cfg.FilePath), size: size, sha: sha,
 		events:      make(chan any, 256),
@@ -257,6 +280,8 @@ func (o *Origin) Run(ctx context.Context) (*OriginResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	o.ctx = ctx
+	o.startOriginProbe()
+	defer o.probe.close()
 	o.printHeader()
 	go o.acceptMembers(ctx)
 
@@ -278,6 +303,7 @@ func (o *Origin) Run(ctx context.Context) (*OriginResult, error) {
 		case <-ticker.C:
 			o.checkDeadlines()
 		}
+		o.maybeStart()
 		if o.started {
 			o.schedule()
 		}
@@ -360,7 +386,13 @@ func (o *Origin) acceptMembers(ctx context.Context) {
 			if r.err != nil {
 				if ctx.Err() == nil {
 					o.emit(evRoomProblem{err: r.err})
-					open(r.n, time.Second)
+					// Relay giới hạn số lần vào room (F7): thử lại dồn dập chỉ tốn
+					// thêm lượt của cả nhóm (giới hạn tính theo IP), nên chờ lâu hơn.
+					delay := time.Second
+					if isRateLimited(r.err) {
+						delay = rateLimitBackoff
+					}
+					open(r.n, delay)
 				}
 				continue
 			}
@@ -393,6 +425,9 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 	if o.originIP == "" {
 		o.originIP = e.ctl.localIP
 	}
+	if o.originObserved == "" {
+		o.originObserved = e.ctl.observedIP
+	}
 	o.nextMemberID++
 	name, clash := o.uniqueName(e.hello.Name)
 	m := &memberState{
@@ -403,7 +438,7 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 	o.order = append(o.order, m.id)
 	err := m.ctl.send(message.TypeGroupWelcome, welcomeMsg{
 		MemberID: m.id, Name: name, FileName: o.fileName, Size: o.size, SHA256: o.sha,
-		Mode: o.cfg.Mode, Throttle: o.memberThrottle(),
+		Mode: o.cfg.Mode, Throttle: o.memberThrottle(), ProbeKey: hex.EncodeToString(o.probeKey),
 	})
 	if err != nil {
 		o.onMemberGone(evMemberGone{memberID: m.id, err: err})
@@ -415,6 +450,7 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 		o.printf("[!] Tên %q trùng với thành viên #%d, nên trong nhóm gọi máy mới là %q. Lần sau hãy chạy join với --name khác.",
 			e.hello.Name, clash.id, name)
 	}
+	o.startProbes(m)
 	if !o.started && o.cfg.Expect > 0 && len(o.members) >= o.cfg.Expect {
 		o.requestStart(fmt.Sprintf("đủ %d thành viên", o.cfg.Expect))
 	}
@@ -475,6 +511,13 @@ func (o *Origin) onMemberMessage(e evMemberMessage) {
 	switch e.msg.Type {
 	case message.TypeGroupHeartbeat:
 		// Không cần làm gì: nhận được tin là đủ biết member còn sống.
+	case message.TypeGroupProbeResult:
+		var result probeResultMsg
+		if err := decode(e.msg, &result); err != nil {
+			o.printf("[?] #%d gửi group-probe-result hỏng: %v", m.id, err)
+			return
+		}
+		o.onProbeResult(m, result)
 	case message.TypeGroupReady:
 		var ready readyMsg
 		if err := decode(e.msg, &ready); err != nil {
@@ -527,6 +570,9 @@ func (o *Origin) onRoomProblem(e evRoomProblem) {
 		o.printf("[!] %v", e.err)
 		return
 	}
+	if isRateLimited(e.err) {
+		e.err = errRelayRateLimited
+	}
 	// Lỗi relay (relay chưa chạy, sai mật khẩu relay...) có thể lặp lại mỗi giây
 	// ở nhiều room; chỉ in tối đa 10 s một lần cho đỡ rối màn hình.
 	if time.Since(o.lastProblemAt) < 10*time.Second {
@@ -540,6 +586,8 @@ func (o *Origin) onRoomProblem(e evRoomProblem) {
 // Bắt đầu và kết thúc
 // ---------------------------------------------------------------------------
 
+// requestStart: đủ người hoặc người gửi nhấn Enter. Nhóm thật sự bắt đầu ở
+// maybeStart, khi các member đã probe xong (để lập lịch biết ai cùng cụm).
 func (o *Origin) requestStart(reason string) {
 	if o.started {
 		return
@@ -548,9 +596,25 @@ func (o *Origin) requestStart(reason string) {
 		o.printf("Chưa có thành viên nào, tiếp tục chờ...")
 		return
 	}
+	o.startReason = reason
+	o.maybeStart()
+}
+
+// maybeStart bắt đầu nhóm nếu đã có lệnh bắt đầu và không member nào còn đang
+// probe (mỗi member chờ tối đa probeGiveUp). Gọi sau mỗi sự kiện và mỗi giây.
+func (o *Origin) maybeStart() {
+	if o.started || o.startReason == "" {
+		return
+	}
+	for _, m := range o.members {
+		if m.online && m.probing() {
+			return
+		}
+	}
 	o.started = true
 	o.startTime = time.Now()
-	o.printf("=== Bắt đầu (%s): chế độ %s, %d thành viên ===", reason, o.cfg.Mode, len(o.members))
+	o.printf("=== Bắt đầu (%s): chế độ %s, %d thành viên ===", o.startReason, o.cfg.Mode, len(o.members))
+	o.printClusters(true)
 }
 
 // allFinished: đã bắt đầu, và không còn ai đang chờ hay đang nhận.
@@ -579,6 +643,7 @@ func (o *Origin) finish() *OriginResult {
 		Total: total, MaxConcurrent: o.maxActive, OriginSent: o.originSent, MemberSent: o.memberSent,
 		OriginFailed: o.originFailed,
 	}
+	clusterOf := o.clusterLabels()
 	for _, id := range o.order {
 		m := o.members[id]
 		from := ""
@@ -588,7 +653,7 @@ func (o *Origin) finish() *OriginResult {
 		result.Members = append(result.Members, MemberSummary{
 			ID: m.id, Name: m.name, Status: m.status, Elapsed: m.elapsed, From: from, Route: m.route,
 			Attempts: m.attempts, Sent: m.sent, SendFailed: m.sendFailed, Banned: m.banned,
-			TransferTime: m.transferTime, WaitTime: m.waitTime,
+			Cluster: clusterOf[m.id], TransferTime: m.transferTime, WaitTime: m.waitTime,
 		})
 	}
 	o.printSummary(result)

@@ -66,7 +66,7 @@ Ngoài ra đã thử CLI thật (file exe đã build, cổng relay 9109–9113, 
    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
    .\scripts\group\firewall.ps1 -ExePath .\croc-nvl.exe
    ```
-   Script mở cho **chương trình** `croc-nvl.exe` (TCP và UDP) và cho cổng TCP 9009–9013. Lý do mở theo chương trình chứ không chỉ theo cổng: local relay của bên gửi có thể dùng cổng 9014 trở lên (F4); trong thử nghiệm 3 bên gửi song song đã lấy các cổng 9009, 9010, 9011, 9012. Gỡ rule khi xong: `.\scripts\group\firewall.ps1 -Remove`.
+   Script mở cho **chương trình** `croc-nvl.exe` (TCP và UDP) và cho cổng TCP 9009–9020 (trước 07/12 là 9009–9013). Lý do mở theo chương trình chứ không chỉ theo cổng: local relay của bên gửi có thể dùng cổng 9014 trở lên (F4); trong thử nghiệm 3 bên gửi song song đã lấy các cổng 9009, 9010, 9011, 9012. Gỡ rule khi xong: `.\scripts\group\firewall.ps1 -Remove`.
 4. **Loại mạng phải là Private.** Script ở bước 3 in ra cột `NetworkCategory`. Nếu là `Public`, chạy (admin, thay tên card theo cột `InterfaceAlias`):
    ```powershell
    Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private

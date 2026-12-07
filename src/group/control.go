@@ -34,7 +34,13 @@ var (
 	errWrongCode = errors.New("mã nhóm không đúng: tìm thấy nhóm nhưng PAKE không khớp (kiểm tra lại 2 từ cuối của mã)")
 	// errWrongMemberCode: phía origin thấy một máy làm PAKE sai mật khẩu.
 	errWrongMemberCode = errors.New("một máy vào room của nhóm nhưng sai mã (PAKE không khớp)")
+	// errRelayRateLimited: relay từ chối vì vượt giới hạn số lần vào room (F7).
+	errRelayRateLimited = errors.New("relay đang giới hạn số lần vào room (mặc định 30 lần/phút cho mỗi IP); sẽ thử lại sau")
 )
+
+// rateLimitBackoff: bị relay giới hạn thì chờ chừng này rồi mới thử lại. Giới
+// hạn tính trong cửa sổ 1 phút, nên thử lại dồn dập chỉ làm chậm thêm.
+const rateLimitBackoff = 15 * time.Second
 
 // relayPing là gói 1 byte mà relay gửi mỗi giây cho người đang chờ MỘT MÌNH
 // trong room (F10). Không phải tin nhắn của nhóm nên phải bỏ qua.
@@ -42,17 +48,18 @@ var relayPing = []byte{1}
 
 // controlConn là kênh điều khiển ĐÃ MÃ HÓA giữa origin và MỘT member.
 type controlConn struct {
-	conn    *comm.Comm
-	key     []byte // khóa phiên lấy từ PAKE; mọi tin sau PAKE đều mã hóa bằng khóa này
-	localIP string // IP phía máy mình của kết nối tới relay (xem routeIP)
+	conn       *comm.Comm
+	key        []byte // khóa phiên lấy từ PAKE; mọi tin sau PAKE đều mã hóa bằng khóa này
+	localIP    string // IP phía máy mình của kết nối tới relay (xem routeIP)
+	observedIP string // IP của máy mình mà relay nhìn thấy (F8)
 
 	// sendMu: nhiều goroutine có thể cùng gửi (ví dụ heartbeat và báo kết quả).
 	// Khóa lại để các khung tin không bị ghi xen vào nhau trên cùng kết nối TCP.
 	sendMu sync.Mutex
 }
 
-func newControlConn(conn *comm.Comm, key []byte) *controlConn {
-	return &controlConn{conn: conn, key: key, localIP: routeIP(conn.Connection())}
+func newControlConn(conn *comm.Comm, key []byte, observed string) *controlConn {
+	return &controlConn{conn: conn, key: key, localIP: routeIP(conn.Connection()), observedIP: hostOf(observed)}
 }
 
 // send mã hóa và gửi một tin. message.Send của croc nén JSON rồi mã hóa bằng khóa.
@@ -228,7 +235,7 @@ func deriveControlKeys(p *pake.Pake, room string, initiator, responder, salt []b
 // member tới và làm PAKE thành công.
 func waitForMember(ctx context.Context, relay, relayPass string, code groupCode, n int) (*controlConn, error) {
 	room := controlRoom(code.roomWords, n)
-	conn, _, _, err := tcp.ConnectToTCPServer(relay, relayPass, room, relayDialTimeout)
+	conn, _, observed, err := tcp.ConnectToTCPServer(relay, relayPass, room, relayDialTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -245,14 +252,13 @@ func waitForMember(ctx context.Context, relay, relayPass string, code groupCode,
 		conn.Close()
 		return nil, err
 	}
-	return newControlConn(conn, key), nil
+	return newControlConn(conn, key, observed), nil
 }
 
 // joinedControl là kết quả khi member đã vào nhóm.
 type joinedControl struct {
-	ctl        *controlConn
-	observedIP string // IP mà relay nhìn thấy (F8)
-	room       int    // số thứ tự room đã vào
+	ctl  *controlConn
+	room int // số thứ tự room đã vào
 }
 
 // joinControl: member thử lần lượt các room ctl-1, ctl-2... của nhóm.
@@ -272,6 +278,9 @@ func joinControl(ctx context.Context, relay, relayPass string, code groupCode) (
 			if isRoomFull(err) {
 				continue
 			}
+			if isRateLimited(err) {
+				return nil, errRelayRateLimited
+			}
 			return nil, fmt.Errorf("không vào được relay %s: %w", relay, err)
 		}
 		stopClose := context.AfterFunc(ctx, conn.Close)
@@ -284,7 +293,7 @@ func joinControl(ctx context.Context, relay, relayPass string, code groupCode) (
 			}
 			return nil, err
 		}
-		return &joinedControl{ctl: newControlConn(conn, key), observedIP: hostOf(observed), room: n}, nil
+		return &joinedControl{ctl: newControlConn(conn, key, observed), room: n}, nil
 	}
 	return nil, errNoOrigin
 }
@@ -294,4 +303,15 @@ func joinControl(ctx context.Context, relay, relayPass string, code groupCode) (
 func isRoomFull(err error) bool {
 	text := err.Error()
 	return strings.Contains(text, "relay admission rejected") || strings.Contains(text, "room full")
+}
+
+// isRateLimited nhận ra lỗi "relay đang giới hạn số lần vào room" (F7): mặc
+// định 30 lần/phút cho mỗi IP nguồn và cho mỗi room (src/tcp/admission.go).
+// Lỗi này có thể đã đi qua croc và redact.Error nên so theo chữ.
+func isRateLimited(err error) bool {
+	return err != nil && isRateLimitedText(err.Error())
+}
+
+func isRateLimitedText(text string) bool {
+	return strings.Contains(text, "rate limited")
 }

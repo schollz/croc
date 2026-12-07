@@ -1,44 +1,80 @@
 package group
 
-import "net"
+import "sort"
 
 // topology là "bản đồ mạng" giữa các máy trong nhóm. Origin dùng nó cho 2 việc:
 //
-//  1. Lập lịch (mục 7, ưu tiên 1): chọn nguồn CÙNG CỤM LAN với người đang chờ.
-//  2. Chọn đường đi của một lượt (D8): nối thẳng tới IP nào của bên gửi.
+//  1. Lập lịch (mục 7, ưu tiên 1): chọn nguồn mà người nhận nối thẳng được.
+//  2. Chọn đường đi của một lượt (D8): bên nhận nối thẳng tới IP nào của bên gửi.
 //
-// Mọi quyết định về mạng nằm sau interface này. GĐ2 dùng subnetTopology (đoán
-// theo dải IP). GĐ3 sẽ thêm một topology dựa trên kết quả probe thật giữa các
-// máy; origin chỉ cần đổi hàm tạo topology, phần lập lịch không phải sửa.
+// Mọi quyết định về mạng nằm sau interface này, phần lập lịch không phải biết
+// probe hay IP là gì.
 type topology interface {
-	// sameCluster: máy a và máy b có cùng cụm LAN (nói chuyện thẳng được) không.
-	sameCluster(a, b int) bool
-	// directIP: IP của máy source mà máy target nên dùng để nối thẳng.
-	// "" nghĩa là không biết, lượt đó phải đi qua relay.
+	// directIP: IP của máy source mà máy target nối thẳng tới được.
+	// "" nghĩa là không nối thẳng được (hoặc chưa biết): lượt đó đi qua relay.
 	directIP(source, target int) string
 }
 
-// subnetTopology đoán cụm LAN theo dải /24 của IP mà mỗi máy dùng để tới relay
-// (routeIP): 192.168.1.12 và 192.168.1.30 cùng cụm, 192.168.1.12 và
-// 192.168.5.7 khác cụm. Đây là phương án dự phòng D9 của brief. Đoán sai cũng
-// không hỏng gì: lượt đi thẳng không nối được sẽ hỏng rồi tự đi relay (D8).
-type subnetTopology struct {
-	ips map[int]string // ID máy (0 = origin) → IP
+// probeLink là một cặp (máy thử, máy được thử).
+type probeLink struct{ from, to int }
+
+// probeTopology: bản đồ mạng từ kết quả probe THẬT (GĐ3). reach[{X, Y}] là IP
+// của Y mà X đã nối tới được và Y trả lời đúng memberID. Không có trong map
+// nghĩa là X không tới được Y, hoặc chưa probe (ví dụ hai máy khác IP công
+// cộng nên không cần probe).
+//
+// Chú ý: kết quả có HƯỚNG. Ví dụ máy ảo chế độ NAT nối ra được máy trong LAN,
+// nhưng máy trong LAN không nối vào được máy ảo đó. Bên NHẬN là bên nối tới
+// local relay của bên GỬI, nên lượt source → target dùng reach[{target, source}].
+type probeTopology struct {
+	reach map[probeLink]string
 }
 
-func (t subnetTopology) sameCluster(a, b int) bool {
-	return sameSubnet24(t.ips[a], t.ips[b])
+func (t probeTopology) directIP(source, target int) string {
+	return t.reach[probeLink{from: target, to: source}]
 }
 
-func (t subnetTopology) directIP(source, _ int) string {
-	return t.ips[source]
-}
-
-// sameSubnet24: hai IPv4 có chung 3 số đầu không.
-func sameSubnet24(a, b string) bool {
-	ipA, ipB := net.ParseIP(a).To4(), net.ParseIP(b).To4()
-	if ipA == nil || ipB == nil {
-		return false
+// clusters chia các máy thành cụm LAN: hai máy cùng cụm nếu ít nhất một bên
+// nối thẳng được tới bên kia (và cứ thế lan ra). Kết quả để HIỂN THỊ và ghi
+// log; lập lịch thì dùng directIP (có hướng). Cụm chứa origin đứng đầu; trong
+// mỗi cụm các ID xếp tăng dần.
+func clusters(ids []int, reach map[probeLink]string) [][]int {
+	parent := map[int]int{}
+	for _, id := range ids {
+		parent[id] = id
 	}
-	return ipA[0] == ipB[0] && ipA[1] == ipB[1] && ipA[2] == ipB[2]
+	var find func(int) int
+	find = func(x int) int {
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	for link, ip := range reach {
+		_, okFrom := parent[link.from]
+		_, okTo := parent[link.to]
+		if ip != "" && okFrom && okTo {
+			parent[find(link.from)] = find(link.to)
+		}
+	}
+	groups := map[int][]int{}
+	for _, id := range ids {
+		root := find(id)
+		groups[root] = append(groups[root], id)
+	}
+	var result [][]int
+	for _, group := range groups {
+		sort.Ints(group)
+		result = append(result, group)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i][0] < result[j][0] })
+	return result
+}
+
+// clusterLabel: tên cụm thứ i: A, B, C...
+func clusterLabel(i int) string {
+	if i < 26 {
+		return string(rune('A' + i))
+	}
+	return "Z+"
 }

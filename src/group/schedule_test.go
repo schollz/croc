@@ -23,8 +23,8 @@ func waitingIDs(ids ...int) []targetInfo {
 	return out
 }
 
-// clusters tạo hàm sameCluster từ bảng ID → tên cụm.
-func clusters(of map[int]string) func(a, b int) bool {
+// sameClusterFrom tạo hàm sameCluster từ bảng ID → tên cụm.
+func sameClusterFrom(of map[int]string) func(a, b int) bool {
 	return func(a, b int) bool { return of[a] != "" && of[a] == of[b] }
 }
 
@@ -76,14 +76,14 @@ func TestPlanTransfers(t *testing.T) {
 			name: "p2p, cùng cụm: chọn nguồn cùng cụm dù là origin",
 			in: planInput{mode: modeP2P, slots: 1, waiting: waitingIDs(3),
 				sources:     []sourceInfo{origin(), memberSource(1, time.Second)},
-				sameCluster: clusters(map[int]string{0: "A", 1: "B", 3: "A"})},
+				sameCluster: sameClusterFrom(map[int]string{0: "A", 1: "B", 3: "A"})},
 			want: []plannedTransfer{{0, 3}},
 		},
 		{
 			name: "p2p, cùng cụm: mỗi người chờ lấy nguồn ở cụm của mình",
 			in: planInput{mode: modeP2P, slots: 1, waiting: waitingIDs(5, 6),
 				sources:     []sourceInfo{origin(), memberSource(1, time.Second), memberSource(2, 2*time.Second)},
-				sameCluster: clusters(map[int]string{0: "A", 1: "A", 2: "B", 5: "B", 6: "A"})},
+				sameCluster: sameClusterFrom(map[int]string{0: "A", 1: "A", 2: "B", 5: "B", 6: "A"})},
 			want: []plannedTransfer{{2, 5}, {1, 6}},
 		},
 		{
@@ -163,18 +163,5 @@ func TestTransferDeadline(t *testing.T) {
 		if got := transferDeadline(100*mib, tc.throttle, tc.concurrency); got != tc.want {
 			t.Errorf("%s: %v, mong đợi %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestSubnetTopology(t *testing.T) {
-	topo := subnetTopology{ips: map[int]string{0: "192.168.1.5", 1: "192.168.1.30", 2: "192.168.5.7", 3: ""}}
-	if !topo.sameCluster(0, 1) {
-		t.Error("192.168.1.5 và 192.168.1.30 phải cùng cụm")
-	}
-	if topo.sameCluster(0, 2) || topo.sameCluster(0, 3) || topo.sameCluster(3, 3) {
-		t.Error("khác dải /24 hoặc không biết IP thì không cùng cụm")
-	}
-	if topo.directIP(2, 0) != "192.168.5.7" || topo.directIP(9, 0) != "" {
-		t.Error("directIP sai")
 	}
 }

@@ -7,10 +7,14 @@
   Tao 3 rule trong nhom "croc-nvl (nhom 3)":
     1. Cho chuong trinh croc-nvl.exe nhan ket noi TCP vao (moi cong):
        local relay cua ben gui dung 9009 tro len, co the 9014+ (F4),
-       va cong probe cua croc group.
+       va cong probe cua croc group (cong ngau nhien, GD3).
     2. Cho chuong trinh croc-nvl.exe nhan UDP vao (multicast tim nhau trong LAN).
-    3. Mo cong TCP 9009-9013 (cho laptop chay `croc relay`).
+    3. Mo cong TCP 9009-9020 (laptop chay `croc relay` chiem 9009-9013; local
+       relay cua origin/member tren cung may do nhay len 9014+).
   Cuoi cung in loai mang (Public/Private) cua cac card mang.
+  Neu mang la Public va Windows bat "Block all incoming connections" thi
+  rule Allow bi bo qua: doi mang sang Private
+  (Settings > Network > Wi-Fi > Network profile type > Private).
 
 .EXAMPLE
   .\scripts\group\firewall.ps1 -ExePath .\croc-nvl.exe
@@ -43,8 +47,8 @@ New-NetFirewallRule -DisplayName "croc-nvl: chuong trinh (TCP vao)" -Group $rule
     -Direction Inbound -Program $exe -Protocol TCP -Action Allow -Profile Any | Out-Null
 New-NetFirewallRule -DisplayName "croc-nvl: chuong trinh (UDP vao, multicast)" -Group $ruleGroup `
     -Direction Inbound -Program $exe -Protocol UDP -Action Allow -Profile Any | Out-Null
-New-NetFirewallRule -DisplayName "croc-nvl: relay TCP 9009-9013" -Group $ruleGroup `
-    -Direction Inbound -Protocol TCP -LocalPort 9009-9013 -Action Allow -Profile Any | Out-Null
+New-NetFirewallRule -DisplayName "croc-nvl: relay TCP 9009-9020" -Group $ruleGroup `
+    -Direction Inbound -Protocol TCP -LocalPort 9009-9020 -Action Allow -Profile Any | Out-Null
 
 Write-Host "Da tao rule cho $exe :" -ForegroundColor Green
 Get-NetFirewallRule -Group $ruleGroup | Format-Table DisplayName, Enabled, Profile, Action -AutoSize

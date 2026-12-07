@@ -38,11 +38,13 @@ type targetInfo struct {
 // planInput là mọi thứ hàm lập lịch cần biết. Không có gì về mạng hay croc ở
 // đây, nên hàm lập lịch test được dễ dàng (schedule_test.go).
 type planInput struct {
-	mode        string
-	slots       int          // p2p: mỗi nguồn gửi cùng lúc tối đa chừng này lượt
-	waiting     []targetInfo // member đang chờ, theo thứ tự tham gia
-	sources     []sourceInfo
-	sameCluster func(a, b int) bool
+	mode    string
+	slots   int          // p2p: mỗi nguồn gửi cùng lúc tối đa chừng này lượt
+	waiting []targetInfo // member đang chờ, theo thứ tự tham gia
+	sources []sourceInfo
+	// sameCluster(nguồn, người nhận): người nhận nối thẳng được tới nguồn
+	// (theo probe). nil = không biết gì về mạng.
+	sameCluster func(source, target int) bool
 }
 
 // plannedTransfer: một lượt nên bắt đầu ngay: nguồn source gửi cho target.

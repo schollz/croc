@@ -5,15 +5,19 @@
 //   - member (thành viên, `croc group join`): nhận file. Từ GĐ2, member nhận
 //     xong còn gửi tiếp cho người khác.
 //
-// Hai loại kết nối:
+// Ba loại kết nối:
 //
 //  1. Kênh điều khiển (control.go). Mỗi member có một kênh riêng tới origin,
 //     đi qua một room trên relay. Hai bên làm PAKE (purpose "group-control")
 //     bằng 2 từ cuối của mã nhóm, sau đó mọi tin nhắn đều được mã hóa. Trên
-//     kênh này chỉ có tin nhỏ: hello, welcome, assign, ready, done...
-//  2. Phiên croc (crocrun.go). Mỗi lượt truyền file là một phiên croc chuẩn
-//     giữa 2 máy, với một code croc ngẫu nhiên riêng (codes.go). Trong LAN,
-//     bên nhận nối thẳng tới local relay của bên gửi (quyết định D8).
+//     kênh này chỉ có tin nhỏ: hello, welcome, probe, assign, ready, done...
+//  2. Probe (probe.go, GĐ3). Kết nối TCP ngắn giữa các máy để biết ai nối
+//     thẳng được tới ai (cùng cụm LAN). Bên trả lời phải chứng minh đúng
+//     memberID bằng HMAC với khóa probe của nhóm.
+//  3. Phiên croc (crocrun.go). Mỗi lượt truyền file là một phiên croc chuẩn
+//     giữa 2 máy, với một code croc ngẫu nhiên riêng (codes.go). Nếu probe cho
+//     thấy bên nhận nối được tới bên gửi, bên nhận nối thẳng tới local relay
+//     của bên gửi (quyết định D8); nếu không thì đi qua relay chung.
 //
 // Một lượt truyền (assignment) diễn ra theo thứ tự:
 //

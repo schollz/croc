@@ -49,8 +49,8 @@ func TestControlJoinAndExchange(t *testing.T) {
 	if first.room == second.room {
 		t.Fatalf("hai member cùng vào room %d", first.room)
 	}
-	if first.observedIP != "127.0.0.1" {
-		t.Errorf("IP relay nhìn thấy = %q, mong đợi 127.0.0.1 (F8)", first.observedIP)
+	if first.ctl.observedIP != "127.0.0.1" {
+		t.Errorf("IP relay nhìn thấy = %q, mong đợi 127.0.0.1 (F8)", first.ctl.observedIP)
 	}
 
 	// Mỗi member gửi hello (đã mã hóa); origin đọc cả hai kênh, tìm kênh theo tên.

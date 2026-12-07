@@ -3,6 +3,7 @@ package group
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -30,14 +31,19 @@ type testGroupOptions struct {
 	// corruptFirst: member thứ nhất vào nhóm trước những người khác và GIAN LẬN
 	// khi gửi tiếp (sửa 1 byte), giống bài demo ở mục 10 của brief.
 	corruptFirst bool
-	out          io.Writer // nil: origin in vào buffer (in ra khi lỗi), member bỏ đi
+	// dropFirstSender: member đầu tiên bắt đầu gửi tiếp sẽ "rớt mạng" (dừng hẳn)
+	// sau 700 ms, giữa lúc đang gửi.
+	dropFirstSender bool
+	out             io.Writer // nil: origin in vào buffer (in ra khi lỗi), member bỏ đi
 }
 
 type testGroupRun struct {
-	origin  *OriginResult
-	outDirs []string
-	sha     string
-	screen  string // màn hình của origin (khi opts.out == nil)
+	origin   *OriginResult
+	outDirs  []string
+	sha      string
+	screen   string // màn hình của origin (khi opts.out == nil)
+	probeKey string // khóa probe (hex), để test kiểm tra không lộ ra màn hình
+	dropped  string // tên member đã bị cho rớt mạng (dropFirstSender)
 }
 
 // runTestGroup chạy relay + origin + các member, chờ cả nhóm xong.
@@ -75,9 +81,36 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 		result, err := origin.Run(ctx)
 		originDone <- originResult{result, err}
 	}()
+	// Như ngoài đời: member chỉ chạy sau khi origin đã in mã nhóm, tức là origin
+	// đã kịp mở các room chờ. Không chờ thì member có thể vào room trống trước
+	// origin và phải dò lại sau joinRetryEvery (5 s), làm test chậm.
+	time.Sleep(300 * time.Millisecond)
 
+	// Mỗi member có context riêng để test có thể cho một máy "rớt mạng".
+	var dropMu sync.Mutex
+	stopMember := map[string]context.CancelFunc{}
+	dropped := ""
+	if opts.dropFirstSender {
+		memberSendHook = func(name string) {
+			dropMu.Lock()
+			defer dropMu.Unlock()
+			if dropped != "" {
+				return
+			}
+			if stop := stopMember[name]; stop != nil {
+				dropped = name
+				time.AfterFunc(700*time.Millisecond, stop)
+			}
+		}
+		t.Cleanup(func() { memberSendHook = nil })
+	}
+
+	type memberDone struct {
+		name string
+		err  error
+	}
 	outDirs := make([]string, opts.members)
-	memberErrs := make(chan error, opts.members)
+	memberErrs := make(chan memberDone, opts.members)
 	for i := range opts.members {
 		outDirs[i] = t.TempDir()
 		cheater := opts.corruptFirst && i == 0
@@ -85,13 +118,18 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 		if i < len(opts.names) {
 			name = opts.names[i]
 		}
+		memberCtx, stop := context.WithCancel(ctx)
+		dropMu.Lock()
+		stopMember[name] = stop
+		dropMu.Unlock()
 		go func() {
-			_, err := RunMember(ctx, MemberConfig{
+			defer stop()
+			_, err := RunMember(memberCtx, MemberConfig{
 				RelayAddress: relay, RelayPassword: opts.relayPass, Code: origin.Code(),
 				OutDir: outDirs[i], Name: name, Out: memberOut,
 				CorruptForward: cheater,
 			})
-			memberErrs <- err
+			memberErrs <- memberDone{name, err}
 		}()
 		if cheater {
 			// Cho máy gian lận vào nhóm trước hẳn, để nó là người nhận đầu tiên
@@ -105,12 +143,19 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 		t.Fatalf("origin lỗi: %v\n--- màn hình origin ---\n%s", got.err, originBuffer.String())
 	}
 	for range opts.members {
-		if err := <-memberErrs; err != nil {
-			t.Fatalf("member lỗi: %v\n--- màn hình origin ---\n%s", err, originBuffer.String())
+		done := <-memberErrs
+		dropMu.Lock()
+		wasDropped := done.name == dropped
+		dropMu.Unlock()
+		if done.err != nil && !wasDropped {
+			t.Fatalf("member %s lỗi: %v\n--- màn hình origin ---\n%s", done.name, done.err, originBuffer.String())
 		}
 	}
 	t.Logf("--- màn hình origin ---\n%s", originBuffer.String())
-	return testGroupRun{origin: got.result, outDirs: outDirs, sha: sha, screen: originBuffer.String()}
+	return testGroupRun{
+		origin: got.result, outDirs: outDirs, sha: sha, screen: originBuffer.String(),
+		probeKey: hex.EncodeToString(origin.probeKey), dropped: dropped,
+	}
 }
 
 // checkAllReceived: mọi member đều "done" và file trên đĩa đúng SHA-256.
@@ -312,6 +357,90 @@ func TestGroupThrottleScope(t *testing.T) {
 	}
 }
 
+// TestGroupTwoClusters giả lập trên MỘT máy hai mạng LAN khác nhau:
+//
+//	cụm A: origin, may-a1, may-a2       cụm B: may-b1, may-b2
+//
+// Probe giữa hai cụm bị chặn (hook probeBlocked, giống client isolation hay
+// hai wifi khác nhau). Mong đợi:
+//   - origin chia đúng 2 cụm;
+//   - lượt trong cùng cụm đi "lan", lượt khác cụm đi "relay" NGAY LẦN ĐẦU (không
+//     tốn một lần thử đi thẳng rồi hỏng như cách đoán /24 của GĐ2);
+//   - cụm B có ít nhất một lượt khác cụm (lúc đầu B chưa có nguồn nào).
+//
+// Chạy riêng để xem màn hình origin: go test -run TestGroupTwoClusters -v ./src/group
+func TestGroupTwoClusters(t *testing.T) {
+	clusterOfName := func(name string) string {
+		switch {
+		case name == "origin":
+			return "A"
+		case strings.Contains(name, "may-a"):
+			return "A"
+		default:
+			return "B"
+		}
+	}
+	probeBlocked = func(from, to string) bool { return clusterOfName(from) != clusterOfName(to) }
+	t.Cleanup(func() { probeBlocked = nil })
+
+	run := runTestGroup(t, testGroupOptions{
+		relayPass: testRelayPass, mode: modeP2P, slots: 1, members: 4,
+		names: []string{"may-a1", "may-a2", "may-b1", "may-b2"},
+	})
+	checkAllReceived(t, run)
+	crossCluster := 0
+	for _, m := range run.origin.Members {
+		if m.Cluster != clusterOfName(m.Name) {
+			t.Errorf("#%d %s: cụm %q, mong đợi %q", m.ID, m.Name, m.Cluster, clusterOfName(m.Name))
+		}
+		same := clusterOfName(m.From) == clusterOfName(m.Name)
+		wantRoute := map[bool]string{true: routeLAN, false: routeRelay}[same]
+		if m.Route != wantRoute || m.Attempts != 1 {
+			t.Errorf("#%d %s nhận từ %s: đường %s, %d lần thử; mong đợi %s, 1 lần", m.ID, m.Name, m.From, m.Route, m.Attempts, wantRoute)
+		}
+		if !same {
+			crossCluster++
+		}
+	}
+	if crossCluster == 0 {
+		t.Error("cụm B phải có ít nhất một lượt nhận từ cụm A qua relay")
+	}
+	for _, want := range []string{"Cụm LAN (theo probe): A = origin", "vì probe cho thấy không nối thẳng được"} {
+		if !strings.Contains(run.screen, want) {
+			t.Errorf("màn hình origin thiếu %q", want)
+		}
+	}
+}
+
+// TestGroupSourceDropsWhileForwarding: một member đang gửi tiếp thì rớt mạng
+// (dừng hẳn). Origin phải phát hiện, hủy lượt đó, và giao lại người nhận cho
+// nguồn khác; cả nhóm vẫn xong. (Mục 7: "thành viên rớt thì hủy các lượt liên quan".)
+func TestGroupSourceDropsWhileForwarding(t *testing.T) {
+	run := runTestGroup(t, testGroupOptions{
+		relayPass: testRelayPass, mode: modeP2P, slots: 1, members: 3,
+		fileSize: 2 << 20, throttle: "512k", dropFirstSender: true,
+	})
+	if run.dropped == "" {
+		t.Fatal("không member nào được giao gửi tiếp, test chưa thử được trường hợp rớt mạng")
+	}
+	checkAllReceived(t, run) // máy rớt đã nhận đủ trước khi rớt, nên cũng "done"
+	retried := false
+	for _, m := range run.origin.Members {
+		if strings.HasSuffix(m.From, " "+run.dropped) {
+			t.Errorf("#%d %s nhận từ máy đã rớt %s", m.ID, m.Name, run.dropped)
+		}
+		if m.Attempts >= 2 {
+			retried = true
+		}
+	}
+	if !retried {
+		t.Error("người đang nhận từ máy rớt phải được giao lại (Số lần thử ≥ 2)")
+	}
+	if !strings.Contains(run.screen, "mất kết nối") || !strings.Contains(run.screen, "offline") {
+		t.Errorf("origin phải báo máy rớt và lượt hỏng vì offline:\n%s", run.screen)
+	}
+}
+
 // TestGroupDuplicateNames: 3 member cùng --name. Origin phải cảnh báo và đặt
 // tên khác nhau (may-x, may-x-2, may-x-3) để bảng cuối và log không lẫn máy.
 func TestGroupDuplicateNames(t *testing.T) {
@@ -395,7 +524,7 @@ func TestGroupNoSecretsOnScreen(t *testing.T) {
 		t.Fatalf("tiến trình con lỗi: %v / %v\n%s", runErr, readErr, output)
 	}
 	secrets := strings.Fields(string(data))
-	if len(secrets) < 3 { // ít nhất 2 code croc + mật khẩu relay
+	if len(secrets) < 4 { // ít nhất 2 code croc + mật khẩu relay + khóa probe
 		t.Fatalf("tiến trình con chỉ ghi %d bí mật", len(secrets))
 	}
 	if !bytes.Contains(output, []byte("Mã nhóm:")) {
@@ -407,7 +536,7 @@ func TestGroupNoSecretsOnScreen(t *testing.T) {
 			leaked++
 		}
 	}
-	t.Logf("số bí mật (code croc từng lượt + mật khẩu relay) xuất hiện trên màn hình: %d/%d", leaked, len(secrets))
+	t.Logf("số bí mật (code croc từng lượt + mật khẩu relay + khóa probe) xuất hiện trên màn hình: %d/%d", leaked, len(secrets))
 	if leaked > 0 {
 		t.Errorf("lộ %d bí mật ra màn hình", leaked)
 	}
@@ -435,7 +564,7 @@ func groupSecretsChild(t *testing.T) {
 	}
 
 	mu.Lock()
-	secrets := append(append([]string{}, codes...), relayPass)
+	secrets := append(append([]string{}, codes...), relayPass, run.probeKey)
 	mu.Unlock()
 	if err := os.WriteFile(os.Getenv("GROUP_SECRETS_FILE"), []byte(strings.Join(secrets, "\n")), 0o600); err != nil {
 		t.Fatal(err)

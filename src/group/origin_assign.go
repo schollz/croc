@@ -28,22 +28,26 @@ import (
 // Là biến để test có thể giả lập trường hợp không nối thẳng được.
 var senderLANAddress = func(ip, port string) string { return net.JoinHostPort(ip, port) }
 
-// topology trả về "bản đồ mạng" hiện tại của nhóm (xem topology.go).
-// GĐ2: đoán theo dải /24 của routeIP. GĐ3: chỉ cần đổi ở đây sang topology từ probe.
+// topology trả về "bản đồ mạng" hiện tại của nhóm: kết quả probe thật (GĐ3,
+// xem topology.go và origin_probe.go). GĐ2 dùng cách đoán theo dải /24.
 func (o *Origin) topology() topology {
-	ips := map[int]string{originID: o.originIP}
-	for id, m := range o.members {
-		ips[id] = m.hello.RouteIP
-	}
-	return subnetTopology{ips: ips}
+	return probeTopology{reach: o.reach}
 }
 
 // schedule tìm các lượt có thể bắt đầu ngay (schedule.go) rồi bắt đầu chúng.
 func (o *Origin) schedule() {
-	in := planInput{mode: o.cfg.Mode, slots: o.cfg.Slots, sameCluster: o.topology().sameCluster}
+	topo := o.topology()
+	in := planInput{
+		mode: o.cfg.Mode, slots: o.cfg.Slots,
+		// "Cùng cụm" theo hướng cần dùng: người nhận nối thẳng được tới nguồn.
+		sameCluster: func(source, target int) bool { return topo.directIP(source, target) != "" },
+	}
+	now := time.Now()
 	for _, id := range o.order {
 		m := o.members[id]
-		if m.online && m.status == statusWaiting {
+		// Chưa giao cho member còn đang probe (chưa biết nó nối được tới ai), hoặc
+		// đang phải chờ vì relay giới hạn số lần vào room.
+		if m.online && m.status == statusWaiting && !m.probing() && !now.Before(m.retryAfter) {
 			in.waiting = append(in.waiting, targetInfo{id: m.id, lastFailed: m.lastFailedSource})
 		}
 	}
@@ -155,18 +159,23 @@ func (o *Origin) onSenderReady(a *assignment, port string) {
 		return
 	}
 	where := "qua relay chung"
-	if route == routeLAN {
+	switch {
+	case route == routeLAN:
 		where = "đi thẳng LAN, bên nhận nối tới " + senderAddr
+	case o.topology().directIP(a.source, a.target) == "":
+		where += ", vì probe cho thấy không nối thẳng được"
+	case o.lanFailed[[2]int{a.source, a.target}]:
+		where += ", vì lần trước đi thẳng bị hỏng"
 	}
 	o.printf("[→] Lượt #%d: %s → #%d %s (lần %d, %s)", a.id, o.sourceName(a.source), t.id, t.name, a.attempt, where)
 }
 
 // routeFor quyết định đường đi của một lượt source → target (D8):
+//   - probe cho thấy target KHÔNG nối thẳng được tới source (hoặc không probe vì
+//     khác IP công cộng) → relay ngay từ lần đầu;
 //   - cặp này đã từng hỏng khi đi thẳng → relay;
-//   - không biết IP của nguồn, hoặc nguồn không có local relay (port rỗng) → relay;
-//   - còn lại → lan: bên nhận nối thẳng tới "IP nguồn:port".
-//
-// GĐ3 sẽ thêm điều kiện "probe cho thấy target nối được tới source" ở đây.
+//   - nguồn không có local relay (port rỗng) → relay;
+//   - còn lại → lan: bên nhận nối thẳng tới "IP nguồn mà probe đã tới được:port".
 func (o *Origin) routeFor(source, target int, port string) (route, senderAddr string) {
 	ip := o.topology().directIP(source, target)
 	if o.lanFailed[[2]int{source, target}] || ip == "" || port == "" {
@@ -278,6 +287,12 @@ func (o *Origin) failAssignment(a *assignment, reason, detail string) {
 	case t.attempts >= maxAttempts:
 		t.status = statusFailed
 		o.printf("[✗] #%d %s thất bại %d lần, bỏ qua thành viên này.", t.id, t.name, t.attempts)
+	case isRateLimitedText(detail):
+		// Giao lại ngay thì relay lại từ chối và 5 lần thử bị đốt hết trong vài giây.
+		t.status = statusWaiting
+		t.retryAfter = time.Now().Add(rateLimitBackoff)
+		o.printf("    Relay đang giới hạn số lần vào room (F7). #%d %s chờ %.0f s rồi giao lại.",
+			t.id, t.name, rateLimitBackoff.Seconds())
 	default:
 		t.status = statusWaiting
 		o.printf("    #%d %s quay lại hàng chờ, sẽ giao lại.", t.id, t.name)
