@@ -18,6 +18,7 @@ func TestRelaysReturnsProtocolOrderAndCopy(t *testing.T) {
 		"3.getcroc.com:9009",
 		"4.getcroc.com:9009",
 		"croc.fyrastack.com:9009",
+		"relay.crocapp.dev:9009",
 	}, got)
 	got[0] = "changed"
 	assert.Equal(t, "1.getcroc.com:9009", Relays()[0])

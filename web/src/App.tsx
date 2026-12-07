@@ -267,6 +267,8 @@ const defaultSettings: TransferSettings = {
       "2.getcroc.com:9009",
       "3.getcroc.com:9009",
       "4.getcroc.com:9009",
+      "croc.fyrastack.com:9009",
+      "relay.crocapp.dev:9009",
     ],
   relayPassword:
     runtimeSettings.relayPassword ||

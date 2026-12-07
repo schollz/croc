@@ -2,8 +2,8 @@ name: Relay health check
 
 on:
   schedule:
-    # Monday at 17:23 UTC; avoid the busy start of the hour.
-    - cron: '23 17 * * 1'
+    # Daily at 17:23 UTC; avoid the busy start of the hour.
+    - cron: '23 17 * * *'
   workflow_dispatch:
 
 permissions:
