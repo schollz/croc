@@ -2605,3 +2605,121 @@ for (const direction of ["CLI → Web", "Web → CLI"]) {
     });
   }
 }
+
+// Run explicitly with CROC_E2E_ADVERSARIAL=1. The test-only loopback proxy
+// intercepts actual framed control traffic after real relay admission.
+test.describe("Adversarial relay", () => {
+  const faultURL = process.env.CROC_E2E_FAULT_URL;
+  test.skip(!faultURL, "Set CROC_E2E_ADVERSARIAL=1 for real relay faults");
+  const faults = [
+    ["none", ""],
+    ["payload", "pake:1"], ["payload", "pake:2"], ["payload", "pake:3"],
+    ["nonce", "pake:2"], ["suite", "pake:1"],
+    ["features", "pake:1"], ["features", "pake:2"], ["features", "offer"],
+    ["payload", "confirm:1"], ["payload", "confirm:2"],
+    ["duplicate", "pake:1"], ["duplicate", "pake:2"], ["duplicate", "pake:3"],
+    ["replay", "pake:1"], ["replay", "pake:2"], ["replay", "pake:3"],
+    ["reorder", "pake:3"],
+    ["drop", "pake:1"], ["drop", "pake:2"], ["drop", "pake:3"],
+    ["drop", "confirm:1"], ["drop", "confirm:2"],
+  ] as const;
+  for (const direction of ["CLI → Web", "Web → CLI", "Web → Web"]) {
+    for (const [kind, target] of faults) {
+      test(`${direction} ${kind} ${target}`, async ({ browser, page, request }, info) => {
+        const fixtures = await createFixtures(info),
+          destination = info.outputPath("fault-received"),
+          config = info.outputPath("fault-config");
+        await fs.mkdir(destination, { recursive: true });
+        await fs.mkdir(config, { recursive: true });
+        const api = async (path: string, data?: unknown) => {
+          const response = await request.post(`${faultURL}${path}`, { data });
+          expect(response.ok()).toBe(true);
+        };
+        await api("/close");
+        await api("/arm", { kind, target });
+        let cli: RunningCroc | undefined;
+        let secondContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+        let verifySecond: (() => Promise<void>) | undefined;
+        let send: Locator | undefined, receive: Locator | undefined, receivePage = page;
+        const downloads: Download[] = [];
+        const options = [...commonCLIArgs(), "--debug", "--no-update-check"];
+        const events = async () => (await request.get(`${faultURL}/events`)).json();
+        try {
+          await configurePage(page);
+          if (direction === "CLI → Web") {
+            receive = await connectWebReceiver(page, "fault-room-private-password");
+            cli = runCroc([...options, "send", "--no-local", ...fixtures.paths], "fault-room-private-password", config);
+          } else {
+            send = await prepareWebSender(page, fixtures);
+            await send.getByRole("button", { name: "Send 3 files" }).click();
+            const secret = await readGeneratedSecret(send);
+            if (direction === "Web → CLI")
+              cli = runCroc([...options, "--out", destination], secret, config);
+            else {
+              secondContext = await browser.newContext({ acceptDownloads: true });
+              verifySecond = await disableWasm(secondContext);
+              receivePage = await secondContext.newPage();
+              await configurePage(receivePage);
+              receive = await connectWebReceiver(receivePage, secret);
+            }
+          }
+          void cli?.done.catch(() => undefined);
+          receivePage.on("download", (d) => downloads.push(d));
+          if (kind === "none") {
+            if (receive) await expectDownloads(await acceptAsDownloads(receivePage, receive), fixtures);
+            else {
+              await expect(send!).toContainText("All files arrived safely");
+              await expectDirectory(destination, fixtures);
+            }
+            await cli?.done;
+            const observed = await events();
+            expect(observed.frames).toEqual(expect.arrayContaining(["pake:1", "pake:2", "pake:3", "confirm:1", "confirm:2"]));
+            expect(observed.afterPQVersions.every((v: number) => v === 3)).toBe(true);
+            await api("/cache"); // Only a byte-verified successful session can supply replay frames.
+          } else {
+            await expect.poll(async () => (await events()).hit).toBe(true);
+            if (kind === "drop") {
+              // A dropped frame keeps the real connection open. Verify the
+              // metadata gate while stalled, then exercise explicit cancellation.
+              const start = Date.now();
+              await expect.poll(async () => {
+                if (receive) expect(await receive.locator(".offer").count()).toBe(0);
+                expect(await fs.readdir(destination)).toEqual([]);
+                expect(downloads).toHaveLength(0);
+                return Date.now() - start;
+              }).toBeGreaterThan(300);
+              const cancel = receive
+                ? receive.getByRole("button", { name: "Cancel receive" })
+                : send!.getByRole("button", { name: "Cancel transfer" });
+              // Dropping flight 3 can already trigger rejection when the
+              // following confirmation arrives before that flight.
+              if (await cancel.isVisible()) await cancel.click();
+            }
+            if (cli) await expect(cli.done).rejects.toThrow();
+            if (receive) {
+              await expect(receive.getByRole("button", { name: "Cancel receive" })).toHaveCount(0);
+              await expect(receive.locator(".offer")).toHaveCount(0);
+            }
+            if (send) await expect(send.getByRole("button", { name: "Cancel transfer" })).toHaveCount(0);
+            expect(await fs.readdir(destination)).toEqual([]);
+            expect(downloads).toHaveLength(0);
+            if (direction === "Web → CLI")
+              for (const name of fixtures.contents.keys()) expect(cli!.output()).not.toContain(name);
+            const observed = await events();
+            expect(observed.hit).toBe(true);
+            expect(observed.afterPQVersions.every((v: number) => v === 3)).toBe(true);
+          }
+          const observations = JSON.stringify(await events(), null, 2);
+          await fs.writeFile(info.outputPath("relay-observations.json"), observations + "\n");
+          await info.attach("relay-observations", { body: observations, contentType: "application/json" });
+          await verifySecond?.();
+        } finally {
+          cli?.stop();
+          await fetch(`${faultURL}/close`, { method: "POST" }).catch(() => undefined);
+          await cli?.done.catch(() => undefined);
+          await secondContext?.close();
+        }
+      });
+    }
+  }
+});

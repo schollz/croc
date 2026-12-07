@@ -1,0 +1,391 @@
+{
+  "scope": "Persistence smoke run after the full 207-case matrix passed; untouched successful sessions and dropped flight 2, all three transfer directions and browser engines",
+  "stats": {
+    "startTime": "2026-12-07T16:07:28.970Z",
+    "duration": 28763.03,
+    "expected": 18,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "cases": [
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-drop-pake-2-chromium",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-drop-pake-2-firefox",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-drop-pake-2-webkit",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-none--chromium",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-none--firefox",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-CLI-\u2192-Web-none--webkit",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-drop-pake-2-chromium",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-drop-pake-2-firefox",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-drop-pake-2-webkit",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-none--chromium",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-none--firefox",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-CLI-none--webkit",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-drop-pake-2-chromium",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-drop-pake-2-firefox",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-drop-pake-2-webkit",
+      "observations": {
+        "kind": "drop",
+        "target": "pake:2",
+        "hit": true,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-none--chromium",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-none--firefox",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "case": "transfers-Adversarial-relay-Web-\u2192-Web-none--webkit",
+      "observations": {
+        "kind": "none",
+        "target": "",
+        "hit": false,
+        "frames": [
+          "offer",
+          "selection",
+          "pake:1",
+          "pake:2",
+          "pake:3",
+          "confirm:1",
+          "confirm:2"
+        ],
+        "afterPQVersions": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    }
+  ]
+}
