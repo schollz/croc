@@ -260,6 +260,8 @@ Vì cả nhóm chạy trên một máy nên mọi IP đều là `192.168.1.47` (
 
 Tốc độ 30 MiB/s ở đây không có ý nghĩa đo đạc, vì dữ liệu không đi qua wifi (mọi thứ trong một máy). Số đo thật phải lấy trên laptop thật.
 
+> **Từ bước B (07/12)** màn hình origin có vài thay đổi nhỏ so với log trên. Sau các dòng 8–10 có thêm lệnh dạng bash (`export CROC_SECRET="…"`) cho member dùng Linux. Cột "Đã gửi tiếp" tách thành **"Gửi tiếp xong"** và **"Gửi tiếp hỏng"**. Dòng 27 thành `Origin gửi xong 2 lượt (40.0 MiB), hỏng 0 lượt. Thành viên gửi tiếp xong 1 lượt (20.0 MiB), hỏng 0 lượt.` Xem [PHASE2.md](PHASE2.md) mục 6.
+
 ### 2.2 Màn hình member
 
 **may-1 (#1): nhận từ origin rồi gửi tiếp**

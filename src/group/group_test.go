@@ -23,6 +23,10 @@ type testGroupOptions struct {
 	members   int
 	fileSize  int    // mặc định 1 MiB
 	throttle  string // --throttleUpload của origin (áp dụng cho mọi máy)
+	// throttleScope: --throttle-scope ("" = mặc định all).
+	throttleScope string
+	// names: --name của từng member (mặc định may-1, may-2...).
+	names []string
 	// corruptFirst: member thứ nhất vào nhóm trước những người khác và GIAN LẬN
 	// khi gửi tiếp (sửa 1 byte), giống bài demo ở mục 10 của brief.
 	corruptFirst bool
@@ -33,6 +37,7 @@ type testGroupRun struct {
 	origin  *OriginResult
 	outDirs []string
 	sha     string
+	screen  string // màn hình của origin (khi opts.out == nil)
 }
 
 // runTestGroup chạy relay + origin + các member, chờ cả nhóm xong.
@@ -52,7 +57,8 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	}
 	origin, err := NewOrigin(OriginConfig{
 		RelayAddress: relay, RelayPassword: opts.relayPass, FilePath: source,
-		Expect: opts.members, Mode: opts.mode, Slots: opts.slots, ThrottleUpload: opts.throttle, Out: originOut,
+		Expect: opts.members, Mode: opts.mode, Slots: opts.slots, ThrottleUpload: opts.throttle,
+		ThrottleScope: opts.throttleScope, Out: originOut,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -75,10 +81,14 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	for i := range opts.members {
 		outDirs[i] = t.TempDir()
 		cheater := opts.corruptFirst && i == 0
+		name := fmt.Sprintf("may-%d", i+1)
+		if i < len(opts.names) {
+			name = opts.names[i]
+		}
 		go func() {
 			_, err := RunMember(ctx, MemberConfig{
 				RelayAddress: relay, RelayPassword: opts.relayPass, Code: origin.Code(),
-				OutDir: outDirs[i], Name: fmt.Sprintf("may-%d", i+1), Out: memberOut,
+				OutDir: outDirs[i], Name: name, Out: memberOut,
 				CorruptForward: cheater,
 			})
 			memberErrs <- err
@@ -100,7 +110,7 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 		}
 	}
 	t.Logf("--- màn hình origin ---\n%s", originBuffer.String())
-	return testGroupRun{origin: got.result, outDirs: outDirs, sha: sha}
+	return testGroupRun{origin: got.result, outDirs: outDirs, sha: sha, screen: originBuffer.String()}
 }
 
 // checkAllReceived: mọi member đều "done" và file trên đĩa đúng SHA-256.
@@ -187,6 +197,12 @@ func TestGroupCorruptSourceIsBanned(t *testing.T) {
 	if cheater.Sent != 0 {
 		t.Errorf("máy gian lận không được tính là đã gửi thành công: %+v", cheater)
 	}
+	if cheater.SendFailed < 1 {
+		t.Errorf("lượt gửi sai của máy gian lận phải được tính vào SendFailed: %+v", cheater)
+	}
+	if !strings.Contains(run.screen, "Gửi tiếp hỏng") || !strings.Contains(run.screen, "(bị cấm gửi)") {
+		t.Errorf("bảng cuối phải có cột \"Gửi tiếp hỏng\" và ghi máy bị cấm:\n%s", run.screen)
+	}
 	retried := false
 	for _, m := range run.origin.Members[1:] {
 		if m.From == "#1 may-1" {
@@ -248,6 +264,73 @@ func TestGroupLANFallsBackToRelay(t *testing.T) {
 	m := run.origin.Members[0]
 	if m.Attempts != 2 || m.Route != routeRelay {
 		t.Fatalf("mong đợi 2 lần thử và lần thành công đi relay; được %d lần, đường %s", m.Attempts, m.Route)
+	}
+	if run.origin.OriginFailed != 1 || run.origin.OriginSent != 1 {
+		t.Errorf("origin: mong đợi 1 lượt hỏng + 1 lượt xong; được %d hỏng, %d xong", run.origin.OriginFailed, run.origin.OriginSent)
+	}
+}
+
+// TestGroupThrottleScope: p2p với 2 member, file 2 MiB, giới hạn 512k. Origin
+// gửi cho người thứ nhất, người đó gửi tiếp cho người thứ hai.
+//   - scope all: lượt gửi tiếp cũng bị giới hạn → ít nhất (2048 − 512) KiB ÷
+//     512 KiB/s = 3 s (512 KiB là burst của xô vé lúc đầy).
+//   - scope origin: lượt gửi tiếp không bị giới hạn → dưới 2 s trên 1 máy.
+//
+// Lượt của origin thì luôn bị giới hạn (≥ 3 s) ở cả hai trường hợp.
+func TestGroupThrottleScope(t *testing.T) {
+	for _, tc := range []struct {
+		scope            string
+		forwardThrottled bool
+	}{
+		{throttleAll, true},
+		{throttleOriginOnly, false},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			run := runTestGroup(t, testGroupOptions{
+				relayPass: testRelayPass, mode: modeP2P, slots: 1, members: 2,
+				fileSize: 2 << 20, throttle: "512k", throttleScope: tc.scope,
+			})
+			checkAllReceived(t, run)
+			if run.origin.OriginSent != 1 || run.origin.MemberSent != 1 {
+				t.Fatalf("mong đợi origin gửi 1 lượt, member gửi tiếp 1 lượt: %+v", run.origin)
+			}
+			for _, m := range run.origin.Members {
+				throttled := m.From == "origin" || tc.forwardThrottled
+				t.Logf("#%d %s nhận từ %s: %v (bị giới hạn: %v)", m.ID, m.Name, m.From, m.TransferTime, throttled)
+				switch {
+				case throttled && m.TransferTime < 2500*time.Millisecond:
+					t.Errorf("#%d nhận từ %s mất %v: phải bị giới hạn 512k (≥ 3 s)", m.ID, m.From, m.TransferTime)
+				case !throttled && m.TransferTime > 2*time.Second:
+					t.Errorf("#%d nhận từ %s mất %v: --throttle-scope origin thì gửi tiếp không bị giới hạn", m.ID, m.From, m.TransferTime)
+				}
+			}
+			wantLine := map[string]string{throttleAll: "VÀ mọi thành viên", throttleOriginOnly: "CHỈ cho origin"}[tc.scope]
+			if !strings.Contains(run.screen, wantLine) {
+				t.Errorf("dòng giới hạn của origin phải có %q:\n%s", wantLine, run.screen)
+			}
+		})
+	}
+}
+
+// TestGroupDuplicateNames: 3 member cùng --name. Origin phải cảnh báo và đặt
+// tên khác nhau (may-x, may-x-2, may-x-3) để bảng cuối và log không lẫn máy.
+func TestGroupDuplicateNames(t *testing.T) {
+	run := runTestGroup(t, testGroupOptions{
+		relayPass: testRelayPass, mode: modePar, members: 3, fileSize: 64 << 10,
+		names: []string{"may-x", "may-x", "may-x"},
+	})
+	checkAllReceived(t, run)
+	got := map[string]bool{}
+	for _, m := range run.origin.Members {
+		got[m.Name] = true
+	}
+	for _, want := range []string{"may-x", "may-x-2", "may-x-3"} {
+		if !got[want] {
+			t.Errorf("thiếu tên %q; các tên: %v", want, got)
+		}
+	}
+	if n := strings.Count(run.screen, "trùng với thành viên"); n != 2 {
+		t.Errorf("origin phải cảnh báo trùng tên 2 lần, được %d:\n%s", n, run.screen)
 	}
 }
 

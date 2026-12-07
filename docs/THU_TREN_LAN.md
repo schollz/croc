@@ -178,7 +178,7 @@ $env:CROC_SECRET = "<mã nhóm A in ra>"
 - Trên **B** (hoặc C) mở thêm `.\scripts\group\watch-connections.ps1`: lúc B gửi tiếp sẽ thấy kết nối từ IP của **máy member khác** (không phải A).
 - Mong đợi:
   - Dòng `[→] Lượt #k: #i may-x → #j may-y (... bên nhận nối tới <IP máy x>:90xx)`, nghĩa là có chuyển tiếp giữa 2 laptop. Cổng là 9009 trên B/C, và 9014 trở lên trên R vì relay đã chiếm 9009–9013.
-  - Bảng tổng kết: cột "Nhận từ" có ít nhất một member; dòng cuối ghi `các thành viên gửi tiếp ≥ 1 lượt`.
+  - Bảng tổng kết: cột "Nhận từ" có ít nhất một member; dòng cuối ghi `Thành viên gửi tiếp xong ≥ 1 lượt`.
   - Tất cả `done`.
 
 **G2. Cấm nguồn gian lận**
@@ -187,7 +187,7 @@ $env:CROC_SECRET = "<mã nhóm A in ra>"
   ```powershell
   .\croc-nvl.exe group join --out .\nhan --name may-b --corrupt-forward
   ```
-- Mong đợi: B in `[DEMO] ... SỬA 1 BYTE`. Origin in `hash_mismatch`, rồi `[⛔] Cấm nguồn #1 may-b`, rồi người bị gửi sai nhận lại từ nguồn khác. Bảng cuối có dòng `Nguồn bị cấm vì gửi file sai: #1 may-b`. Mọi máy vẫn `done`.
+- Mong đợi: B in `[DEMO] ... SỬA 1 BYTE`. Origin in `hash_mismatch`, rồi `[⛔] Cấm nguồn #1 may-b`, rồi người bị gửi sai nhận lại từ nguồn khác. Bảng cuối: may-b ghi `done (bị cấm gửi)`, cột "Gửi tiếp hỏng" = 1, và có dòng `Nguồn bị cấm vì gửi file sai: #1 may-b`. Mọi máy vẫn `done`.
 
 **G3. So sánh 3 chế độ với "đường upload hẹp"**
 - **A** tạo file 50 MB một lần: `.\scripts\group\make-testfile.ps1 -SizeMB 50`
@@ -198,8 +198,10 @@ $env:CROC_SECRET = "<mã nhóm A in ra>"
   .\croc-nvl.exe group send --expect 3 --mode p2p --throttleUpload 2M .\test-50MB.bin
   ```
 - Vì sao giới hạn 2 MiB/s: trên **wifi**, mọi máy dùng chung một kênh sóng. Không giới hạn thì "cổ chai" là wifi chứ không phải đường upload của từng máy, và lợi ích của p2p bị che mất. Giới hạn mỗi máy 2 MiB/s (thấp hơn khả năng của wifi) mô phỏng đúng "đường upload hẹp" của đề tài.
+- **Giới hạn áp cho mọi máy**: ở `p2p`, member khi gửi tiếp cũng chỉ được 2 MiB/s (origin in `Giới hạn gửi: 2M/s cho MỖI MÁY: origin VÀ mọi thành viên khi gửi tiếp`). Muốn chỉ giới hạn origin, thêm `--throttle-scope origin` (PHASE2.md mục 6.1).
 - Lý thuyết với 3 member: seq ≈ par ≈ 3 × 50 MiB ÷ 2 MiB/s ≈ 75 s; **p2p ≈ 50 s** (2 vòng × 25 s); origin chỉ gửi 100 MiB thay vì 150 MiB.
-- Ghi "Hoàn tất sau … s" và dòng "Origin đã gửi … lượt" của mỗi chế độ.
+- Ghi "Hoàn tất sau … s" và dòng "Origin gửi xong … lượt" của mỗi chế độ.
+- Nếu còn thời gian: chạy thêm `--mode p2p --throttle-scope origin`. Lượt gửi tiếp giữa member đi với tốc độ wifi, nên p2p phải nhanh hơn hẳn 50 s.
 
 **G4 (nếu còn thời gian, các bài của GĐ1).** Sai mã, member vào trước origin, rớt mạng giữa chừng, đi thẳng hỏng thì chuyển qua relay: xem PHASE1.md mục 3, bài 3–6.
 

@@ -89,6 +89,15 @@ func (o *Origin) expectedConcurrency(source int) int {
 	}
 }
 
+// sourceRate: giới hạn tốc độ gửi (byte/s) của nguồn; 0 = không giới hạn.
+// Member chỉ bị giới hạn khi --throttle-scope all (mặc định).
+func (o *Origin) sourceRate(source int) int64 {
+	if source != originID && o.memberThrottle() == "" {
+		return 0
+	}
+	return limiterRate(o.limiter)
+}
+
 func (o *Origin) startAssignment(source int, target *memberState) {
 	code, err := newTransferCode()
 	if err != nil {
@@ -100,7 +109,7 @@ func (o *Origin) startAssignment(source int, target *memberState) {
 	target.status = statusReceiving
 	a := &assignment{
 		id: o.nextAssignID, source: source, target: target.id, attempt: target.attempts, code: code,
-		deadline: time.Now().Add(transferDeadline(o.size, limiterRate(o.limiter), o.expectedConcurrency(source))),
+		deadline: time.Now().Add(transferDeadline(o.size, o.sourceRate(source), o.expectedConcurrency(source))),
 	}
 	o.assignments[a.id] = a
 
@@ -249,6 +258,11 @@ func (o *Origin) failAssignment(a *assignment, reason, detail string) {
 	}
 	a.finished = true
 	o.stopBothSides(a)
+	if a.source == originID {
+		o.originFailed++
+	} else if s := o.members[a.source]; s != nil {
+		s.sendFailed++
+	}
 	t := o.members[a.target]
 	if a.route == routeLAN {
 		o.lanFailed[[2]int{a.source, a.target}] = true // D8: lần sau cặp này đi relay

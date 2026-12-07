@@ -49,13 +49,17 @@ type helloMsg struct {
 // welcomeMsg: origin → member. SHA-256 đi thẳng từ origin qua kênh mã hóa,
 // nên máy chuyển tiếp (GĐ2) không làm giả được giá trị để so sánh.
 type welcomeMsg struct {
-	MemberID int    `json:"memberID"`
+	MemberID int `json:"memberID"`
+	// Name: tên origin dùng cho member này. Khác tên member gửi trong hello khi
+	// tên đó đã có máy khác dùng (origin thêm hậu tố -2, -3...).
+	Name     string `json:"name,omitempty"`
 	FileName string `json:"fileName"`
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256"`
 	Mode     string `json:"mode"`
-	// Throttle: giới hạn tốc độ gửi (kiểu --throttleUpload) mà MỌI máy trong
-	// nhóm dùng khi gửi tiếp, để kết quả đo của các chế độ so sánh được.
+	// Throttle: giới hạn tốc độ gửi (kiểu --throttleUpload) mà member dùng khi
+	// gửi tiếp. Mặc định giống origin (--throttle-scope all), để kết quả đo của
+	// các chế độ so sánh được; "" khi --throttle-scope origin.
 	Throttle string `json:"throttle,omitempty"`
 }
 

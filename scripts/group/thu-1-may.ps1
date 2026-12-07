@@ -19,6 +19,9 @@
   .\scripts\group\thu-1-may.ps1 -Members 4 -Mode p2p -SizeMB 50 -Corrupt
 .EXAMPLE
   .\scripts\group\thu-1-may.ps1 -Mode par -Throttle 2M
+.EXAMPLE
+  .\scripts\group\thu-1-may.ps1 -Members 2 -Throttle 2M -ThrottleScope origin
+  (chi origin bi gioi han; member gui tiep khong gioi han)
 #>
 param(
     [string]$Exe = ".\croc-nvl.exe",
@@ -27,6 +30,7 @@ param(
     [int]$Slots = 1,
     [int]$SizeMB = 20,
     [string]$Throttle = "",
+    [ValidateSet("all", "origin")][string]$ThrottleScope = "all",
     [switch]$Corrupt,
     [int]$RelayPort = 9209,
     [string]$WorkDir = ".\thu-1-may"
@@ -63,7 +67,7 @@ try {
 
     # 3. Origin.
     $originArgs = @("group", "send", "--expect", "$Members", "--mode", $Mode, "--slots", "$Slots")
-    if ($Throttle -ne "") { $originArgs += @("--throttleUpload", $Throttle) }
+    if ($Throttle -ne "") { $originArgs += @("--throttleUpload", $Throttle, "--throttle-scope", $ThrottleScope) }
     $origin = Start-Role "origin" ($originArgs + @($file))
 
     # 4. Doc ma nhom tu man hinh cua origin.

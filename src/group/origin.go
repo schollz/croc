@@ -31,6 +31,12 @@ const (
 	statusOffline   = "offline"   // mất kết nối trước khi nhận xong
 )
 
+// Phạm vi của --throttleUpload (cờ --throttle-scope).
+const (
+	throttleAll        = "all"    // origin VÀ mọi member khi gửi tiếp (mặc định)
+	throttleOriginOnly = "origin" // chỉ origin; member gửi tiếp không bị giới hạn
+)
+
 // OriginConfig là các thiết lập của người gửi gốc (`croc group send`).
 type OriginConfig struct {
 	RelayAddress  string
@@ -40,10 +46,14 @@ type OriginConfig struct {
 	Mode          string // modeSeq, modePar hoặc modeP2P
 	Slots         int    // p2p: mỗi nguồn gửi cùng lúc tối đa chừng này lượt (mặc định 1)
 	// ThrottleUpload: giới hạn tốc độ gửi của MỖI MÁY (dùng chung cho mọi phiên
-	// gửi trên máy đó), ví dụ "500k". Origin gửi giá trị này cho mọi member.
+	// gửi trên máy đó), ví dụ "500k".
 	ThrottleUpload string
-	ExeName        string // tên file chạy, để in hướng dẫn cho member (mặc định "croc")
-	Out            io.Writer
+	// ThrottleScope: ThrottleUpload áp cho ai. "all" (mặc định): origin gửi giá
+	// trị này cho mọi member, nên member gửi tiếp cũng bị giới hạn. "origin":
+	// chỉ origin bị giới hạn (mô phỏng "origin mạng yếu, trong LAN thì nhanh").
+	ThrottleScope string
+	ExeName       string // tên file chạy, để in hướng dẫn cho member (mặc định "croc")
+	Out           io.Writer
 	// Start: mỗi lần nhận được một giá trị (người gửi nhấn Enter) thì bắt đầu ngay.
 	Start <-chan struct{}
 }
@@ -55,6 +65,7 @@ type OriginResult struct {
 	MaxConcurrent int // số lượt ORIGIN gửi cùng lúc nhiều nhất
 	OriginSent    int // số lượt thành công do origin gửi
 	MemberSent    int // số lượt thành công do member gửi tiếp
+	OriginFailed  int // số lượt origin gửi nhưng hỏng (vì bất kỳ lý do gì)
 }
 
 // MemberSummary là kết quả của một member.
@@ -67,7 +78,10 @@ type MemberSummary struct {
 	Route    string        // đường đi của lượt thành công (lan / relay)
 	Attempts int           // số lượt đã giao cho member này
 	Sent     int           // số lượt member này đã gửi tiếp thành công
-	Banned   bool          // bị cấm làm nguồn vì gửi file sai
+	// SendFailed: số lượt member này làm nguồn nhưng hỏng (gửi file sai, bên
+	// nhận rớt, quá hạn...). Lý do từng lượt nằm trong các dòng [!] của origin.
+	SendFailed int
+	Banned     bool // bị cấm làm nguồn vì gửi file sai
 	// TransferTime: thời gian của lượt thành công (từ lúc member bắt đầu nhận
 	// tới lúc nhận đủ); WaitTime: phần đầu của nó, trước khi có byte đầu tiên.
 	TransferTime time.Duration
@@ -94,6 +108,7 @@ type memberState struct {
 	transferTime time.Duration // thời gian của lượt thành công (member đo)
 	waitTime     time.Duration // trong đó, chờ bao lâu mới có byte đầu tiên
 	sent         int           // số lượt đã gửi tiếp thành công
+	sendFailed   int           // số lượt làm nguồn nhưng hỏng
 }
 
 // assignment là một lượt truyền: source → target.
@@ -169,6 +184,7 @@ type Origin struct {
 	maxActive    int
 	originSent   int
 	memberSent   int
+	originFailed int
 
 	lastProblemAt time.Time
 }
@@ -183,6 +199,13 @@ func NewOrigin(cfg OriginConfig) (*Origin, error) {
 		return nil, errors.New("--expect phải >= 0")
 	}
 	cfg.Slots = max(cfg.Slots, 1)
+	switch cfg.ThrottleScope {
+	case "":
+		cfg.ThrottleScope = throttleAll
+	case throttleAll, throttleOriginOnly:
+	default:
+		return nil, fmt.Errorf("--throttle-scope %q không hợp lệ (all hoặc origin)", cfg.ThrottleScope)
+	}
 	limiter, err := newLimiter(cfg.ThrottleUpload)
 	if err != nil {
 		return nil, err
@@ -371,15 +394,16 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 		o.originIP = e.ctl.localIP
 	}
 	o.nextMemberID++
+	name, clash := o.uniqueName(e.hello.Name)
 	m := &memberState{
-		id: o.nextMemberID, name: e.hello.Name, hello: e.hello, ctl: e.ctl,
+		id: o.nextMemberID, name: name, hello: e.hello, ctl: e.ctl,
 		online: true, status: statusWaiting, lastFailedSource: noSource,
 	}
 	o.members[m.id] = m
 	o.order = append(o.order, m.id)
 	err := m.ctl.send(message.TypeGroupWelcome, welcomeMsg{
-		MemberID: m.id, FileName: o.fileName, Size: o.size, SHA256: o.sha,
-		Mode: o.cfg.Mode, Throttle: o.cfg.ThrottleUpload,
+		MemberID: m.id, Name: name, FileName: o.fileName, Size: o.size, SHA256: o.sha,
+		Mode: o.cfg.Mode, Throttle: o.memberThrottle(),
 	})
 	if err != nil {
 		o.onMemberGone(evMemberGone{memberID: m.id, err: err})
@@ -387,9 +411,47 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 	}
 	go o.readMember(m.id, m.ctl)
 	o.printf("[+] Thành viên #%d %s (%s) đã vào nhóm. Hiện có %d thành viên.", m.id, m.name, e.hello.RouteIP, len(o.members))
+	if clash != nil {
+		o.printf("[!] Tên %q trùng với thành viên #%d, nên trong nhóm gọi máy mới là %q. Lần sau hãy chạy join với --name khác.",
+			e.hello.Name, clash.id, name)
+	}
 	if !o.started && o.cfg.Expect > 0 && len(o.members) >= o.cfg.Expect {
 		o.requestStart(fmt.Sprintf("đủ %d thành viên", o.cfg.Expect))
 	}
+}
+
+// uniqueName trả về tên hiển thị không trùng với member nào đã vào nhóm (kể cả
+// member đã rớt), để bảng tổng kết và log không lẫn hai máy với nhau. Nếu
+// trùng thì thêm hậu tố -2, -3...; clash là member đang giữ tên gốc (nil nếu
+// không trùng).
+func (o *Origin) uniqueName(name string) (unique string, clash *memberState) {
+	holder := func(n string) *memberState {
+		for _, id := range o.order {
+			if m := o.members[id]; m.name == n {
+				return m
+			}
+		}
+		return nil
+	}
+	clash = holder(name)
+	if clash == nil {
+		return name, nil
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", name, i)
+		if holder(candidate) == nil {
+			return candidate, clash
+		}
+	}
+}
+
+// memberThrottle: giới hạn tốc độ gửi tiếp mà origin giao cho member trong
+// group-welcome. "" = member không bị giới hạn (--throttle-scope origin).
+func (o *Origin) memberThrottle() string {
+	if o.cfg.ThrottleScope == throttleOriginOnly {
+		return ""
+	}
+	return o.cfg.ThrottleUpload
 }
 
 // readMember đọc liên tục các tin của một member và đưa vào vòng lặp chính.
@@ -515,6 +577,7 @@ func (o *Origin) finish() *OriginResult {
 
 	result := &OriginResult{
 		Total: total, MaxConcurrent: o.maxActive, OriginSent: o.originSent, MemberSent: o.memberSent,
+		OriginFailed: o.originFailed,
 	}
 	for _, id := range o.order {
 		m := o.members[id]
@@ -524,7 +587,7 @@ func (o *Origin) finish() *OriginResult {
 		}
 		result.Members = append(result.Members, MemberSummary{
 			ID: m.id, Name: m.name, Status: m.status, Elapsed: m.elapsed, From: from, Route: m.route,
-			Attempts: m.attempts, Sent: m.sent, Banned: m.banned,
+			Attempts: m.attempts, Sent: m.sent, SendFailed: m.sendFailed, Banned: m.banned,
 			TransferTime: m.transferTime, WaitTime: m.waitTime,
 		})
 	}

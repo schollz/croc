@@ -126,6 +126,12 @@ func RunMember(ctx context.Context, cfg MemberConfig) (*MemberResult, error) {
 	}
 	mem.printf("Đã vào nhóm: bạn là thành viên #%d. File: %s (%.1f MiB), SHA-256 %s…",
 		mem.welcome.MemberID, mem.welcome.FileName, float64(mem.welcome.Size)/(1<<20), mem.welcome.SHA256[:16])
+	if given := mem.welcome.Name; given != "" && given != name {
+		mem.printf("[!] Tên %q đã có máy khác trong nhóm dùng; origin gọi máy này là %q.", name, given)
+	}
+	if mem.welcome.Throttle != "" && mem.welcome.Mode == modeP2P {
+		mem.printf("Origin đặt giới hạn %s/s cho máy này khi gửi tiếp cho người khác.", mem.welcome.Throttle)
+	}
 	mem.printf("Đang chờ origin bắt đầu gửi...")
 
 	// 3. Gửi heartbeat đều đặn và xử lý tin của origin tới khi xong.
@@ -184,7 +190,8 @@ func (mem *member) readWelcome() error {
 	if len(mem.welcome.SHA256) != 64 {
 		return fmt.Errorf("SHA-256 từ origin không hợp lệ")
 	}
-	// Giới hạn tốc độ gửi tiếp do origin quyết định, giống nhau cho cả nhóm.
+	// Giới hạn tốc độ gửi tiếp do origin quyết định: mặc định giống origin
+	// (--throttle-scope all), hoặc không giới hạn (--throttle-scope origin).
 	limiter, err := newLimiter(mem.welcome.Throttle)
 	if err != nil {
 		return err
