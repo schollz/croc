@@ -43,6 +43,7 @@ type RunningCroc = {
   child: ReturnType<typeof spawn>;
   done: Promise<void>;
   output(): string;
+  stdout(): string;
   stop(): void;
 };
 
@@ -88,6 +89,7 @@ function runCroc(
   interactive = false,
 ): RunningCroc {
   let output = "";
+  let stdout = "";
   const child = spawn(executable, args, {
     cwd: webDirectory,
     env: {
@@ -99,6 +101,7 @@ function runCroc(
     stdio: [interactive ? "pipe" : "ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (chunk) => {
+    stdout += chunk.toString();
     output += chunk.toString();
   });
   child.stderr?.on("data", (chunk) => {
@@ -122,6 +125,9 @@ function runCroc(
     done,
     output() {
       return output;
+    },
+    stdout() {
+      return stdout;
     },
     stop() {
       if (child.exitCode === null && child.signalCode === null) {
@@ -147,6 +153,11 @@ function commonCLIArgs() {
 }
 
 async function chooseTask(page: Page, name: "Send live" | "Store files" | "Receive files" | "Join SSH") {
+  const navigation = page.getByRole("navigation", { name: "Choose a task" });
+  if (await navigation.count()) {
+    await navigation.getByRole("button", { name: name === "Send live" ? "Send files" : name, exact: true }).click();
+    return;
+  }
   const launcher = page.locator(".task-launcher");
   if (await launcher.isVisible()) {
     await page.getByRole("button", {name,exact:true}).click();
@@ -181,9 +192,9 @@ async function prepareWebSender(
 }
 
 async function readGeneratedSecret(panel: Locator) {
-  const code = panel.getByLabel("Croc code");
-  await expect(code).toHaveText(/^[a-z]+(?:-[a-z]+){2,5}$/);
-  return (await code.textContent())!.trim();
+  const link = panel.getByRole("textbox", { name: "Share link", exact: true });
+  await expect(link).toHaveValue(/[?&]code=[a-z]+(?:-[a-z]+){2,5}(?:&|$)/);
+  return new URL(await link.inputValue()).searchParams.get("code")!;
 }
 
 async function connectWebReceiver(page: Page, secret: string) {
@@ -573,14 +584,22 @@ test("opens directly without an analytics popover", async ({ page }) => {
 test("mobile task launcher opens focused screens and preserves selected content", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  const cards = page.locator(".task-card");
+  const cards = page.getByRole("navigation", { name: "Choose a task" }).getByRole("button");
   await expect(cards).toHaveCount(4);
   for (const card of await cards.all()) expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await chooseTask(page, "Send live");
   const sendPanel = page.locator(".send-panel");
   await expect(page.locator(".receive-panel")).toHaveCount(0);
-  await expect(page.getByRole("tablist")).toHaveCount(0);
-  await sendPanel.getByRole("button", { name: "Send text instead" }).click();
+  await expect(page.getByRole("tablist", { name: "Send content" })).toHaveCount(1);
+  const fileTab = sendPanel.getByRole("tab", { name: "Send files" });
+  const textTab = sendPanel.getByRole("tab", { name: "Send text" });
+  const before = await Promise.all([fileTab.boundingBox(), textTab.boundingBox()]);
+  await expect(fileTab).toHaveAttribute("aria-selected", "true");
+  await textTab.click();
+  await expect(textTab).toHaveAttribute("aria-selected", "true");
+  await expect(fileTab).toHaveAttribute("aria-selected", "false");
+  const after = await Promise.all([fileTab.boundingBox(), textTab.boundingBox()]);
+  expect(after).toEqual(before);
   const composer = sendPanel.getByLabel("Text to send");
   await expect(composer).toHaveCSS("font-size", "16px");
   await composer.fill("hello from mobile");
@@ -615,7 +634,7 @@ test("receive links open with the Receive panel top edge visible", async ({
   expect(headerBottom).toBeLessThanOrEqual(panelTop);
 });
 
-test("task launcher replaces stacked toggles and keeps secondary controls in the footer", async ({ page }) => {
+test("task navigation keeps secondary controls in the footer", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.route("https://api.github.com/repos/schollz/croc/releases/latest", route => route.fulfill({
     contentType: "application/json", body: JSON.stringify({ tag_name: "v99.0.0", assets: [] }),
@@ -623,12 +642,12 @@ test("task launcher replaces stacked toggles and keeps secondary controls in the
   await page.goto("/");
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(page.locator(".task-card")).toHaveCount(4);
-    await expect(page.getByRole("tablist")).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Choose a task" }).getByRole("button")).toHaveCount(4);
+    await expect(page.getByRole("tablist", { name: "Send content" })).toHaveCount(1);
     for (const task of ["Send live", "Store files", "Receive files", "Join SSH"] as const) {
       await chooseTask(page, task);
       await expect(page.getByRole("region", {name:task === "Join SSH" ? "SSH terminal" : "File transfer controls"})).toBeVisible();
-      await expect(page.getByRole("tablist")).toHaveCount(0);
+      await expect(page.getByRole("tablist", { name: "Send content" })).toHaveCount(task === "Send live" ? 1 : 0);
       await expect(page.getByRole("group", { name: "Send mode" })).toHaveCount(0);
       if (task === "Store files") {
         await expect(page.getByLabel("Storage lifetime", { exact: true })).toBeVisible();
@@ -638,7 +657,7 @@ test("task launcher replaces stacked toggles and keeps secondary controls in the
         ]);
         expect(unitBox!.height).toBe(valueBox!.height);
         expect(unitBox!.y).toBe(valueBox!.y);
-        await expect(page.getByRole("button", { name: "Send text instead" })).toHaveCount(0);
+        await expect(page.getByRole("tab", { name: "Send text" })).toHaveCount(0);
       }
       if (task === "Join SSH") await expect(page.getByLabel("SSH invitation", { exact: true })).toBeEditable();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -647,7 +666,7 @@ test("task launcher replaces stacked toggles and keeps secondary controls in the
   }
   await chooseTask(page, "Receive files");
   await page.goBack();
-  await expect(page.locator(".task-launcher")).toBeVisible();
+  await expect(page.locator(".send-panel")).toBeVisible();
   await page.goForward();
   await expect(page.locator(".receive-panel")).toBeVisible();
   const footer = page.locator(".site-footer");
@@ -659,7 +678,7 @@ test("task launcher replaces stacked toggles and keeps secondary controls in the
   await expect(page.locator(".receive-panel")).toBeVisible();
 });
 
-test("copying a croc code shows confirmation", async ({ page }) => {
+test("copying the share link shows confirmation", async ({ page }, info) => {
   await configurePage(page);
   await page.evaluate(() => {
     const writes: string[] = [];
@@ -682,43 +701,36 @@ test("copying a croc code shows confirmation", async ({ page }) => {
     mimeType: "text/plain",
     buffer: Buffer.from("copy test"),
   });
+  const options = panel.getByRole("group", { name: "Send options" });
+  const boxes = await Promise.all((await options.locator(".option-toggle:visible").all()).map(toggle => toggle.boundingBox()));
+  expect(boxes).toHaveLength(2);
+  for (const box of boxes) expect(box!.y).toBe(boxes[0]!.y);
+  await expect(options.getByLabel("Scrambled code")).toBeHidden();
   await panel.getByRole("button", { name: "Send file" }).click();
   const code = await readGeneratedSecret(panel);
-  const copyButton = panel.getByRole("button", { name: "Copy code" });
-  await copyButton.click();
-  const codeStatus = panel.locator(".send-code").getByRole("status");
-  await expect(codeStatus).toHaveText("Copied");
-  await expect(codeStatus).toHaveClass("visually-hidden");
-  await expect(panel.getByRole("button", { name: "Code copied" })).toHaveClass(
-    /copied/,
-  );
-  await expect(panel.getByLabel("Croc code", {exact:true})).toHaveClass(/copied/);
-  await expect(panel.getByLabel("Croc code", {exact:true})).toHaveCSS(
-    "animation-name",
-    "copy-confirmed-code",
-  );
-
   const browserLink = panel.getByRole("textbox", {
-    name: "Browser link",
+    name: "Share link",
     exact: true,
   });
   const expectedURL = new URL("/", page.url());
   expectedURL.searchParams.set("code", code);
+  expectedURL.searchParams.set("relay", relayAddress);
   await expect(browserLink).toHaveValue(expectedURL.href);
 
   const linkCopyButton = panel.locator(".direct-share-row").getByRole("button");
-  await expect(linkCopyButton).toHaveAccessibleName("Copy browser link");
+  await expect(linkCopyButton).toHaveAccessibleName("Copy link");
   await linkCopyButton.click();
   await expect(linkCopyButton.getByRole("status")).toHaveText("Copied");
-  await expect(linkCopyButton).toHaveAccessibleName("Browser link copied");
-  await expect(panel.getByRole("button", { name: "Code copied" })).toBeVisible();
+  await expect(linkCopyButton).toHaveAccessibleName("Link copied");
   expect(
     await page.evaluate(
       () =>
         (window as typeof window & { __crocClipboardWrites: string[] })
           .__crocClipboardWrites,
     ),
-  ).toEqual([code, expectedURL.href]);
+  ).toEqual([expectedURL.href]);
+
+  await panel.screenshot({ path: info.outputPath("send-options-desktop.png") });
 
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -731,11 +743,11 @@ test("copying a croc code shows confirmation", async ({ page }) => {
     });
   });
   await linkCopyButton.click();
-  await expect(linkCopyButton).toHaveAccessibleName("Browser link copy failed");
+  await expect(linkCopyButton).toHaveAccessibleName("Link copy failed");
   await expect(linkCopyButton.getByRole("status")).toHaveText("Copy failed");
 });
 
-test("hashes natively on direct file selection and reveals a mobile-sized code after Send", async ({
+test("hashes natively on direct file selection and reveals a mobile-sized link after Send", async ({
   page,
 }) => {
   const wasmRequests: string[] = [];
@@ -788,37 +800,20 @@ test("hashes natively on direct file selection and reveals a mobile-sized code a
   await expect(sendButton).toBeEnabled();
   await sendButton.click();
   await expect(sendButton).toHaveCount(0);
-  const code = panel.getByLabel("Croc code");
-  const codeLabel = panel.getByText("Use this code:", { exact: true });
-  const copyButton = panel.getByRole("button", { name: "Copy code" });
-  await expect(code).toHaveText(/^[a-z]+(?:-[a-z]+){2,5}$/);
-  await expect(code).toHaveCSS("font-size", "14px");
+  await readGeneratedSecret(panel);
+  await expect(panel.getByText("Use this code:", { exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Copy code" })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Generate a new code" })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Show QR code" })).toBeVisible();
   const browserLink = panel.getByRole("textbox", {
-    name: "Browser link",
+    name: "Share link",
     exact: true,
   });
   const browserLinkCopy = panel.getByRole("button", {
-    name: "Copy browser link",
+    name: "Copy link",
   });
   await expect(browserLink).toBeVisible();
   await expect(browserLinkCopy).toBeVisible();
-  const [labelBox, codeBox, copyBox] = await Promise.all([
-    codeLabel.boundingBox(),
-    code.boundingBox(),
-    copyButton.boundingBox(),
-  ]);
-  expect(labelBox!.y + labelBox!.height).toBeLessThanOrEqual(codeBox!.y);
-  expect(
-    Math.abs(
-      codeBox!.y + codeBox!.height / 2 - (copyBox!.y + copyBox!.height / 2),
-    ),
-  ).toBeLessThanOrEqual(1);
-  expect(codeBox!.x + codeBox!.width).toBeLessThanOrEqual(copyBox!.x);
-  expect(await code.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-    true,
-  );
   const [browserLinkBox, browserLinkCopyBox] = await Promise.all([
     browserLink.boundingBox(),
     browserLinkCopy.boundingBox(),
@@ -901,7 +896,7 @@ test("CLI --letters → Web transfers and verifies multiple files", async ({ pag
 });
 
 for (const content of ["files", "text"] as const) {
-  test(`Web letters → CLI switches waiting codes and sends ${content}`, async ({ page }, info) => {
+  test(`Web saved letter-code preference → CLI sends ${content}`, async ({ page }, info) => {
     const fixtures = await createFixtures(info);
     const destination = info.outputPath("letters-received");
     const config = info.outputPath("letters-receiver-config");
@@ -910,61 +905,54 @@ for (const content of ["files", "text"] as const) {
       fs.mkdir(config, { recursive: true }),
     ]);
     await configurePage(page);
+    // Existing preferences still apply while the code-format control is hidden.
+    await page.evaluate(() => {
+      document.cookie = `croc-web-transfer-preferences=${encodeURIComponent(JSON.stringify({ scrambledCode: true }))}; Path=/`;
+    });
+    await page.reload();
     const panel = page.locator(".send-panel");
     const text = "letter-code text\nhttps://example.com/🐊\nfinal line";
     if (content === "text") {
-      await panel.getByRole("button", { name: "Send text instead" }).click();
+      await panel.getByRole("tab", { name: "Send text" }).click();
       await panel.getByLabel("Text to send").fill(text);
       await panel.getByRole("button", { name: "Send text", exact: true }).click();
     } else {
       await prepareWebSender(page, fixtures);
       await panel.getByRole("button", { name: "Send 3 files" }).click();
     }
-    const toggle = panel.getByRole("checkbox", { name: "Use letters instead" });
-    await expect(toggle).toBeEnabled();
-    const original = await readGeneratedSecret(panel);
-    await toggle.check();
-    const code = panel.getByLabel("Croc code", { exact: true });
-    await expect(code).toHaveText(/^[a-z]{8}-[a-z]{8}-[a-z]{8}$/);
-    await expect(toggle).toBeEnabled();
-    const firstLetters = await readGeneratedSecret(panel);
-    await toggle.uncheck();
-    await expect(toggle).toBeEnabled();
-    await expect(code).not.toHaveText(firstLetters);
-    await toggle.check();
-    await expect(toggle).toBeEnabled();
+    const toggle = panel.getByLabel("Scrambled code");
+    await expect(toggle).toBeHidden();
+    const link = panel.getByLabel("Share link", { exact: true });
+    await expect(link).toHaveValue(/[?&]code=[a-z]{8}-[a-z]{8}-[a-z]{8}(?:&|$)/);
     const secret = await readGeneratedSecret(panel);
     expect(secret).toMatch(/^[a-z]{8}-[a-z]{8}-[a-z]{8}$/);
-    expect(secret).not.toBe(original);
-    expect(secret).not.toBe(firstLetters);
-    expect(new URL(await panel.getByLabel("Browser link", { exact: true }).inputValue()).searchParams.get("code")).toBe(secret);
+    expect(new URL(await panel.getByLabel("Share link", { exact: true }).inputValue()).searchParams.get("code")).toBe(secret);
     await panel.getByRole("button", { name: "Show QR code" }).click();
     await expect(panel.getByRole("region", { name: "Receiver QR code" })).toBeVisible();
 
     for (const width of [320, 390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      expect(await code.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-      const [codeBox, copyBox] = await Promise.all([
-        code.boundingBox(),
-        panel.getByRole("button", { name: "Copy code", exact: true }).boundingBox(),
+      const [linkBox, copyBox] = await Promise.all([
+        link.boundingBox(),
+        panel.getByRole("button", { name: "Copy link", exact: true }).boundingBox(),
       ]);
-      expect(codeBox!.x + codeBox!.width).toBeLessThanOrEqual(copyBox!.x);
+      expect(linkBox!.x + linkBox!.width).toBeLessThanOrEqual(copyBox!.x);
       expect(copyBox!.x + copyBox!.width).toBeLessThanOrEqual(width);
     }
-    await page.screenshot({ path: info.outputPath("letter-code-desktop.png") });
+    await page.screenshot({ path: info.outputPath("letter-code-desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 320, height: 844 });
-    await page.screenshot({ path: info.outputPath("letter-code-mobile.png") });
+    await page.screenshot({ path: info.outputPath("letter-code-mobile.png"), fullPage: true });
 
     const receiver = runCroc(
-      [...commonCLIArgs(), ...(content === "text" ? ["--quiet"] : ["--out", destination])],
-      secret,
+      ["--yes", "--overwrite", "--disable-clipboard", "--no-update-check", ...(content === "text" ? ["--quiet"] : ["--out", destination])],
+      await link.inputValue(),
       config,
     );
     try {
       await expect(toggle).toBeDisabled();
       await expect(panel).toContainText(content === "text" ? "Text arrived safely" : "All files arrived safely", { timeout: transferTimeout });
       await receiver.done;
-      if (content === "text") expect(receiver.output()).toBe(text);
+      if (content === "text") expect(receiver.stdout()).toBe(text);
       else await expectDirectory(destination, fixtures);
       await expect(toggle).toBeChecked();
     } finally {
@@ -1158,7 +1146,7 @@ test("Web → CLI sends exact multiline Unicode text", async ({
   await fs.mkdir(configDirectory, { recursive: true });
   await configurePage(page);
   const panel = page.locator(".send-panel");
-  await panel.getByRole("button", { name: "Send text instead" }).click();
+  await panel.getByRole("tab", { name: "Send text" }).click();
   await panel.getByLabel("Text to send").fill(message);
   await panel.getByRole("button", { name: "Send text" }).click();
   const secret = await readGeneratedSecret(panel);
@@ -1172,7 +1160,7 @@ test("Web → CLI sends exact multiline Unicode text", async ({
       timeout: transferTimeout,
     });
     await cli.done;
-    expect(cli.output()).toBe(message);
+    expect(cli.stdout()).toBe(message);
   } finally {
     cli.stop();
     await cli.done.catch(() => undefined);
@@ -1478,11 +1466,11 @@ test("CLI → Web rejects a wrong password before offering metadata", async ({
   const stopped = cli.done.catch(() => undefined);
   try {
     await expect(panel).toContainText(
-      /confirmation failed|incorrect passphrase|Relay connection closed/i,
+      /could not authenticate|confirmation failed|incorrect passphrase|Relay connection closed/i,
       { timeout: transferTimeout },
     );
     await stopped;
-    expect(cli.output()).toMatch(/confirmation failed|password mismatch/i);
+    expect(cli.output()).toMatch(/authentication failed|confirmation failed|password mismatch/i);
     await expect(
       panel.getByRole("button", { name: "Download files" }),
     ).toHaveCount(0);
@@ -1524,7 +1512,7 @@ test("Web → Web repeats exact multiline Unicode text transfers in the same pag
       to = await receiver.newPage();
     await Promise.all([configurePage(from), configurePage(to)]);
     const sendPanel = from.locator(".send-panel");
-    await sendPanel.getByRole("button", { name: "Send text instead" }).click();
+    await sendPanel.getByRole("tab", { name: "Send text" }).click();
     for (const message of [
       "hello 🐊\n\n世界\nfinal line\n",
       "second transfer\n\tindented text 🦀\n",
@@ -2022,99 +2010,188 @@ test("small-file bundles cancel an active payload and retry without reloading", 
 });
 
 
-for (const direction of ["CLI → Web", "Web → CLI"]) {
-  for (const requester of ["CLI", "Web"]) {
-    test(`SAS ${direction}, requested by ${requester}`, async ({ page }, info) => {
-      const fixtures = await createFixtures(info);
-      const destination = info.outputPath("sas-received");
-      const config = info.outputPath("sas-config");
-      await fs.mkdir(destination, { recursive: true });
-      await fs.mkdir(config, { recursive: true });
-      await configurePage(page);
-      const args = [...commonCLIArgs(), "--no-update-check", ...(direction === "Web → CLI" && requester === "CLI" ? ["--quiet"] : []), ...(requester === "CLI" ? ["--confirm"] : [])];
-      let panel: Locator;
-      let cli: RunningCroc;
-      if (direction === "CLI → Web") {
-        await chooseTask(page, "Receive files");
-        panel = page.locator(".receive-panel");
-        if (requester === "Web") await panel.getByLabel("Confirm with verification words").check();
-        const secret = "sas-cli-browser-" + requester.toLowerCase();
-        await panel.getByLabel("Croc code or stored link").fill(secret);
-        await panel.getByLabel("Croc code or stored link").press("Enter");
-        cli = runCroc([...args, "send", "--no-local", ...fixtures.paths], secret, config, crocBinary, {}, true);
-      } else {
-        panel = await prepareWebSender(page, fixtures);
-        if (requester === "Web") await panel.getByLabel("Confirm with verification words").check();
-        await panel.getByRole("button", { name: "Send 3 files" }).click();
-        const secret = await readGeneratedSecret(panel);
-        cli = runCroc([...args, "--out", destination], secret, config, crocBinary, {}, true);
-      }
-      void cli.done.catch(() => undefined);
-      try {
-        await expect(panel.getByRole("button", { name: "Words match" })).toBeVisible();
-        await expect.poll(() => cli.output()).toContain("Do both words match? (y/N)");
-        const nativeWords = cli.output().match(/Verification words: ([^\r\n]+)/)?.[1];
-        expect(await panel.locator(".sas-words").textContent()).toBe(nativeWords);
-        await expect(panel.getByRole("button", { name: "Download files" })).toHaveCount(0);
-        expect(await fs.readdir(destination)).toEqual([]);
-        await panel.getByRole("button", { name: "Words match" }).click();
-        // --yes on the CLI must still leave the SAS gate closed.
-        expect(cli.output()).not.toContain("Receiving (");
-        cli.child.stdin!.write("yes\n");
+for (const mode of ["auto", "spake2", "pq"]) {
+  for (const direction of ["CLI → Web", "Web → CLI"]) {
+    for (const requester of ["CLI", "Web"]) {
+      test(`SAS ${mode} ${direction}, requested by ${requester}`, async ({
+        page,
+      }, info) => {
+        const fixtures = await createFixtures(info);
+        const destination = info.outputPath("sas-received");
+        const config = info.outputPath("sas-config");
+        await fs.mkdir(destination, { recursive: true });
+        await fs.mkdir(config, { recursive: true });
+        await configurePage(page, mode === "spake2" ? webAddress + "?pake=spake2" : webAddress);
+        const args = [
+          ...commonCLIArgs(),
+          "--pake",
+          mode,
+          "--no-update-check",
+          ...(direction === "Web → CLI" && requester === "CLI"
+            ? ["--quiet"]
+            : []),
+          ...(requester === "CLI" ? ["--confirm"] : []),
+        ];
+        let panel: Locator;
+        let cli: RunningCroc;
         if (direction === "CLI → Web") {
-          const downloads = await acceptAsDownloads(page, panel);
-          await expectDownloads(downloads, fixtures);
+          await chooseTask(page, "Receive files");
+          panel = page.locator(".receive-panel");
+          if (mode === "pq")
+            await panel
+              .getByLabel("Require post-quantum key exchange (experimental)")
+              .check();
+          if (requester === "Web")
+            await panel.getByLabel("Require confirmation").check();
+          const secret = "sas-cli-browser-" + requester.toLowerCase();
+          await panel.getByLabel("Croc code or stored link").fill(secret);
+          await panel.getByLabel("Croc code or stored link").press("Enter");
+          cli = runCroc(
+            [...args, "send", "--no-local", ...fixtures.paths],
+            secret,
+            config,
+            crocBinary,
+            {},
+            true,
+          );
         } else {
-          await expect(panel).toContainText("All files arrived safely", { timeout: transferTimeout });
-          await expectDirectory(destination, fixtures);
+          panel = await prepareWebSender(page, fixtures);
+          if (mode === "pq")
+            await panel
+              .getByLabel("Require post-quantum key exchange (experimental)")
+              .check();
+          if (requester === "Web")
+            await panel.getByLabel("Require confirmation").check();
+          await panel.getByRole("button", { name: "Send 3 files" }).click();
+          const secret = await readGeneratedSecret(panel);
+          cli = runCroc(
+            [...args, "--out", destination],
+            secret,
+            config,
+            crocBinary,
+            {},
+            true,
+          );
         }
-        await cli.done;
-      } finally { cli.stop(); await cli.done.catch(() => undefined); }
+        void cli.done.catch(() => undefined);
+        try {
+          await expect(
+            panel.getByRole("button", { name: "Words match" }),
+          ).toBeVisible();
+          await expect
+            .poll(() => cli.output())
+            .toContain("Do both words match? (y/N)");
+          const nativeWords = cli
+            .output()
+            .match(/Verification words: ([^\r\n]+)/)?.[1];
+          expect(await panel.locator(".sas-words").textContent()).toBe(
+            nativeWords,
+          );
+          await expect(
+            panel.getByRole("button", { name: "Download files" }),
+          ).toHaveCount(0);
+          expect(await fs.readdir(destination)).toEqual([]);
+          await panel.getByRole("button", { name: "Words match" }).click();
+          // --yes on the CLI must still leave the SAS gate closed.
+          expect(cli.output()).not.toContain("Receiving (");
+          cli.child.stdin!.write("yes\n");
+          if (direction === "CLI → Web") {
+            const downloads = await acceptAsDownloads(page, panel);
+            await expectDownloads(downloads, fixtures);
+          } else {
+            await expect(panel).toContainText("All files arrived safely", {
+              timeout: transferTimeout,
+            });
+            await expectDirectory(destination, fixtures);
+          }
+          await cli.done;
+        } finally {
+          cli.stop();
+          await cli.done.catch(() => undefined);
+        }
+      });
+    }
+  }
+
+  for (const requester of ["sender", "receiver", "both", "reject"]) {
+    test(`SAS ${mode} Web → Web ${requester}`, async ({ browser }, info) => {
+      const fixtures = await createFixtures(info);
+      const senderContext = await browser.newContext({ acceptDownloads: true });
+      const receiverContext = await browser.newContext({
+        acceptDownloads: true,
+      });
+      const sender = await senderContext.newPage();
+      const receiver = await receiverContext.newPage();
+      try {
+        await Promise.all([configurePage(sender, mode === "spake2" ? webAddress + "?pake=spake2" : webAddress), configurePage(receiver, mode === "spake2" ? webAddress + "?pake=spake2" : webAddress)]);
+        const sendPanel = await prepareWebSender(sender, fixtures);
+        if (mode === "pq")
+          await sendPanel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        if (requester !== "receiver")
+          await sendPanel.getByLabel("Require confirmation").check();
+        await sendPanel.getByRole("button", { name: "Send 3 files" }).click();
+        const secret = await readGeneratedSecret(sendPanel);
+        await chooseTask(receiver, "Receive files");
+        const receivePanel = receiver.locator(".receive-panel");
+        if (mode === "pq")
+          await receivePanel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        if (requester === "receiver" || requester === "both")
+          await receivePanel
+            .getByLabel("Require confirmation")
+            .check();
+        await receivePanel.getByLabel("Croc code or stored link").fill(secret);
+        await receivePanel
+          .getByLabel("Croc code or stored link")
+          .press("Enter");
+        await expect(
+          sendPanel.getByRole("button", { name: "Words match" }),
+        ).toBeVisible();
+        await expect(
+          receivePanel.getByRole("button", { name: "Words match" }),
+        ).toBeVisible();
+        expect(await sendPanel.locator(".sas-words").textContent()).toBe(
+          await receivePanel.locator(".sas-words").textContent(),
+        );
+        await expect(
+          receivePanel.getByRole("button", { name: "Download files" }),
+        ).toHaveCount(0);
+        if (requester === "reject") {
+          await receivePanel
+            .locator(".sas-verification")
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await expect(sendPanel.locator(".sas-verification")).toHaveCount(0);
+          await expect(receivePanel.locator(".sas-verification")).toHaveCount(
+            0,
+          );
+          await expect(
+            receivePanel.getByRole("button", { name: "Download files" }),
+          ).toHaveCount(0);
+          return;
+        }
+        await sender.screenshot({
+          path: info.outputPath("sas-comparison.png"),
+        });
+        await sendPanel.getByRole("button", { name: "Words match" }).click();
+        await expect(
+          receivePanel.getByRole("button", { name: "Download files" }),
+        ).toHaveCount(0);
+        await receivePanel.getByRole("button", { name: "Words match" }).click();
+        const downloads = await acceptAsDownloads(receiver, receivePanel);
+        await expectDownloads(downloads, fixtures);
+        await expect(sendPanel).toContainText("All files arrived safely", {
+          timeout: transferTimeout,
+        });
+      } finally {
+        await Promise.all([senderContext.close(), receiverContext.close()]);
+      }
     });
   }
 }
-
-for (const requester of ["sender", "receiver", "both", "reject"]) {
-  test(`SAS Web → Web ${requester}`, async ({ browser }, info) => {
-    const fixtures = await createFixtures(info);
-    const senderContext = await browser.newContext({ acceptDownloads: true });
-    const receiverContext = await browser.newContext({ acceptDownloads: true });
-    const sender = await senderContext.newPage();
-    const receiver = await receiverContext.newPage();
-    try {
-      await Promise.all([configurePage(sender), configurePage(receiver)]);
-      const sendPanel = await prepareWebSender(sender, fixtures);
-      if (requester !== "receiver") await sendPanel.getByLabel("Confirm with verification words").check();
-      await sendPanel.getByRole("button", { name: "Send 3 files" }).click();
-      const secret = await readGeneratedSecret(sendPanel);
-      await chooseTask(receiver, "Receive files");
-      const receivePanel = receiver.locator(".receive-panel");
-      if (requester === "receiver" || requester === "both") await receivePanel.getByLabel("Confirm with verification words").check();
-      await receivePanel.getByLabel("Croc code or stored link").fill(secret);
-      await receivePanel.getByLabel("Croc code or stored link").press("Enter");
-      await expect(sendPanel.getByRole("button", { name: "Words match" })).toBeVisible();
-      await expect(receivePanel.getByRole("button", { name: "Words match" })).toBeVisible();
-      expect(await sendPanel.locator(".sas-words").textContent()).toBe(await receivePanel.locator(".sas-words").textContent());
-      await expect(receivePanel.getByRole("button", { name: "Download files" })).toHaveCount(0);
-      if (requester === "reject") {
-        await receivePanel.locator(".sas-verification").getByRole("button", { name: "Cancel", exact: true }).click();
-        await expect(sendPanel.locator(".sas-verification")).toHaveCount(0);
-        await expect(receivePanel.locator(".sas-verification")).toHaveCount(0);
-        await expect(receivePanel.getByRole("button", { name: "Download files" })).toHaveCount(0);
-        return;
-      }
-      await sender.screenshot({ path: info.outputPath("sas-comparison.png") });
-      await sendPanel.getByRole("button", { name: "Words match" }).click();
-      await expect(receivePanel.getByRole("button", { name: "Download files" })).toHaveCount(0);
-      await receivePanel.getByRole("button", { name: "Words match" }).click();
-      const downloads = await acceptAsDownloads(receiver, receivePanel);
-      await expectDownloads(downloads, fixtures);
-      await expect(sendPanel).toContainText("All files arrived safely", { timeout: transferTimeout });
-    } finally { await Promise.all([senderContext.close(), receiverContext.close()]); }
-  });
-}
-
-
 test("SAS CLI text stays hidden until both comparisons and file consent", async ({ page }, info) => {
   await configurePage(page);
   const config = info.outputPath("sas-text-config");
@@ -2172,14 +2249,14 @@ for (const direction of ["legacy → Web", "Web → legacy"]) {
       if (direction === "legacy → Web") {
         await chooseTask(page, "Receive files");
         panel = page.locator(".receive-panel");
-        if (confirm) await panel.getByLabel("Confirm with verification words").check();
+        if (confirm) await panel.getByLabel("Require confirmation").check();
         const secret = "sas-legacy-to-browser";
         await panel.getByLabel("Croc code or stored link").fill(secret);
         await panel.getByLabel("Croc code or stored link").press("Enter");
         cli = runCroc([...commonCLIArgs(), "send", "--no-local", ...fixtures.paths], secret, config, legacy);
       } else {
         panel = await prepareWebSender(page, fixtures);
-        if (confirm) await panel.getByLabel("Confirm with verification words").check();
+        if (confirm) await panel.getByLabel("Require confirmation").check();
         await panel.getByRole("button", { name: "Send 3 files" }).click();
         const secret = await readGeneratedSecret(panel);
         cli = runCroc([...commonCLIArgs(), "--out", destination], secret, config, legacy);
@@ -2222,4 +2299,451 @@ test("Legacy --ask prompts for machine ID without enabling SAS", async ({ page }
     await expectDownloads(downloads, fixtures);
     await cli.done;
   } finally { cli.stop(); await cli.done.catch(() => undefined); }
+});
+
+for (const direction of ["CLI → Web", "Web → CLI"]) {
+  for (const failure of ["wrong code", "explicit SPAKE2"]) {
+    test(`PQ rejects ${direction} ${failure} before metadata`, async ({
+      page,
+    }, info) => {
+      const fixtures = await createFixtures(info),
+        config = info.outputPath("pq-config"),
+        destination = info.outputPath("pq-rejected");
+      await fs.mkdir(config, { recursive: true });
+      await fs.mkdir(destination, { recursive: true });
+      await configurePage(page);
+      const sending = direction === "Web → CLI";
+      const webMode = true;
+      const cliMode = failure === "wrong code";
+      let cli: RunningCroc, panel: Locator;
+      const args = [
+        ...commonCLIArgs(),
+        "--no-update-check",
+        "--pake",
+        cliMode ? "pq" : "spake2",
+      ];
+      if (sending) {
+        panel = await prepareWebSender(page, fixtures);
+        if (webMode)
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        await panel.getByRole("button", { name: "Send 3 files" }).click();
+        let secret = await readGeneratedSecret(panel);
+        if (failure === "wrong code")
+          secret = secret.split("-").slice(0, -1).join("-") + "-wrong";
+        cli = runCroc([...args, "--out", destination], secret, config);
+      } else {
+        await chooseTask(page, "Receive files");
+        panel = page.locator(".receive-panel");
+        if (webMode)
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        await panel
+          .getByLabel("Croc code or stored link")
+          .fill(
+            failure === "wrong code"
+              ? "room-wrong-password"
+              : "room-right-password",
+          );
+        await panel.getByLabel("Croc code or stored link").press("Enter");
+        cli = runCroc(
+          [...args, "send", "--no-local", ...fixtures.paths],
+          "room-right-password",
+          config,
+        );
+      }
+      void cli.done.catch(() => undefined);
+      try {
+        await expect(cli.done).rejects.toThrow();
+        await expect(
+          panel.getByRole("button", { name: "Download files" }),
+        ).toHaveCount(0);
+        await expect(panel.locator(".offer")).toHaveCount(0);
+        expect(await fs.readdir(destination)).toEqual([]);
+        if (failure !== "wrong code")
+          await expect
+            .poll(async () => cli.output() + (await panel.textContent()))
+            .toMatch(/mode mismatch|incompatible/);
+      } finally {
+        cli.stop();
+        await cli.done.catch(() => undefined);
+      }
+    });
+  }
+}
+
+for (const failure of ["wrong code"]) {
+  test(`PQ Web → Web rejects ${failure} without a file offer`, async ({ browser }, info) => {
+    const fixtures = await createFixtures(info);
+    const a = await browser.newContext({ acceptDownloads: true }), b = await browser.newContext({ acceptDownloads: true });
+    const verifyA = await disableWasm(a), verifyB = await disableWasm(b);
+    const sender = await a.newPage(), receiver = await b.newPage();
+    try {
+      await Promise.all([configurePage(sender), configurePage(receiver)]);
+      const send = await prepareWebSender(sender, fixtures);
+      if (failure !== "PQ receiver") await send.getByLabel("Require post-quantum key exchange (experimental)").check();
+      await send.getByRole("button", {name:"Send 3 files"}).click();
+      let secret = await readGeneratedSecret(send);
+      if (failure === "wrong code") secret = secret.split("-").slice(0,-1).join("-")+"-wrong";
+      await chooseTask(receiver,"Receive files");
+      const receive = receiver.locator(".receive-panel");
+      if (failure !== "PQ sender") await receive.getByLabel("Require post-quantum key exchange (experimental)").check();
+      await receive.getByLabel("Croc code or stored link").fill(secret);
+      await receive.getByLabel("Croc code or stored link").press("Enter");
+      await expect(send.getByRole("button",{name:"Cancel transfer"})).toHaveCount(0);
+      await expect(receive.getByRole("button",{name:"Cancel receive"})).toHaveCount(0);
+      await expect(receive.locator(".offer")).toHaveCount(0);
+      if (failure !== "wrong code") await expect.poll(async()=>[await send.textContent(),await receive.textContent()].join(" ")).toMatch(/mode mismatch/);
+      await verifyA(); await verifyB();
+    } finally { await a.close(); await b.close(); }
+  });
+}
+
+test("PQ browser receive link preserves mode after cancelling and retrying", async ({browser},info)=>{
+  const fixtures=await createFixtures(info);
+  const a=await browser.newContext({acceptDownloads:true}),b=await browser.newContext({acceptDownloads:true});
+  const verifyA=await disableWasm(a),verifyB=await disableWasm(b);
+  const sender=await a.newPage(),receiver=await b.newPage();
+  try{
+    await Promise.all([configurePage(sender),configurePage(receiver)]);
+    const send=await prepareWebSender(sender,fixtures);
+    await send.getByLabel("Require post-quantum key exchange (experimental)").check();
+    await send.getByRole("button",{name:"Send 3 files"}).click();
+    await send.getByRole("button",{name:"Cancel transfer"}).click();
+    await expect(send).toContainText("Transfer cancelled");
+    await send.getByRole("button",{name:"Send 3 files"}).click();
+    const code=await readGeneratedSecret(send);
+    const link=await send.getByLabel("Share link", {exact:true}).inputValue();
+    expect(new URL(link!).searchParams.get("code")).toBe(code);
+    await receiver.goto(link!);
+    const receive=receiver.locator(".receive-panel");
+    await expect(receive.getByLabel("Require post-quantum key exchange (experimental)")).toBeChecked();
+    const downloads=await acceptAsDownloads(receiver,receive);
+    await expectDownloads(downloads,fixtures);
+    await expect(send).toContainText("All files arrived safely");
+    await verifyA();await verifyB();
+  }finally{await a.close();await b.close();}
+});
+
+for (const direction of ["CLI → Web", "Web → CLI"]) {
+  for (const requester of ["none", "CLI", "Web"]) {
+    test(`Automatic PAKE ${direction} required by ${requester}`, async ({
+      page,
+    }, info) => {
+      const fixtures = await createFixtures(info),
+        config = info.outputPath("auto-config"),
+        destination = info.outputPath("auto-received");
+      await fs.mkdir(config, { recursive: true });
+      await fs.mkdir(destination, { recursive: true });
+      await configurePage(page);
+      const args = [
+        ...commonCLIArgs(),
+        "--debug",
+        "--no-update-check",
+        "--confirm",
+        ...(requester === "CLI" ? ["--pake", "pq"] : []),
+      ];
+      let panel: Locator, cli: RunningCroc;
+      if (direction === "CLI → Web") {
+        await chooseTask(page, "Receive files");
+        panel = page.locator(".receive-panel");
+        if (requester === "Web")
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        const secret = "auto-cli-browser-" + requester.toLowerCase();
+        await panel.getByLabel("Croc code or stored link").fill(secret);
+        await panel.getByLabel("Croc code or stored link").press("Enter");
+        cli = runCroc(
+          [...args, "send", "--no-local", ...fixtures.paths],
+          secret,
+          config,
+          crocBinary,
+          {},
+          true,
+        );
+      } else {
+        panel = await prepareWebSender(page, fixtures);
+        if (requester === "Web")
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        await panel.getByRole("button", { name: "Send 3 files" }).click();
+        cli = runCroc(
+          [...args, "--out", destination],
+          await readGeneratedSecret(panel),
+          config,
+          crocBinary,
+          {},
+          true,
+        );
+      }
+      void cli.done.catch(() => undefined);
+      try {
+        await expect(
+          panel.getByRole("button", { name: "Words match" }),
+        ).toBeVisible();
+        await expect
+          .poll(() => cli.output())
+          .toContain("Do both words match? (y/N)");
+        expect(await panel.locator(".sas-words").textContent()).toBe(
+          cli.output().match(/Verification words: ([^\r\n]+)/)?.[1],
+        );
+        expect(cli.output()).toContain("peer PAKE confirmed using pq");
+        await expect(panel.locator(".offer")).toHaveCount(0);
+        expect(await fs.readdir(destination)).toEqual([]);
+        await panel.getByRole("button", { name: "Words match" }).click();
+        cli.child.stdin!.write("yes\n");
+        if (direction === "CLI → Web")
+          await expectDownloads(await acceptAsDownloads(page, panel), fixtures);
+        else {
+          await expect(panel).toContainText("All files arrived safely", {
+            timeout: transferTimeout,
+          });
+          await expectDirectory(destination, fixtures);
+        }
+        await cli.done;
+      } finally {
+        cli.stop();
+        await cli.done.catch(() => undefined);
+      }
+    });
+  }
+}
+
+for (const direction of ["CLI → Web", "Web → CLI"]) {
+  for (const strict of [false, true]) {
+    test(`Pre-PQ compatibility ${direction} requirePQ=${strict}`, async ({
+      page,
+    }, info) => {
+      const legacy = process.env.CROC_E2E_PQ_LEGACY_BINARY;
+      test.skip(
+        !legacy,
+        "Set CROC_E2E_PQ_LEGACY_BINARY to a v2-only croc binary",
+      );
+      const fixtures = await createFixtures(info),
+        config = info.outputPath("legacy-pq-config"),
+        destination = info.outputPath("legacy-pq-out");
+      await fs.mkdir(config, { recursive: true });
+      await fs.mkdir(destination, { recursive: true });
+      await configurePage(page);
+      let panel: Locator, cli: RunningCroc;
+      if (direction === "CLI → Web") {
+        await chooseTask(page, "Receive files");
+        panel = page.locator(".receive-panel");
+        if (strict)
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        const code = "old-cli-browser-code";
+        await panel.getByLabel("Croc code or stored link").fill(code);
+        await panel.getByLabel("Croc code or stored link").press("Enter");
+        cli = runCroc(
+          [
+            ...commonCLIArgs(),
+            "--no-update-check",
+            "send",
+            "--no-local",
+            ...fixtures.paths,
+          ],
+          code,
+          config,
+          legacy,
+        );
+      } else {
+        panel = await prepareWebSender(page, fixtures);
+        if (strict)
+          await panel
+            .getByLabel("Require post-quantum key exchange (experimental)")
+            .check();
+        await panel.getByRole("button", { name: "Send 3 files" }).click();
+        cli = runCroc(
+          [...commonCLIArgs(), "--no-update-check", "--out", destination],
+          await readGeneratedSecret(panel),
+          config,
+          legacy,
+        );
+      }
+      void cli.done.catch(() => undefined);
+      try {
+        if (strict) {
+          await expect(cli.done).rejects.toThrow();
+          await expect(panel.locator(".offer")).toHaveCount(0);
+          expect(await fs.readdir(destination)).toEqual([]);
+        } else {
+          if (direction === "CLI → Web")
+            await expectDownloads(
+              await acceptAsDownloads(page, panel),
+              fixtures,
+            );
+          else {
+            await expect(panel).toContainText("All files arrived safely", {
+              timeout: transferTimeout,
+            });
+            await expectDirectory(destination, fixtures);
+          }
+          await cli.done;
+        }
+      } finally {
+        cli.stop();
+        await cli.done.catch(() => undefined);
+      }
+    });
+  }
+}
+
+for (const direction of ["CLI → Web", "Web → CLI"]) {
+  test(`Explicit curve selects SPAKE2 ${direction}`, async ({ page }, info) => {
+    const fixtures = await createFixtures(info),
+      config = info.outputPath("curve-config"),
+      destination = info.outputPath("curve-received");
+    await fs.mkdir(config, { recursive: true });
+    await fs.mkdir(destination, { recursive: true });
+    await configurePage(page);
+    const args = [...commonCLIArgs(), "--debug", "--no-update-check", "--curve", "p521"];
+    let panel: Locator, cli: RunningCroc;
+    if (direction === "CLI → Web") {
+      panel = await connectWebReceiver(page, "explicit-curve-private-password");
+      cli = runCroc([...args, "send", "--no-local", ...fixtures.paths], "explicit-curve-private-password", config);
+    } else {
+      panel = await prepareWebSender(page, fixtures);
+      await panel.getByRole("button", { name: "Send 3 files" }).click();
+      cli = runCroc([...args, "--out", destination], await readGeneratedSecret(panel), config);
+    }
+    void cli.done.catch(() => undefined);
+    try {
+      if (direction === "CLI → Web")
+        await expectDownloads(await acceptAsDownloads(page, panel), fixtures);
+      else {
+        await expect(panel).toContainText("All files arrived safely");
+        await expectDirectory(destination, fixtures);
+      }
+      await cli.done;
+      expect(cli.output()).toContain("peer PAKE confirmed using spake2");
+      expect(cli.output()).not.toContain("peer PAKE confirmed using pq");
+    } finally {
+      cli.stop();
+      await cli.done.catch(() => undefined);
+    }
+  });
+}
+
+// Run explicitly with CROC_E2E_ADVERSARIAL=1. The test-only loopback proxy
+// intercepts actual framed control traffic after real relay admission.
+test.describe("Adversarial relay", () => {
+  const faultURL = process.env.CROC_E2E_FAULT_URL;
+  test.skip(!faultURL, "Set CROC_E2E_ADVERSARIAL=1 for real relay faults");
+  const faults = [
+    ["none", ""],
+    ["payload", "pake:1"], ["payload", "pake:2"], ["payload", "pake:3"],
+    ["nonce", "pake:2"], ["suite", "pake:1"],
+    ["features", "pake:1"], ["features", "pake:2"], ["features", "offer"],
+    ["payload", "confirm:1"], ["payload", "confirm:2"],
+    ["duplicate", "pake:1"], ["duplicate", "pake:2"], ["duplicate", "pake:3"],
+    ["replay", "pake:1"], ["replay", "pake:2"], ["replay", "pake:3"],
+    ["reorder", "pake:3"],
+    ["drop", "pake:1"], ["drop", "pake:2"], ["drop", "pake:3"],
+    ["drop", "confirm:1"], ["drop", "confirm:2"],
+  ] as const;
+  for (const direction of ["CLI → Web", "Web → CLI", "Web → Web"]) {
+    for (const [kind, target] of faults) {
+      test(`${direction} ${kind} ${target}`, async ({ browser, page, request }, info) => {
+        const fixtures = await createFixtures(info),
+          destination = info.outputPath("fault-received"),
+          config = info.outputPath("fault-config");
+        await fs.mkdir(destination, { recursive: true });
+        await fs.mkdir(config, { recursive: true });
+        const api = async (path: string, data?: unknown) => {
+          const response = await request.post(`${faultURL}${path}`, { data });
+          expect(response.ok()).toBe(true);
+        };
+        await api("/close");
+        await api("/arm", { kind, target });
+        let cli: RunningCroc | undefined;
+        let secondContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+        let verifySecond: (() => Promise<void>) | undefined;
+        let send: Locator | undefined, receive: Locator | undefined, receivePage = page;
+        const downloads: Download[] = [];
+        const options = [...commonCLIArgs(), "--debug", "--no-update-check"];
+        const events = async () => (await request.get(`${faultURL}/events`)).json();
+        try {
+          await configurePage(page);
+          if (direction === "CLI → Web") {
+            receive = await connectWebReceiver(page, "fault-room-private-password");
+            cli = runCroc([...options, "send", "--no-local", ...fixtures.paths], "fault-room-private-password", config);
+          } else {
+            send = await prepareWebSender(page, fixtures);
+            await send.getByRole("button", { name: "Send 3 files" }).click();
+            const secret = await readGeneratedSecret(send);
+            if (direction === "Web → CLI")
+              cli = runCroc([...options, "--out", destination], secret, config);
+            else {
+              secondContext = await browser.newContext({ acceptDownloads: true });
+              verifySecond = await disableWasm(secondContext);
+              receivePage = await secondContext.newPage();
+              await configurePage(receivePage);
+              receive = await connectWebReceiver(receivePage, secret);
+            }
+          }
+          void cli?.done.catch(() => undefined);
+          receivePage.on("download", (d) => downloads.push(d));
+          if (kind === "none") {
+            if (receive) await expectDownloads(await acceptAsDownloads(receivePage, receive), fixtures);
+            else {
+              await expect(send!).toContainText("All files arrived safely");
+              await expectDirectory(destination, fixtures);
+            }
+            await cli?.done;
+            const observed = await events();
+            expect(observed.frames).toEqual(expect.arrayContaining(["pake:1", "pake:2", "pake:3", "confirm:1", "confirm:2"]));
+            expect(observed.afterPQVersions.every((v: number) => v === 3)).toBe(true);
+            await api("/cache"); // Only a byte-verified successful session can supply replay frames.
+          } else {
+            await expect.poll(async () => (await events()).hit).toBe(true);
+            if (kind === "drop") {
+              // A dropped frame keeps the real connection open. Verify the
+              // metadata gate while stalled, then exercise explicit cancellation.
+              const start = Date.now();
+              await expect.poll(async () => {
+                if (receive) expect(await receive.locator(".offer").count()).toBe(0);
+                expect(await fs.readdir(destination)).toEqual([]);
+                expect(downloads).toHaveLength(0);
+                return Date.now() - start;
+              }).toBeGreaterThan(300);
+              const cancel = receive
+                ? receive.getByRole("button", { name: "Cancel receive" })
+                : send!.getByRole("button", { name: "Cancel transfer" });
+              // Dropping flight 3 can already trigger rejection when the
+              // following confirmation arrives before that flight.
+              if (await cancel.isVisible()) await cancel.click();
+            }
+            if (cli) await expect(cli.done).rejects.toThrow();
+            if (receive) {
+              await expect(receive.getByRole("button", { name: "Cancel receive" })).toHaveCount(0);
+              await expect(receive.locator(".offer")).toHaveCount(0);
+            }
+            if (send) await expect(send.getByRole("button", { name: "Cancel transfer" })).toHaveCount(0);
+            expect(await fs.readdir(destination)).toEqual([]);
+            expect(downloads).toHaveLength(0);
+            if (direction === "Web → CLI")
+              for (const name of fixtures.contents.keys()) expect(cli!.output()).not.toContain(name);
+            const observed = await events();
+            expect(observed.hit).toBe(true);
+            expect(observed.afterPQVersions.every((v: number) => v === 3)).toBe(true);
+          }
+          const observations = JSON.stringify(await events(), null, 2);
+          await fs.writeFile(info.outputPath("relay-observations.json"), observations + "\n");
+          await info.attach("relay-observations", { body: observations, contentType: "application/json" });
+          await verifySecond?.();
+        } finally {
+          cli?.stop();
+          await fetch(`${faultURL}/close`, { method: "POST" }).catch(() => undefined);
+          await cli?.done.catch(() => undefined);
+          await secondContext?.close();
+        }
+      });
+    }
+  }
 });

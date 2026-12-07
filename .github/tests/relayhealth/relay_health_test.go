@@ -44,7 +44,11 @@ func TestPublicRelays(t *testing.T) {
 		artifacts = t.TempDir()
 	}
 	opts := checkOptions{binary, artifacts, 3, 45 * time.Second, 5 * time.Second}
-	addresses := publicrelay.Relays()
+	directory, err := publicrelay.DefaultResolver().Lookup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses := directory.Addresses
 	if len(addresses) == 0 {
 		t.Fatal("public relay pool is empty")
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/pakekey"
+	"github.com/schollz/croc/v11/src/publicrelay"
 	"github.com/schollz/croc/v11/src/tcp"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/term"
@@ -157,7 +158,15 @@ func newJoinClient(ctx context.Context, config ClientConfig, deps clientDeps) (*
 	default:
 		return nil, fmt.Errorf("unsupported SSH transport mode %q", config.TransportMode)
 	}
-	relay, err := relayForCode(config.RelayAddress, config.Code)
+	var relays []string
+	if config.RelayAddress == "" {
+		directory, err := publicrelay.DefaultResolver().Resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		relays = directory.Addresses
+	}
+	relay, err := relayForCode(config.RelayAddress, config.Code, relays)
 	if err != nil {
 		return nil, err
 	}

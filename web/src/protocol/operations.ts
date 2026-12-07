@@ -1,3 +1,5 @@
+import type { PQHandshake } from "./pq";
+import type { CrocMessage } from "./types";
 import { Pake } from "./pake";
 import { XXH64 } from "./xxh64";
 import { compress, decompress } from "./compression";
@@ -13,9 +15,48 @@ import {
 // One instance belongs to one worker. Context handles never escape that owner.
 export class ProtocolOperations {
   private next = 1;
+  private pqs = new Map<number, PQHandshake>();
   private pakes = new Map<number, Pake>();
   private ciphers = new Map<number, CryptoKey>();
   private hashes = new Map<number, XXH64>();
+  async pqStart(
+    password: Uint8Array,
+    purpose: string,
+    room: string,
+    features: string[],
+  ) {
+    const { startPQ } = await import("./pq");
+    const value = startPQ(password, purpose, room, features);
+    const handle = this.next++;
+    this.pqs.set(handle, value.state);
+    return { handle, frame: value.frame };
+  }
+  async pqRespond(
+    password: Uint8Array,
+    purpose: string,
+    room: string,
+    frame: CrocMessage,
+    features: string[],
+  ) {
+    const { respondPQ } = await import("./pq");
+    const value = respondPQ(password, purpose, room, frame, features);
+    const handle = this.next++;
+    this.pqs.set(handle, value.state);
+    return { handle, frame: value.frame };
+  }
+  pqFinish(handle: number, frame: CrocMessage) {
+    const value = this.get(this.pqs, handle);
+    this.pqs.delete(handle);
+    try {
+      return value.finish(frame);
+    } finally {
+      value.destroy();
+    }
+  }
+  pqRelease(handle: number) {
+    this.pqs.get(handle)?.destroy();
+    this.pqs.delete(handle);
+  }
   pakeInit(password: Uint8Array, role: 0 | 1, curve: string) {
     return this.start(new Pake(password, role, curve));
   }

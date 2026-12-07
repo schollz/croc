@@ -16,7 +16,6 @@ import (
 	"github.com/schollz/croc/v11/internal/cli"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/models"
-	"github.com/schollz/croc/v11/src/publicrelay"
 	storeapi "github.com/schollz/croc/v11/src/store"
 	buildversion "github.com/schollz/croc/v11/src/version"
 	"github.com/schollz/croc/v11/src/webassets"
@@ -48,7 +47,7 @@ func newApp(ctx context.Context) *cli.App {
 	app.ArgsUsage = "[public-host[:port]]"
 	app.Flags = []cli.Flag{
 		&cli.StringFlag{Name: "bind", Value: "127.0.0.1:9014", Usage: "local HTTP bind address"},
-		&cli.StringFlag{Name: "relays", Aliases: []string{"relay"}, Value: strings.Join(publicrelay.Relays(), ","), Usage: "ordered comma-separated upstream croc relay hosts"},
+		&cli.StringFlag{Name: "relays", Aliases: []string{"relay"}, Usage: "override DNS discovery with ordered comma-separated upstream croc relay hosts"},
 		&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013,9014,9015,9016,9017", Usage: "allowed upstream relay ports"},
 		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"CROC_PASS"}},
 		&cli.BoolFlag{Name: "debug", Usage: "enable debug logging"},

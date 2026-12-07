@@ -1,0 +1,1163 @@
+{
+  "pins": {
+    "pqpake": "1d8cc01e56dfe3d92a6d768aaa720a4615bb305f",
+    "cpace": "8fb4056e1b9201927d9f651b9970d9d5660c7892",
+    "hashToCurve": "d58a30aa856d8d7a67c1799702d24fde13e23feb"
+  },
+  "suite": "cpaceoquake-p384-mlbuaskem1024",
+  "checks": [
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 0,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "c63739505a6ea66211af77db2d14a2c8407f0b905832d56dde0ee4c0d73691bd"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 1,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "b9dfd33b5166a40925f1479ba60abf72eb9533ab628938a678ae4a2b95882c2c"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 2,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "aa1827a7265b75bca208ef5d5b63fe3b22ca7e1fc1f58e8c734b99fdbee304f7"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 3,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "949e918f824627ce78b79bc110d7ac620f25478d045538d13c33d9593d7b910a"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 4,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "59833bbbfdbe4b45fd2c76adaae59a477307b7be8278edb0e97a3d4a55f18d10"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 5,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "2d807bc4e143fea71d3ab3c24624644c771fb5be633e872fe1fadcab2021f0f7"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 6,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "d9e88188bcaf985ee428b32fa9561b5b4271e8ba4fdb7bf2fd63c24e1cc99fb9"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 7,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "ae5bcb9849f67fd1da36f17e5d49e7f65b5218b1c717788f810b610af9c7b867"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "e3bb2fdae527fa2af861b1d3af146763f872fa7c8931ccd4dda4f2b2bd61c51b"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "4341b214aff85985a562136fefa4ea7313620be75c445975f8a0d4e35764be8a"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "2abcd93cebedc9d86e99ed4366119a7766f41f80a90ecb226da3608fe5f9009c"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "be8da821097335da1aafa30f433ae4e527ed65794925a77cede7576a0ed6f84b"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "681b48676ab05b5a9da33c7a883722e5db115df6d8be1a866d5051d54204dee1"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "5e74ee9e759ca126f206d53bc48f04cc4c2c611398021df2555d43749f3a3fd1"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "575cbbaac1b2dcc915b0955b9ccba04880754f0c1eb6e74a9c3be8a95cd41a16"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "412fe7e7b922ca5e998360a490ad4e625b2780e58dcccfdf640e6a2ef965969e"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "9b2a633a051c64626ccc7db96f471de1217d6a5697bf1818d0bd0671ecb8c544"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "68cd952e6f986052cb86de7dde3dca93a98f153da35cc0587e51832c2fafe264"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "02f7b73e64dcf8011ec4ab3069ef4726303d40c72a406ca0b3b56bc22228a99b"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "b05cad0a055471e93df200e0ef07f1d5720137a4896f8e245bab84dad8010964"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "34a6c1b1eedf23d35c1a13895def597e7d8aee3bf95cce7b68050efe8c584811"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "433ff711849808831f254465a40966ef3d35d8fd7a87b784ab9e25b04df05d33"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "369510d6b3507273baa21acd6681d1f50992bcd5520f0a4202977a0ae9199348"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "06e870529368761513d951eefe07c7aa923f3f612882607867e266d7268e56bc"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "0b56ec0e1cdf8aa70fa7ab4af4299f4c6378c83e16fb624e0a1122d836893b85"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "9b97bd22ad3859f613e862b4099c590ad1f30ecff66b7a4a1deb9a0da03dd0a4"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "93081e16d5db7fb1fd76e76d10d652b40b23951eaa87bee440c25e5d851274a9"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "f04943ab1143e5614faf8a9972182af87bcccf725accf08af56e2cbd44a3d755"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "3653bd69cff353413edd7c8a43d33f57e3142b1c62e02e89826eb5b67b7332cf"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "4060849e3ebaa4c5b3085bc6cd9388fe54fa6c64c1c221f5fe2637491ecfa184"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "d2420434eb515ce12766321e53fd8fbe30bf474c386aed7f290f7c51aa2ec123"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "a23cc3a10ebaab64dc57456f6ab69b3ed50bbb86cc69523dd1e5d25397231e59"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 0,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "25ffe1cf6d36c56b6f3b734324304fd623b8b9b850abc2fe4740d1863aa35e3f"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 1,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "a38cb7c9737841717df59fbf22db60c40f261177d4464c17423ecfd392d58249"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 2,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "9d2eee3ac6ac9883c4c620547e21294afcdd1b9d9cd5a62a71a167c15caaacd4"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 3,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "8a36ff5c07428fc26761e4ebc7cb5252832dc4e87dcb3b630175227364756c19"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 4,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "967b9bb2a2e969a8d140095383b88783ee3258916696d4f30bb339db5da9a42b"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 5,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "b71be4d0c6c5379b4c2b78ad6da4494517b7d740accb90aa58ef89d340c16d98"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 6,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "a89f677284a316c7422bea6727918cc712f113781738bac02d90dc05e0af1784"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 7,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "80d8a6d45985f280f6b63a07f36154c2e0c23c18d412d2ddcaa6ece4e26b0d57"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "ab9ae3e17f3db0301de155418a4940ed9f93c5d6be05210c8f2aad6bbab68898"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "ae4f23247b39943c7b7952ca2111ee62241925c8063a67ca06d78238496012c8"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "8431335c312fdd77e62f635daa2de84257c9d9cbbec30d55c6d32d1cbbe1a418"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "a7f2064cfcd62a99cda1ede2871cdf5be267a9981a69b6695d5f062c258dfd15"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "82710912477cba46f6a1e3675f3e179c46c5a4139fb91ef32411025c874276ee"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "43fac7b96d596d8f4ea65795c990124fee78b83eea6d96614bfe1f2e5ce3e1d6"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "16290d686dac082a9f25b5e4bab8edb4179ee7f85549e55e25809dad65f375ad"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "00ac5a6090ecf75e936ebd3d1ae3a5d868a9075a4e8a489b3601db0914a38c40"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "40b95f7537a6450ca61510c247cf0d6c2d73dd2704fd7613ca19b52ede1ab47a"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "bb8316dbb19b7c8576d9a4546f3eb793135c8626b6f18747dcfa6fdb7c38e748"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "9228f9f1e3dcb08b5e01b1606899bfd7ac32c8c66be74e3f1ed2f54b31f3a158"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "9d539a9b5e646fc919b71953c67cf932829b051f4e6572de7c1d798ef9c9a2d6"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "079301d0c540f63b6687508bbd5e888095130e4d96307031135775a1c4bbc8ed"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "cc63b1aed635478198c3a86e5dfedc3725f9c2bc8a9a917bfa18e28a96017b07"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "76bb696a48198b9dbb48c4d2ab4207b29a2128fd5fb19b9d3252a9c1b3f73b9a"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "8c0ef15dfbe6f4eeb483fc30ec120d0439422217c0316d863ebf78d45e2c7ab5"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "0c5f6a7e6b34c4c4d1e252688149ab00dd6cae1e76309aba1d2a3ee94f758b75"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "c747c67c53dfcb2c085b8f4ea49d661a292d7f7d76bd7c9e0e40a6a76a86c44c"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "203016882bb6c088e74fff1ad937fa090d1a76ef9e65df979db8ab459a0f70d3"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "fa97576652dfd182002845e0617a2edb8ee5f60457f3395ef299df82dd54a48a"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "79087520c1a1de6cc2c10a793f5d6c1552670859cf0769019544a054facccab7"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "a2eb1a5ac88b1b46a227f767f09a6755ca824986eb05a7aac58a5413c6ea5fba"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "874e531cede4d962d2fb1b93ced0f8b8d25de626820da2f940bb2baf86895ee4"
+    },
+    {
+      "peer": "Go",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "8954922b64babae1f73d06c905cfb56200ff967d42b118acf5b21aa5154019e5"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 0,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "89f4005c68b1d9020dcb79c42ded5456c63a407ca9116fcf4e6220020dffd02b"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 1,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "324a7bf3520bfa387455e3957153eba0c6e2a2a800b5420718deb62c35923645"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 2,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "1257c3245c36bdd05e283a78efe3843c1e67214e8259ba2c0bb119e3ee8cd417"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 3,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "be93ac6dd59e2b8b4c441cb43a517234ddc3e9195a1e4c41afaac008bf196bfc"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 4,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "3300618cca218519384ead8ecd1d600163e1a2dc3f97906a97d19dfb5faa979b"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 5,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "0303d3a6d2b13fd2ccd002bf18a41b6f7d3b300eef07746323545ad4d20ff740"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 6,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "71970ffdea8d8b430cfecd227637d7f051c730d42414b4e0eb0d3402f4eca94c"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "none",
+      "case": 7,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "ac6c2777e136ae22b8795b0cda7be9b798a4b7b6b33380586ba383bc3f8b829d"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "b9118069d97f08e6f87f4ff3af8e3c8ce97672ea3c761e2e77e75b7549a42258"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "2a9e85d1c9c546d29d59e703c325cbf77dfc4b5bcf229bec84b25ddf84b9e503"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "203bef0eb301ed3da0ffe142d872d28d728ebbeb322fd726fca4749f627030d0"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "c3924272878ddafd637bdff90222ab91e3c28398186bebb4967b837f74612479"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "317c3a18d48d86fa724de443d1e1ff0b9b23899b4da63fed4677febd708b8089"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "2e58bcf1e80e1854ca1b60e49614cc947ee17e6ef6efa363a12c99eb8d3fd089"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "e125eadb196fd37b8d8aa5540734d0f4096aff043be200a463e5058be2cb4ae1"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "password",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "701ae7ac94712bc82994f54cbd7df744b133ff63e4f0104a6dacf532d21ad8b6"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "db85266d4cda1f877eb01484f4fafe7920c774244c5a539fe5d7947eb4568145"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "4516d1e4e7d849c7856432670e1caae3fe166b7b91150038e9ed0cef30604e1e"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "cb545904105b659e2430094d8cbd2bc5ff94c925680ba0cc32937138f02e0bf0"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "a3bc4b17dc11708018aa3237dcd9ebf17cf8c071a441c9af0c941ab22a185cc0"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "c1ddbf8eb31b816a5d2030a60b717ff58b8a64ba78bef9edaa93d08944220de5"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "c742d35f9282b22ab6f0c8a0edbcf7ccbfa192a5eb001cc2b2c1af1044a180a7"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "4081776436f824beab202eb62bf10e5b42d8fa6acba3788280d59102e8b79e47"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "public",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "a7404966cf5a34d3849f44c7a31f1fd4800b5bd6b24219e60d393e116ca4c267"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "4f3221cfd5dc25b9a4674b419f6037855ef75c145fb2e86d30b5ac45c5f26066"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "3491a0c51caab82f75607d3eed03cc95c0ce568c0015d6cee498159e4fea4b83"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "19e064777366f1886389e3adc24aec87abfda4f44afa259865fc9ebf09fa3529"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "5e02499c7cb73bde2ed73f1b8b2dea91323cbdc7988cc0b7302c45d9ad1a554f"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "6d4409ba046041035093d7fece328d1cc90badc4a8ad968761020e8606649612"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "101f81aa77a53b21d07772ffa47e31701778247e01aeb9955e60eecbbd8aa470"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "01853885d768b12e36628f380f4ab9566247d6bd65dd981efbd1629252a8815f"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": false,
+      "mismatch": "secret",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "232c68f4c531c0aa4f22819f5f394d75e1dea4a4447da7eec250ac45247cc8b6"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 0,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "3760ecfbd5b7ed7d1c018e82ee7f7e7ad4c6c21721ab24c75e639c83ef0abcf1"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 1,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "2203f072c867958bc14d19139a3bfb9ca083f3334cca85260e3ca26654a314a2"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 2,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "ca5dd9e742a056fc77ad3fe63a0dce25d1d79f69ff748ca7d280f2caf37cab60"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 3,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "c08fb30aedb660a247a85513ba2ff583764b0d9c57e091c9be47bae3e5981462"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 4,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "3d85c5b5b108e919371ea39295479e3692a8d38b8a3f5592eb03f29d6bddb673"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 5,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "f60bd047a4824d059175e3e1faed7acaeceb55f3282ff2a4700e5ea46a155499"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 6,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "4587249278718e86577f767f16ece05b597adc5fb08dac8954bcef4a2a4ca368"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "none",
+      "case": 7,
+      "agrees": true,
+      "transcriptAgrees": true,
+      "wireDigest": "59033d48b6af4927f6168035802fbaaa86bf29570c87864efea9900d0edb9de6"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "1b26d15a5285f09cf3b8b3f1bc13546659acdeb6a080419563c27420808c8a0d"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "c94172b8dae8afa09fa1b2be6a165a9854ea68dfe1bef362a2333a8bf4f97e3d"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "3d8b62596ccb2e7b5833697f393fe29243d9232004ff38dd40a4c6004746d784"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "e2d564308cd40b7b33a6325b50676fec1d878b23d4d52d9a6785a3d65ecc48bf"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "b4d0a29e5189ee14ee1777e7faa64383f035690df4acada653d428019b07c4b0"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "800e69ee54d5cb4b9a0a71ccd24032ff1ed722e9673c6416d2b70e8b85f72da5"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "7e94ca33ba5c615367444d40f10feb9b823dcda4d822acb5420611df325c0425"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "password",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "e0634568e7cdf2e00f8b81219cff019e59b989cea5807ceb616a535f53ef4301"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "d6c8370e36767ab7b6211e544c7f8f0ecd5cb30526801d80e596246c2b2e7c5b"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "bf231b4b604f839c8a95b3f8533abad592bc9bd35ae1fbd383ac895ee14e22e8"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "ffd6018c16ec6cf96e31480a789c550f7ce124bac4c2c1b489e71b59226863ab"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "9bfa20054bfe8e83e9a425a0dea3729f14e09beeab96c6bbe8630c2e1d39f558"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "830fc09ff3d07bc145cf9ff56605ccdf6eaf621d4c26e0e14a4099cc62810d95"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "96a090cd6505ed78ad474d5363968c30b62304b402a8ddc98dbee492006ec4e1"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "c15e6d6eec4e93e04cc0c90ea536c4edadfd7d692fc525d8c0d9e1eab7dd01f4"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "public",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": false,
+      "wireDigest": "e9fd7e71d356025680adfbcbee78d5bc473cccf1344e5ca2e4bbe40064c9b8f5"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 0,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "b97ca47d01e5008b7c47a899b4c479cc7148228da0179ad91841395bbc5821bb"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 1,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "1a2e6e21a62b8dd2e14eb05553e85ef2a5548ad9776fb3ccaad4c5a453eb60a0"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 2,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "1146492bba3097d3445a3ae6a5862529f9d64f7f93b403a75c12119d24cbee8e"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 3,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "a7063d723fd9ce12d2e3f97d47d5d04e84fa91bbd31b1b7d079428ec847b108b"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 4,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "329c9a7e062a664a9749b3fac17899461c7edb19af0d60dd0cb12ca3d307a93c"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 5,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "076877b8ae19b867881264aae26cd4d1484f8d4e2350532108eee9cd48161110"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 6,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "efd162b835820df6d19d5b0300a1f2497f27280cb6e2faedb61a4f26527bec42"
+    },
+    {
+      "peer": "TypeScript",
+      "refInitiates": true,
+      "mismatch": "secret",
+      "case": 7,
+      "agrees": false,
+      "transcriptAgrees": true,
+      "wireDigest": "b6e57a6fd16ab230c7e008f7fd64c6bf8a8e2de0ef3abb71c945bbbaf3e33d38"
+    }
+  ],
+  "publicAPISuite": 5
+}

@@ -81,18 +81,62 @@ async function start() {
   });
   fireEvent.click(screen.getByRole("button", { name: "Send file" }));
   await waitFor(() => expect(sessions).toHaveLength(1));
-  return screen.getByRole("checkbox", { name: "Use letters instead" });
+  return screen.getByLabelText("Scrambled code");
 }
 
 describe("live send code format", () => {
+  it("remembers send options across page loads, including turning them off", () => {
+    const labels = ["Require confirmation", "Require post-quantum key exchange (experimental)"];
+    let view = render(<App />);
+    for (const name of labels) {
+      expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    expect(document.cookie).toContain("croc-web-transfer-preferences=");
+    expect(screen.getByLabelText("Scrambled code")).not.toBeVisible();
+    view.unmount();
+    view = render(<App />);
+    for (const name of labels) {
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    view.unmount();
+    render(<App />);
+    for (const name of labels) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+  });
+
+  it("honors a link's key exchange policy without replacing the saved preference", () => {
+    const name = "Require post-quantum key exchange (experimental)";
+    let view = render(<App />);
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+    view.unmount();
+    const savedCookie = document.cookie;
+    window.history.replaceState({}, "", "/?pake=spake2#send-panel");
+    view = render(<App />);
+    expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+    expect(document.cookie).toBe(savedCookie);
+    view.unmount();
+    window.history.replaceState({}, "", "/#send-panel");
+    render(<App />);
+    expect(screen.getByRole("checkbox", { name })).toBeChecked();
+  });
+
+  it("uses the defaults when the preferences cookie is malformed", () => {
+    document.cookie = "croc-web-transfer-preferences=%invalid; Path=/";
+    render(<App />);
+    expect(screen.getByLabelText("Scrambled code")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Require confirmation" }));
+    expect(document.cookie).not.toContain("%invalid");
+  });
+
   it("serializes replacements and ignores stale callbacks and completion", async () => {
     const checkbox = await start();
     const original = sessions[0];
-    expect(screen.getByLabelText("Croc code")).toHaveAttribute("data-format", "words");
+    expect((screen.getByLabelText("Share link") as HTMLInputElement).value).toContain(sessions.at(-1)!.secret);
     fireEvent.click(checkbox);
     expect(original.signal.aborted).toBe(true);
     expect(checkbox).toBeDisabled();
-    expect(screen.getByLabelText("Croc code")).toBeEmptyDOMElement();
+    expect(screen.queryByLabelText("Share link")).not.toBeInTheDocument();
     expect(sessions).toHaveLength(1);
 
     act(() => {
@@ -105,8 +149,7 @@ describe("live send code format", () => {
     await waitFor(() => expect(sessions).toHaveLength(2));
     const letters = sessions[1];
     expect(letters.secret).toMatch(/^[a-z]{8}-[a-z]{8}-[a-z]{8}$/);
-    expect(screen.getByLabelText("Croc code")).toHaveTextContent(letters.secret);
-    expect((screen.getByLabelText("Browser link") as HTMLInputElement).value).toContain(letters.secret);
+    expect((screen.getByLabelText("Share link") as HTMLInputElement).value).toContain(letters.secret);
     expect(screen.getByLabelText("QR value")).toHaveTextContent(letters.secret);
     expect(checkbox).toBeEnabled();
     expect(screen.queryByText("All files arrived safely")).not.toBeInTheDocument();
@@ -116,7 +159,7 @@ describe("live send code format", () => {
     expect(letters.signal.aborted).toBe(true);
     await act(async () => letters.reject(new Error("old session closed")));
     await waitFor(() => expect(sessions).toHaveLength(3));
-    expect(screen.getByLabelText("Croc code")).toHaveAttribute("data-format", "words");
+    expect((screen.getByLabelText("Share link") as HTMLInputElement).value).toContain(sessions.at(-1)!.secret);
     expect(screen.queryByText("old session closed")).not.toBeInTheDocument();
     expect(checkbox).not.toBeChecked();
   });
@@ -135,21 +178,19 @@ describe("live send code format", () => {
     expect(checkbox).toBeDisabled();
   });
 
-  it.each(["Copy code", "Copy browser link"])("ignores late %s feedback after a restart", async (button) => {
+  it("ignores late link copy feedback after a restart", async () => {
     let finishCopy: () => void = () => {};
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: () => new Promise<void>((resolve) => { finishCopy = resolve; }) },
     });
     const checkbox = await start();
-    fireEvent.click(screen.getByRole("button", { name: button }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
     fireEvent.click(checkbox);
     await act(async () => sessions[0].resolve());
     await waitFor(() => expect(sessions).toHaveLength(2));
     await act(async () => finishCopy());
-    expect(screen.getByLabelText("Croc code")).not.toHaveClass("copied");
-    expect(screen.queryByRole("button", { name: "Code copied" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Browser link copied" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Link copied" })).not.toBeInTheDocument();
   });
 
   it("retains letters for subsequent sends and recovers from regeneration errors", async () => {

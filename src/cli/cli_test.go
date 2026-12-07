@@ -780,7 +780,7 @@ func TestParseRelayPorts(t *testing.T) {
 func TestSendCodeGenerators(t *testing.T) {
 	for _, letters := range []bool{false, true} {
 		for _, public := range []bool{false, true} {
-			code, err := generateSendCode(letters, 1, public)
+			code, err := generateSendCode(letters, 1, public, publicrelay.FallbackRelays())
 			require.NoError(t, err)
 			if letters {
 				require.Regexp(t, `^[a-z]{8}-[a-z]{8}-[a-z]{8}$`, code)
@@ -790,7 +790,7 @@ func TestSendCodeGenerators(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if public {
-				index, err := codephrase.RelayIndex(code, len(publicrelay.Relays()))
+				index, err := codephrase.RelayIndex(code, len(publicrelay.FallbackRelays()))
 				require.NoError(t, err)
 				require.Equal(t, 1, index)
 			}
@@ -907,7 +907,7 @@ func TestUsesPublicRelayOnlyForUnmodifiedDefaults(t *testing.T) {
 }
 
 func TestAssignPublicRelayForCode(t *testing.T) {
-	relays := publicrelay.Relays()
+	relays := publicrelay.FallbackRelays()
 	codes := []string{
 		"Word-word-word",
 		"poker-hedge-floss",
@@ -925,7 +925,7 @@ func TestAssignPublicRelayForCode(t *testing.T) {
 		require.NoError(t, err)
 		address := relays[index]
 		options := croc.Options{SharedSecret: code, RelayAddress6: models.DEFAULT_RELAY6}
-		if err := assignPublicRelayForCode(&options); err != nil {
+		if err := assignPublicRelayForCode(&options, publicrelay.FallbackRelays()); err != nil {
 			t.Fatalf("assign %q: %v", code, err)
 		}
 		if options.RelayAddress != address || options.RelayAddress6 != "" || !options.PublicRelay {
@@ -937,21 +937,21 @@ func TestAssignPublicRelayForCode(t *testing.T) {
 func TestSelectBestPublicRelay(t *testing.T) {
 	probe := func(ctx context.Context, address string, _ time.Duration) (time.Duration, error) {
 		switch address {
-		case publicrelay.Relays()[0]:
+		case publicrelay.FallbackRelays()[0]:
 			select {
 			case <-ctx.Done():
 				return 0, ctx.Err()
 			case <-time.After(30 * time.Millisecond):
 				return 30 * time.Millisecond, nil
 			}
-		case publicrelay.Relays()[1]:
+		case publicrelay.FallbackRelays()[1]:
 			time.Sleep(10 * time.Millisecond)
 			return 10 * time.Millisecond, nil
 		default:
 			return 0, errors.New("unavailable")
 		}
 	}
-	index, err := selectBestPublicRelay(context.Background(), probe)
+	index, err := selectBestPublicRelay(context.Background(), probe, publicrelay.FallbackRelays())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -962,7 +962,7 @@ func TestSelectBestPublicRelay(t *testing.T) {
 
 func TestSelectBestPublicRelayHonorsCommandCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	startedProbe := make(chan struct{}, len(publicrelay.Relays()))
+	startedProbe := make(chan struct{}, len(publicrelay.FallbackRelays()))
 	probe := func(ctx context.Context, _ string, _ time.Duration) (time.Duration, error) {
 		startedProbe <- struct{}{}
 		<-ctx.Done()
@@ -970,7 +970,7 @@ func TestSelectBestPublicRelayHonorsCommandCancellation(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, err := selectBestPublicRelay(ctx, probe)
+		_, err := selectBestPublicRelay(ctx, probe, publicrelay.FallbackRelays())
 		result <- err
 	}()
 	<-startedProbe
@@ -1054,7 +1054,7 @@ func TestBestPublicRelayCacheUsesAddressAndCurrentPoolOrder(t *testing.T) {
 
 func TestSelectPublicRelayCacheHitBypassesProbes(t *testing.T) {
 	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
-	relays := publicrelay.Relays()
+	relays := publicrelay.FallbackRelays()
 	if err := saveBestPublicRelay(relays[2]); err != nil {
 		t.Fatal(err)
 	}
@@ -1062,7 +1062,7 @@ func TestSelectPublicRelayCacheHitBypassesProbes(t *testing.T) {
 	index, err := selectPublicRelay(context.Background(), func(context.Context, string, time.Duration) (time.Duration, error) {
 		probes++
 		return 0, errors.New("probe should not run")
-	})
+	}, publicrelay.FallbackRelays())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1079,14 +1079,14 @@ func TestSelectPublicRelayReplacesInvalidCache(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(configDir, "best-relay"), []byte(cached), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			winner := publicrelay.Relays()[1]
+			winner := publicrelay.FallbackRelays()[1]
 			index, err := selectPublicRelay(context.Background(), func(ctx context.Context, address string, _ time.Duration) (time.Duration, error) {
 				if address == winner {
 					return time.Millisecond, nil
 				}
 				<-ctx.Done()
 				return 0, ctx.Err()
-			})
+			}, publicrelay.FallbackRelays())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1110,14 +1110,14 @@ func TestSelectPublicRelayIgnoresCacheWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CROC_CONFIG_DIR", configPath)
-	winner := publicrelay.Relays()[0]
+	winner := publicrelay.FallbackRelays()[0]
 	index, err := selectPublicRelay(context.Background(), func(ctx context.Context, address string, _ time.Duration) (time.Duration, error) {
 		if address == winner {
 			return time.Millisecond, nil
 		}
 		<-ctx.Done()
 		return 0, ctx.Err()
-	})
+	}, publicrelay.FallbackRelays())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1140,7 +1140,7 @@ func TestRelayConnectionErrorClearsOnlyGeneratedPublicCache(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("CROC_CONFIG_DIR", t.TempDir())
-			if err := saveBestPublicRelay(publicrelay.Relays()[0]); err != nil {
+			if err := saveBestPublicRelay(publicrelay.FallbackRelays()[0]); err != nil {
 				t.Fatal(err)
 			}
 			clearBestPublicRelayOnSendError(test.generated, test.err)

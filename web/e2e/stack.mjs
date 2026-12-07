@@ -10,6 +10,7 @@ const binaryName = process.env.CROC_E2E_BINARY_NAME;
 const crocBinaryPath = join(artifactDirectory, binaryName ?? "croc");
 const webBinaryPath = `${crocBinaryPath}-web`;
 const frozenWebBinaryPath = `${crocBinaryPath}-frozen-web`;
+const faultProxyPath = `${crocBinaryPath}-fault-proxy`;
 const storeDirectory = join(artifactDirectory, `${binaryName ?? "croc"}-store`);
 const relayPorts = process.env.CROC_E2E_RELAY_PORTS;
 const vitePort = process.env.CROC_E2E_VITE_PORT;
@@ -122,11 +123,14 @@ process.once("exit", () => {
   rmSync(crocBinaryPath, { force: true });
   rmSync(webBinaryPath, { force: true });
   rmSync(frozenWebBinaryPath, { force: true });
+  rmSync(faultProxyPath, { force: true });
   rmSync(storeDirectory, { recursive: true, force: true });
   rmSync(`${storeDirectory}-frozen`, { recursive: true, force: true });
 });
 
 const [controlPort] = relayPorts.split(",");
+const realControlPort = process.env.CROC_E2E_REAL_CONTROL_PORT ?? controlPort;
+const realRelayPorts = [realControlPort, ...relayPorts.split(",").slice(1)].join(",");
 start("relay", crocBinaryPath, [
   "--pass",
   "pass123",
@@ -139,8 +143,18 @@ start("relay", crocBinaryPath, [
   "--host",
   "127.0.0.1",
   "--ports",
-  relayPorts,
+  realRelayPorts,
 ]);
+await waitForTCP(realControlPort);
+if (process.env.CROC_E2E_FAULT_URL) {
+  execFileSync("go", ["build", "-o", faultProxyPath, "./testdata/adversarial-relay"], { cwd: webDirectory, stdio: "inherit" });
+  start("fault-proxy", faultProxyPath, [
+    "--listen", `127.0.0.1:${controlPort}`,
+    "--upstream", `127.0.0.1:${realControlPort}`,
+    "--api", new URL(process.env.CROC_E2E_FAULT_URL).host,
+  ]);
+  await waitForHTTP(`${process.env.CROC_E2E_FAULT_URL}/events`);
+}
 await waitForTCP(controlPort);
 
 start(

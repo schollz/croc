@@ -145,8 +145,16 @@ func startHostWithDeps(parent context.Context, config HostConfig, deps hostDeps)
 			code: config.ReadOnlyCode, components: readOnlyComponents,
 		},
 	}
+	var relays []string
+	if config.RelayAddress == "" {
+		directory, err := publicrelay.DefaultResolver().Resolve(parent)
+		if err != nil {
+			return nil, err
+		}
+		relays = directory.Addresses
+	}
 	for _, invite := range invitations {
-		relay, err := relayForCode(config.RelayAddress, invite.code)
+		relay, err := relayForCode(config.RelayAddress, invite.code, relays)
 		if err != nil {
 			return nil, err
 		}
@@ -253,11 +261,10 @@ func (h *Host) revokeAllGrants() {
 	}
 }
 
-func relayForCode(explicit, code string) (string, error) {
+func relayForCode(explicit, code string, relays []string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
-	relays := publicrelay.Relays()
 	index, err := codephrase.RelayIndex(code, len(relays))
 	if err != nil {
 		return "", err

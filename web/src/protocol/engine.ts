@@ -1,3 +1,5 @@
+import type { CrocMessage } from "./types";
+import type { PQFinish } from "./pq";
 import type { PakeStart, PakeFinish, PeerKeys } from "./engine-types";
 import { codeComponents, sshCodeComponents, relayIndex } from "../codephrase";
 export type {
@@ -129,6 +131,51 @@ export class CrocProtocolEngine {
       (value) => this.pakeRelease(value.handle),
       signal,
     );
+  }
+
+  pqStart(
+    password: Uint8Array,
+    purpose: string,
+    room: string,
+    features: string[],
+    signal?: AbortSignal,
+  ) {
+    return this.ownContext(
+      this.call<{ handle: number; frame: CrocMessage }>("pqStart", [
+        password,
+        purpose,
+        room,
+        features,
+      ]),
+      (value) => this.pqRelease(value.handle),
+      signal,
+    );
+  }
+  pqRespond(
+    password: Uint8Array,
+    purpose: string,
+    room: string,
+    frame: CrocMessage,
+    features: string[],
+    signal?: AbortSignal,
+  ) {
+    return this.ownContext(
+      this.call<{ handle: number; frame: CrocMessage }>("pqRespond", [
+        password,
+        purpose,
+        room,
+        frame,
+        features,
+      ]),
+      (value) => this.pqRelease(value.handle),
+      signal,
+    );
+  }
+  pqFinish(handle: number, frame: CrocMessage) {
+    return this.call<PQFinish>("pqFinish", [handle, frame]);
+  }
+  pqRelease(handle: number) {
+    return this.call<void>("pqRelease", [handle]);
   }
 
   pakeInitWithIdentities(
