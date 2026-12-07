@@ -344,21 +344,18 @@ You can send with your own code phrase (must be at least 6 characters):
 croc send --code [code-phrase] [file(s)-or-folder]
 ```
 
-For default public transfers, SHA-256 of the exact code modulo the ordered
-three-relay pool determines which deployment both peers use. An automatically
-generated sender probes all three relays and generates a normal three-word code that
-maps to the first healthy one to respond. A custom code maps directly without probing
-or fallback. `--relay`, `CROC_RELAY`, `--ip`, and local-only transfers bypass
-this public routing rule. The generated sender caches the winning address in
-`best-relay` alongside croc's other configuration files, then reuses it without
-probing. A relay connection failure removes the cache so the following send
-measures the pool again; deleting the file also forces a new measurement.
+Public relays come from the `relays.getcroc.com` TXT record; the code's SHA-256
+hash modulo the list length selects one. Generated senders cache a healthy relay
+and choose a code that maps to it. If DNS fails, croc uses `1.getcroc.com:9009`
+through `4.getcroc.com:9009`. Explicit relay/IP settings and local-only transfers
+bypass discovery. Share links include the selected relay so they keep working
+across directory updates.
 
 #### Compare verification words with `--confirm`
 
 Use `croc --confirm send file.txt` or `croc --confirm` when receiving to require
 both sides to compare two verification words before transferring files. Either
-side can enable it; the browser offers **Confirm with verification words**. Compare
+side can enable it; the browser offers **Require confirmation**. Compare
 both words, in order, over a trusted call or independent authenticated channel,
 then approve on both devices. This adapts ZRTP's Short Authentication String
 (SAS) from [RFC 6189](https://www.rfc-editor.org/rfc/rfc6189.html#section-7) to
@@ -437,6 +434,17 @@ The QR code opens `https://getcroc.com/?code=...`, where the web client
 automatically connects in receive-only mode. `croc send` prints that same
 address as "Or open". `--web-url` or `CROC_WEB_URL` replaces `https://getcroc.com`
 with the origin of a self-hosted croc-web site. This is not `CROC_STORE_URL`.
+
+You can paste the same browser link into the CLI, including localhost links:
+
+```bash
+croc 'https://getcroc.com/?code=stylus-timothy-tomorrow'
+croc 'http://localhost:9014/?code=carroll-fitted-jam'
+```
+
+To keep links out of the process list, use the receive-code prompt or
+`CROC_SECRET`. Self-hosted links automatically load the site's relay settings;
+explicit relay and password options take precedence.
 
 #### Use a Proxy
 
@@ -621,9 +629,8 @@ croc-web getcroc.com
 ```
 
 This binds to `127.0.0.1:9014` by default for an HTTPS reverse proxy. `/`
-serves the website and `/ws` bridges to the code-selected public relay at
-`1.getcroc.com`, `2.getcroc.com`, `3.getcroc.com`, or `4.getcroc.com`. For a directly
-accessible local development server, `croc-web localhost:5173` binds and
+serves the website and `/ws` bridges to a relay discovered through
+`relays.getcroc.com` TXT. For local development, `croc-web localhost:5173` binds and
 serves on `localhost:5173`. Use `--bind`, `--relays`, and `--ports` before the
 website address to customize the local listener or upstream croc relay.
 

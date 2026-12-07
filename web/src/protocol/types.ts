@@ -107,6 +107,7 @@ export interface TransferSettings {
   pake?: import("./pake-mode").PakeMode;
   gatewayURL: string;
   relayAddresses: string[];
+  relayCandidates?: string[];
   relayPassword: string;
   storeAPI: string;
 }

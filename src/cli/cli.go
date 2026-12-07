@@ -33,6 +33,10 @@ import (
 // Version specifies the version
 var Version = buildversion.Value
 
+var resolvePublicDirectory = func(ctx context.Context) (publicrelay.Directory, error) {
+	return publicrelay.DefaultResolver().Resolve(ctx)
+}
+
 // Run will run the command line program
 func Run() (err error) {
 	return RunContext(context.Background())
@@ -109,6 +113,9 @@ func newApp() *cli.App {
 
    Receive a file using code:
       croc secret-code
+
+   Receive a file using a browser link:
+      croc 'https://getcroc.com/?code=secret-code'
 
    Store files for later download:
       croc store --downloads 3 --expiration 3d file.txt
@@ -440,12 +447,12 @@ func resolveSendSharedSecret(sharedSecret, envSecret string) string {
 	return sharedSecret
 }
 
-func generateSendCode(letters bool, relayIndex int, publicRelayMode bool) (string, error) {
+func generateSendCode(letters bool, relayIndex int, publicRelayMode bool, relays []string) (string, error) {
 	if publicRelayMode {
 		if letters {
-			return codephrase.GenerateLettersForRelay(relayIndex, len(publicrelay.Relays()))
+			return codephrase.GenerateLettersForRelay(relayIndex, len(relays))
 		}
-		return codephrase.GenerateForRelay(relayIndex, len(publicrelay.Relays()))
+		return codephrase.GenerateForRelay(relayIndex, len(relays))
 	}
 	if letters {
 		return codephrase.GenerateLetters()
@@ -462,8 +469,7 @@ func usesPublicRelay(c *cli.Context, options croc.Options) bool {
 		options.RelayAddress6 == models.DEFAULT_RELAY6
 }
 
-func assignPublicRelay(options *croc.Options, relayIndex int) error {
-	relays := publicrelay.Relays()
+func assignPublicRelay(options *croc.Options, relayIndex int, relays []string) error {
 	if relayIndex < 0 || relayIndex >= len(relays) {
 		return codephrase.ErrInvalidRelayIndex
 	}
@@ -474,18 +480,22 @@ func assignPublicRelay(options *croc.Options, relayIndex int) error {
 	return nil
 }
 
-func assignPublicRelayForCode(options *croc.Options) error {
-	relays := publicrelay.Relays()
+func assignPublicRelayForCode(options *croc.Options, relays []string) error {
 	relayIndex, err := codephrase.RelayIndex(options.SharedSecret, len(relays))
 	if err != nil {
 		return err
 	}
 	log.Debugf("code maps to public relay index %d", relayIndex)
-	return assignPublicRelay(options, relayIndex)
+	if err := assignPublicRelay(options, relayIndex, relays); err != nil {
+		return err
+	}
+	if !options.IsSender {
+		options.RelayCandidates = publicrelay.LegacyCandidates(options.SharedSecret, relays)
+	}
+	return nil
 }
 
-func selectBestPublicRelay(ctx context.Context, probe publicrelay.Probe) (int, error) {
-	relays := publicrelay.Relays()
+func selectBestPublicRelay(ctx context.Context, probe publicrelay.Probe, relays []string) (int, error) {
 	best, duration, err := publicrelay.SelectFirst(
 		ctx,
 		relays,
@@ -548,18 +558,17 @@ func clearBestPublicRelayOnSendError(generatedPublicCode bool, err error) {
 	}
 }
 
-func selectPublicRelay(ctx context.Context, probe publicrelay.Probe) (int, error) {
+func selectPublicRelay(ctx context.Context, probe publicrelay.Probe, relays []string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	relays := publicrelay.Relays()
 	if relayIndex, err := loadBestPublicRelay(relays); err == nil {
 		return relayIndex, nil
 	} else if !os.IsNotExist(err) {
 		log.Debugf("ignoring invalid public relay cache: %v", err)
 	}
 
-	relayIndex, err := selectBestPublicRelay(ctx, probe)
+	relayIndex, err := selectBestPublicRelay(ctx, probe, relays)
 	if err != nil {
 		return 0, err
 	}
@@ -817,6 +826,13 @@ func send(c *cli.Context) (err error) {
 	}
 	writeTailcatRelayFallbackWarning(os.Stderr, crocOptions.Quiet, downgradedTransport)
 	publicRelayMode := usesPublicRelay(c, crocOptions)
+	var publicDirectory publicrelay.Directory
+	if publicRelayMode {
+		publicDirectory, err = resolvePublicDirectory(c.Context)
+		if err != nil {
+			return err
+		}
+	}
 
 	var fnames []string
 	stdinIsPipe := false
@@ -881,22 +897,22 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 	if len(crocOptions.SharedSecret) == 0 {
 		var relayIndex int
 		if publicRelayMode {
-			relayIndex, err = selectPublicRelay(c.Context, tcp.MeasureServerLatencyContext)
+			relayIndex, err = selectPublicRelay(c.Context, tcp.MeasureServerLatencyContext, publicDirectory.Addresses)
 			if err != nil {
 				return err
 			}
 		}
-		crocOptions.SharedSecret, err = generateSendCode(c.Bool("letters"), relayIndex, publicRelayMode)
+		crocOptions.SharedSecret, err = generateSendCode(c.Bool("letters"), relayIndex, publicRelayMode, publicDirectory.Addresses)
 		if err != nil {
 			return fmt.Errorf("could not generate code phrase: %w", err)
 		}
 		if publicRelayMode {
-			if err = assignPublicRelay(&crocOptions, relayIndex); err != nil {
+			if err = assignPublicRelay(&crocOptions, relayIndex, publicDirectory.Addresses); err != nil {
 				return err
 			}
 		}
 	} else if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+		if err = assignPublicRelayForCode(&crocOptions, publicDirectory.Addresses); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
 	}
@@ -1233,12 +1249,14 @@ Run croc with no argument and paste the link at the prompt, or use:
 	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
 		return err
 	}
-	publicRelayMode := usesPublicRelay(c, crocOptions)
-
 	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
+	receiveLink, _, err := parseReceiveLink(crocOptions.SharedSecret)
+	if err != nil {
+		return err
+	}
 	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if !(runtime.GOOS == "windows") && crocOptions.SharedSecret != "" && !classicInsecureMode {
+	} else if runtime.GOOS != "windows" && crocOptions.SharedSecret != "" && receiveLink == nil && !classicInsecureMode {
 		commandLineSecret := crocOptions.SharedSecret
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
 		if crocOptions.SharedSecret == "" {
@@ -1259,10 +1277,18 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
-	if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+	if err = applyReceiveLink(c, &crocOptions); err != nil {
+		return err
+	}
+	if usesPublicRelay(c, crocOptions) {
+		publicDirectory, resolveErr := resolvePublicDirectory(c.Context)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		if err = assignPublicRelayForCode(&crocOptions, publicDirectory.Addresses); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
+		crocOptions.RelayCandidates = publicDirectory.Candidates(crocOptions.SharedSecret)
 	}
 	if c.String("out") != "" {
 		if err = os.Chdir(c.String("out")); err != nil {

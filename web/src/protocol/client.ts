@@ -1,4 +1,5 @@
 import { peerHandshake } from "./peer-handshake";
+import { pinnedRelayIndex, receiveRelay } from "./relay-invitation";
 import { SAS_FEATURE, verifySAS } from "./sas";
 import {
   BUNDLE_FEATURE,
@@ -388,6 +389,7 @@ export async function sendFiles(options: {
   files: PreparedFile[];
   sendingText?: boolean;
   secret: string;
+  relay?: string;
   settings: TransferSettings;
   callbacks?: TransferCallbacks;
   confirm?: boolean;
@@ -410,7 +412,7 @@ export async function sendFiles(options: {
   }
   const totalSize = files.reduce((total, file) => total + file.size, 0);
   const { room, passphrase } = await engine.codeComponents(secret);
-  const relayIndex = await engine.relayIndex(
+  const relayIndex = options.relay !== undefined ? pinnedRelayIndex(settings, options.relay) : await engine.relayIndex(
     secret,
     settings.relayAddresses.length,
   );
@@ -809,20 +811,18 @@ export class DataReceiver {
 
 export async function receiveFiles(options: {
   secret: string;
+  relay?: string;
   settings: TransferSettings;
   callbacks: ReceiveCallbacks;
   confirm?: boolean;
   signal?: AbortSignal;
 }) {
-  const { secret, settings, callbacks, signal } = options;
+  const { secret, callbacks, signal } = options;
+  let { settings } = options;
   checkProtocolCapabilities();
   const engine = protocolEngine();
   validateSecret(secret);
   const { room, passphrase } = await engine.codeComponents(secret);
-  const relayIndex = await engine.relayIndex(
-    secret,
-    settings.relayAddresses.length,
-  );
   let control: CrocSocket | undefined;
   let data: CrocSocket[] = [];
   let key: Uint8Array | undefined;
@@ -830,13 +830,8 @@ export async function receiveFiles(options: {
   let receiver: DataReceiver | undefined;
   try {
     callbacks.onStatus?.("Connecting to relay…");
-    const relay = await connectRelay(
-      settings,
-      room,
-      controlPort(relayAddress(settings, relayIndex)),
-      relayIndex,
-      signal,
-    );
+    const { relay, index: relayIndex, settings: selectedSettings } = await receiveRelay(settings, secret, room, passphrase, options.relay, signal);
+    settings = selectedSettings;
     control = relay.socket;
     callbacks.onStatus?.("Waiting for sender…");
     await control.send(HANDSHAKE);

@@ -11,9 +11,11 @@ type ShareQRCodeProps = {
 export function makeDirectReceiveURL(
   code: string,
   origin = window.location.origin,
+  relay?: string,
 ) {
   const receiveURL = new URL("/", origin);
   receiveURL.searchParams.set("code", code.trim());
+  if (relay) receiveURL.searchParams.set("relay", relay);
   return receiveURL.href;
 }
 

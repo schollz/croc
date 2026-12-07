@@ -14,6 +14,7 @@ import (
 
 	"github.com/schollz/croc/v11/internal/tailcat"
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/publicrelay"
 	"github.com/stretchr/testify/require"
 	"tailscale.com/types/key"
 )
@@ -77,14 +78,14 @@ func TestRemoteIP(t *testing.T) {
 
 func TestRelayForCodeIsStable(t *testing.T) {
 	code := "acid-acorn-acre-acts-ahead-alien"
-	first, err := relayForCode("", code)
+	first, err := relayForCode("", code, publicrelay.FallbackRelays())
 	require.NoError(t, err)
-	second, err := relayForCode("", code)
+	second, err := relayForCode("", code, publicrelay.FallbackRelays())
 	require.NoError(t, err)
 	require.Equal(t, first, second)
 	require.NotEmpty(t, first)
 
-	explicit, err := relayForCode("relay.example:9009", code)
+	explicit, err := relayForCode("relay.example:9009", code, nil)
 	require.NoError(t, err)
 	require.Equal(t, "relay.example:9009", explicit)
 }

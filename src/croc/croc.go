@@ -97,13 +97,15 @@ func Debug(debug bool) {
 
 // Options specifies user specific options
 type Options struct {
-	IsSender          bool
-	SharedSecret      string
-	RoomName          string
-	Debug             bool
-	RelayAddress      string
-	RelayAddress6     string
-	PublicRelay       bool
+	IsSender      bool
+	SharedSecret  string
+	RoomName      string
+	Debug         bool
+	RelayAddress  string
+	RelayAddress6 string
+	PublicRelay   bool
+	// RelayCandidates is receiver-only compatibility lookup for unhinted codes.
+	RelayCandidates   []string `json:"-"`
 	RelayPorts        []string
 	RelayPassword     string
 	WebOrigin         string `json:"-"`
@@ -1756,8 +1758,12 @@ func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
 // that will next be used for compressed transfer messages. An actual read error
 // makes the connection unusable and must abort the transfer.
 func receiveControlFrame(conn *comm.Comm) ([]byte, error) {
+	return receiveControlFrameWithBudget(conn, localProbeResponseTimeout)
+}
+
+func receiveControlFrameWithBudget(conn *comm.Comm, responseBudget time.Duration) ([]byte, error) {
 	started := time.Now()
-	budget := started.Add(localProbeResponseTimeout)
+	budget := started.Add(responseBudget)
 	deadline := started.Add(localProbeReadTimeout)
 	for {
 		data, err := conn.ReceiveWithDeadline(deadline)
@@ -1910,7 +1916,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		hashResult <- prepareErr
 	}()
 	flags := &strings.Builder{}
-	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
+	if c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
 		flags.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
 	}
 	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
@@ -1921,7 +1927,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	webURL := ""
 	if c.Options.Transport != TransportDERP {
-		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret)
+		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret, c.Options.RelayAddress)
 		if c.Options.PAKE == pakekey.ModePQ {
 			webURL += "&pake=pq"
 		}
@@ -2046,13 +2052,17 @@ func ShowReceiveCommandQrCode(command string) {
 	showReceiveCommandQrCode(command)
 }
 
-func webReceiveURL(origin, code string) string {
+func webReceiveURL(origin, code string, relay ...string) string {
 	origin = strings.TrimSpace(origin)
 	if origin == "" {
 		origin = "https://getcroc.com"
 	}
 	origin = strings.TrimSuffix(origin, "/")
-	return origin + "/?code=" + url.QueryEscape(code)
+	link := origin + "/?code=" + url.QueryEscape(code)
+	if len(relay) > 0 && relay[0] != "" {
+		link += "&relay=" + url.QueryEscape(relay[0])
+	}
+	return link
 }
 
 type peerDiscoveryResult struct {
@@ -2172,7 +2182,7 @@ func (c *Client) Receive() (err error) {
 		log.Debug("racing peer discovery with the public relay")
 		route, usingLocal, err = c.connectReceiverRelayControl(c.Options.RelayAddress6, c.Options.RelayAddress)
 	} else {
-		route, err = c.connectRelayControl(c.Options.RelayAddress6, c.Options.RelayAddress)
+		route, err = c.connectReceiverPublicRelayControl(c.stop.ctx, c.Options.RelayAddress6, c.Options.RelayAddress)
 	}
 	if err != nil {
 		err = fmt.Errorf("could not connect to %s: %w", c.Options.RelayAddress, err)
@@ -2199,95 +2209,11 @@ func (c *Client) Receive() (err error) {
 		// ask the sender for their local ips and port
 		// and try to connect to them
 		var ips []string
-		err = func() (err error) {
-			var A *pake.Pake
-			var data []byte
-			A, err = pakekey.Init(
-				[]byte(c.pakePassphrase),
-				0,
-				c.Options.Curve,
-				pakekey.PurposeLocalProbe,
-				c.Options.RoomName,
-			)
-			if err != nil {
-				return err
-			}
-			initiator := A.Bytes()
-			dataMessage := SimpleMessage{
-				Bytes:   initiator,
-				Kind:    "pake1",
-				Version: pakekey.ProtocolVersion,
-				Curve:   c.Options.Curve,
-			}
-			data, _ = json.Marshal(dataMessage)
-			if err = c.connection(0).Send(data); err != nil {
-				log.Errorf("dataMessage send error: %v", err)
-				return
-			}
-			data, err = receiveControlFrame(c.connection(0))
-			if err != nil {
-				return
-			}
-			err = json.Unmarshal(data, &dataMessage)
-			if err != nil || dataMessage.Kind != "pake2" {
-				log.Debugf("received invalid local PAKE response (%d bytes)", len(data))
-				return fmt.Errorf("dataMessage %s pake failed", ipRequest)
-			}
-			if dataMessage.Version != pakekey.ProtocolVersion {
-				return incompatiblePakeVersionError{got: dataMessage.Version}
-			}
-			if dataMessage.Curve != c.Options.Curve {
-				return fmt.Errorf("local PAKE curve changed from %s to %s", c.Options.Curve, dataMessage.Curve)
-			}
-			if len(dataMessage.Bytes2) != pakekey.SaltSize {
-				return fmt.Errorf("invalid local PAKE salt length %d", len(dataMessage.Bytes2))
-			}
-			err = A.Update(dataMessage.Bytes)
-			if err != nil {
-				return
-			}
-			var sharedKey []byte
-			sharedKey, err = A.SessionKey()
-			if err != nil {
-				return
-			}
-			keys, err := pakekey.Derive(sharedKey, pakekey.Context{
-				Purpose:   pakekey.PurposeLocalProbe,
-				Room:      c.Options.RoomName,
-				Curve:     c.Options.Curve,
-				Initiator: initiator,
-				Responder: dataMessage.Bytes,
-				Salt:      dataMessage.Bytes2,
-			})
-			if err != nil {
-				return err
-			}
-			kA := keys.EncryptionKey
-
-			// secure ipRequest
-			data, err = encryptLocalProbePayload(kA, ipRequest)
-			if err != nil {
-				return
-			}
-			log.Debug("sending ips?")
-			if err = c.connection(0).Send(data); err != nil {
-				log.Errorf("ips send error: %v", err)
-				return
-			}
-			data, err = receiveControlFrame(c.connection(0))
-			if err != nil {
-				return
-			}
-			data, err = decryptLocalProbePayload(kA, data)
-			if err != nil {
-				return
-			}
-			log.Debugf("received encrypted local endpoint list (%d bytes)", len(data))
-			if err = json.Unmarshal(data, &ips); err != nil {
-				log.Debugf("ips unmarshal error: %v", err)
-			}
-			return
-		}()
+		if route.probeAuthenticated {
+			ips = route.localIPs
+		} else {
+			ips, err = c.requestLocalIPs(c.connection(0), receiveControlFrame)
+		}
 		if err != nil {
 			if !errors.Is(err, errLocalProbeExpired) {
 				return fmt.Errorf("local discovery failed: %w", err)

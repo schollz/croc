@@ -21,8 +21,11 @@ build:
 build-linux:
 	GOOS=linux GOARCH=$(LINUX_ARCH) $(MAKE) build
 
-web-assets:
-	cd web && if [ ! -d node_modules ]; then npm install; fi && npm run embed
+web/node_modules/.package-lock.json: web/package.json web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
+
+web-assets: web/node_modules/.package-lock.json
+	cd web && npm run embed
 
 build-web: web-assets
 	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(WEB_BINARY) ./cmd/croc-web
