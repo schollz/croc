@@ -650,9 +650,17 @@ func normalizeRelayAddress(address string) string {
 	if address == "" {
 		return ""
 	}
-	host, port, _ := net.SplitHostPort(address)
-	if port == "" {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		// No port, e.g. "relay.example", "2001:db8::1" or "[2001:db8::1]".
+		// Drop the brackets of a bare IPv6 literal so JoinHostPort does not
+		// wrap it in a second pair.
 		host = address
+		if len(host) > 2 && host[0] == '[' && host[len(host)-1] == ']' {
+			host = host[1 : len(host)-1]
+		}
+	}
+	if port == "" {
 		port = models.DEFAULT_PORT
 	}
 	return net.JoinHostPort(host, port)
