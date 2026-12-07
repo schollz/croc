@@ -6,7 +6,9 @@ The browser's **Require post-quantum key exchange (experimental)** control
 selects the same requirement. The default is `auto`, preferring PQ when the peer
 advertises support and using SPAKE2 otherwise. Either endpoint can require PQ;
 the other may remain on auto. `--pake spake2` forces the classical exchange.
-`--curve` applies only to SPAKE2.
+An explicit `--curve` selects SPAKE2, overriding auto mode or a remembered PQ
+preference. Explicit `--pake pq --curve ...` is rejected as conflicting.
+A default or remembered curve alone does not disable automatic PQ negotiation.
 SSH sharing, encrypted storage, and local address discovery retain their existing
 protocols. A local discovery exchange does not establish the transfer traffic key.
 

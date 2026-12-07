@@ -44,11 +44,40 @@ func RunContext(ctx context.Context) (err error) {
 	// use all of the processors
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
+	output, colorEnabled := termui.Output(os.Stderr)
+	writeDonationMessage(output, colorEnabled)
 	err = newApp().RunContext(ctx, os.Args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	return err
+}
+
+func writeDonationMessage(output io.Writer, colorEnabled bool) {
+	const headline = "help is needed"
+	const donationPrompt = "Every $1 helps sustain croc:"
+	lines := []string{
+		termui.Color("I personally cover $320/month in server costs to keep croc free.", termui.Bold+termui.Magenta, colorEnabled),
+		termui.Color("Your contribution is needed to sustain this service.", termui.Magenta, colorEnabled),
+		termui.Color(donationPrompt, termui.Magenta, colorEnabled) + " " +
+			termui.Color("https://github.com/sponsors/schollz", termui.BrightMagenta, colorEnabled),
+		fmt.Sprintf("%*s %s", len(donationPrompt), "BTC:",
+			termui.Color("3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y", termui.BrightMagenta, colorEnabled)),
+	}
+	width := len(headline)
+	for _, line := range lines {
+		width = max(width, len(termui.Plain(line)))
+	}
+	heading := strings.Repeat(" ", (width-len(headline))/2) +
+		termui.Color(headline, termui.Bold+termui.BrightMagenta, colorEnabled)
+	lines = append([]string{heading}, lines...)
+	border := termui.Color("+"+strings.Repeat("-", width+2)+"+", termui.Magenta, colorEnabled)
+	side := termui.Color("|", termui.Magenta, colorEnabled)
+	fmt.Fprintln(output, border)
+	for _, line := range lines {
+		fmt.Fprintf(output, "%s %s%s %s\n", side, line, strings.Repeat(" ", width-len(termui.Plain(line))), side)
+	}
+	fmt.Fprintln(output, border)
 }
 
 func newApp() *cli.App {
@@ -218,7 +247,7 @@ func newApp() *cli.App {
 		&cli.StringFlag{Name: "revoke", Usage: "revoke a stored transfer using its local sender receipt"},
 		&cli.StringFlag{Name: "multicast", Value: "239.255.255.250", Usage: "multicast address to use for local discovery"},
 		&cli.StringFlag{Name: "pake", Value: string(pakekey.ModeAuto), Usage: "peer key exchange (auto prefers PQ with SPAKE2 compatibility; pq requires P-384/ML-KEM-1024; spake2 requires SPAKE2)"},
-		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
+		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve and select SPAKE2 (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
 		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
 		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"CROC_RELAY6"}},
@@ -648,10 +677,15 @@ func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
 	if err != nil {
 		return err
 	}
-	options.PAKE = mode
-	if mode == pakekey.ModePQ && c.IsSet("curve") {
-		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	if c.IsSet("curve") {
+		if mode == pakekey.ModePQ && c.IsSet("pake") {
+			return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+		}
+		// An explicit curve opts into SPAKE2, including over a remembered PQ
+		// preference. The default or a remembered curve alone does not opt in.
+		mode = pakekey.ModeSPAKE2
 	}
+	options.PAKE = mode
 	return nil
 }
 

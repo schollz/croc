@@ -2606,6 +2606,42 @@ for (const direction of ["CLI → Web", "Web → CLI"]) {
   }
 }
 
+for (const direction of ["CLI → Web", "Web → CLI"]) {
+  test(`Explicit curve selects SPAKE2 ${direction}`, async ({ page }, info) => {
+    const fixtures = await createFixtures(info),
+      config = info.outputPath("curve-config"),
+      destination = info.outputPath("curve-received");
+    await fs.mkdir(config, { recursive: true });
+    await fs.mkdir(destination, { recursive: true });
+    await configurePage(page);
+    const args = [...commonCLIArgs(), "--debug", "--no-update-check", "--curve", "p521"];
+    let panel: Locator, cli: RunningCroc;
+    if (direction === "CLI → Web") {
+      panel = await connectWebReceiver(page, "explicit-curve-private-password");
+      cli = runCroc([...args, "send", "--no-local", ...fixtures.paths], "explicit-curve-private-password", config);
+    } else {
+      panel = await prepareWebSender(page, fixtures);
+      await panel.getByRole("button", { name: "Send 3 files" }).click();
+      cli = runCroc([...args, "--out", destination], await readGeneratedSecret(panel), config);
+    }
+    void cli.done.catch(() => undefined);
+    try {
+      if (direction === "CLI → Web")
+        await expectDownloads(await acceptAsDownloads(page, panel), fixtures);
+      else {
+        await expect(panel).toContainText("All files arrived safely");
+        await expectDirectory(destination, fixtures);
+      }
+      await cli.done;
+      expect(cli.output()).toContain("peer PAKE confirmed using spake2");
+      expect(cli.output()).not.toContain("peer PAKE confirmed using pq");
+    } finally {
+      cli.stop();
+      await cli.done.catch(() => undefined);
+    }
+  });
+}
+
 // Run explicitly with CROC_E2E_ADVERSARIAL=1. The test-only loopback proxy
 // intercepts actual framed control traffic after real relay admission.
 test.describe("Adversarial relay", () => {

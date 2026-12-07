@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"github.com/schollz/croc/v11/internal/cli"
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/pakekey"
@@ -63,19 +64,51 @@ func TestPQRejectsUnsupportedUsesBeforeConnecting(t *testing.T) {
 	require.ErrorContains(t, newApp().Run([]string{"croc", "--pake", "pq"}), "only supported for live")
 }
 
-func TestRememberedPQRejectsExplicitCurve(t *testing.T) {
+func TestExplicitCurveSelectsSPAKE2(t *testing.T) {
 	for _, receive := range []bool{false, true} {
-		app := newApp()
-		app.Action = func(ctx *cli.Context) error {
-			options := croc.Options{PAKE: pakekey.ModeSPAKE2, Curve: ctx.String("curve")}
-			remembered := croc.Options{PAKE: pakekey.ModePQ}
-			if receive {
-				applyRememberedReceiveOptions(ctx, &options, remembered)
-			} else {
-				applyRememberedSendOptions(ctx, &options, remembered)
-			}
-			return validateTransferPakeOptions(ctx, &options)
+		for _, test := range []struct {
+			name       string
+			args       []string
+			remembered croc.Options
+			want       pakekey.Mode
+			curve      string
+			wantError  string
+		}{
+			{name: "default stays auto", want: pakekey.ModeAuto, curve: "p384"},
+			{name: "explicit default curve", args: []string{"--curve", "p384"}, want: pakekey.ModeSPAKE2, curve: "p384"},
+			{name: "custom curve", args: []string{"--curve", "p521"}, want: pakekey.ModeSPAKE2, curve: "p521"},
+			{name: "explicit auto", args: []string{"--pake", "auto", "--curve", "p521"}, want: pakekey.ModeSPAKE2, curve: "p521"},
+			{name: "explicit SPAKE2", args: []string{"--pake", "spake2", "--curve", "p521"}, want: pakekey.ModeSPAKE2, curve: "p521"},
+			{name: "curve overrides remembered PQ", args: []string{"--curve", "p521"}, remembered: croc.Options{PAKE: pakekey.ModePQ, Curve: "p256"}, want: pakekey.ModeSPAKE2, curve: "p521"},
+			{name: "remembered PQ stays PQ", remembered: croc.Options{PAKE: pakekey.ModePQ}, want: pakekey.ModePQ, curve: "p384"},
+			{name: "remembered curve stays auto", remembered: croc.Options{Curve: "p521"}, want: pakekey.ModeAuto, curve: "p521"},
+			{name: "PQ allows remembered curve", args: []string{"--pake", "pq"}, remembered: croc.Options{Curve: "p521"}, want: pakekey.ModePQ, curve: "p521"},
+			{name: "conflicting explicit requirements", args: []string{"--pake", "pq", "--curve", "p521"}, wantError: "--curve is only available"},
+			{name: "invalid mode stays invalid", args: []string{"--pake", "unknown", "--curve", "p521"}, wantError: "invalid PAKE mode"},
+		} {
+			t.Run(fmt.Sprintf("%s/receive=%v", test.name, receive), func(t *testing.T) {
+				app := newApp()
+				app.Action = func(ctx *cli.Context) error {
+					options := croc.Options{PAKE: pakekey.Mode(ctx.String("pake")), Curve: ctx.String("curve")}
+					if receive {
+						applyRememberedReceiveOptions(ctx, &options, test.remembered)
+					} else {
+						applyRememberedSendOptions(ctx, &options, test.remembered)
+					}
+					if err := validateTransferPakeOptions(ctx, &options); err != nil {
+						return err
+					}
+					require.Equal(t, test.want, options.PAKE)
+					require.Equal(t, test.curve, options.Curve)
+					return nil
+				}
+				err := app.Run(append([]string{"croc"}, test.args...))
+				if test.wantError != "" {
+					require.ErrorContains(t, err, test.wantError)
+				} else {
+					require.NoError(t, err)
+				}
+			})
 		}
-		require.ErrorContains(t, app.Run([]string{"croc", "--curve", "p521"}), "--curve is only available")
 	}
 }
