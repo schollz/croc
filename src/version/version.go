@@ -2,4 +2,4 @@
 package version
 
 // Value is the current croc release version.
-const Value = "11.6.9"
+const Value = "11.7.0"
