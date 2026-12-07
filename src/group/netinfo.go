@@ -157,13 +157,18 @@ func isPublicIP(ip net.IP) bool {
 
 // mayShareLAN: hai máy có THỂ cùng LAN không, đoán theo IP mà relay nhìn thấy
 // (observed IP, F8). Đây chỉ là bước gom sơ bộ trước khi probe:
-//   - Cả hai là IP công cộng và KHÁC nhau → hai máy ra Internet qua hai đường
+//   - Cả hai là IPv4 công cộng và KHÁC nhau → hai máy ra Internet qua hai NAT
 //     khác nhau (hai mạng khác nhau) → không cần probe, coi là khác cụm.
-//   - Còn lại → phải probe mới biết: cùng IP công cộng (cùng NAT) vẫn có thể
-//     bị chặn (client isolation, wifi chia subnet); relay ở trong LAN thì relay
-//     thấy IP LAN riêng của từng máy nên IP này không giúp gom nhóm được.
+//   - Còn lại → phải probe mới biết. Cùng IP công cộng (cùng NAT) vẫn có thể
+//     bị chặn (client isolation). Relay ở trong LAN thì relay thấy IP LAN
+//     riêng của từng máy (ví dụ 192.168.1.85 và 192.168.1.194): khác nhau
+//     nhưng không phải IP công cộng. IPv6 không có NAT: mỗi máy trong CÙNG một
+//     LAN có IPv6 công cộng riêng, nên khác IPv6 không có nghĩa là khác mạng.
 func mayShareLAN(observedA, observedB string) bool {
 	a, b := net.ParseIP(observedA), net.ParseIP(observedB)
+	if a.To4() == nil || b.To4() == nil {
+		return true // chưa biết, hoặc IPv6
+	}
 	if isPublicIP(a) && isPublicIP(b) {
 		return a.Equal(b)
 	}

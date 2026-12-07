@@ -84,12 +84,32 @@ type probeListener struct {
 	key []byte // nil: chưa biết memberID/khóa (chưa nhận group-welcome) → không trả lời
 }
 
-// startProbeListener mở cổng probe (cổng do hệ điều hành chọn) trên mọi card mạng.
-// Windows Firewall: rule "chương trình croc-nvl.exe" của firewall.ps1 cho phép mọi cổng.
+// Cổng probe: thử lần lượt probeFirstPort…probeLastPort, cổng nào trống thì
+// dùng (nhiều tiến trình trên cùng máy lấy các cổng kế tiếp). Cổng cố định để:
+//   - firewall.ps1 mở sẵn dải này theo CỔNG, nên vẫn chạy được khi rule theo
+//     chương trình không khớp (chép croc-nvl.exe sang thư mục khác...);
+//   - lọc được trong Wireshark: tcp.port in {9040..9049}.
+//
+// Dải này nằm trên các cổng relay và local relay (9009 trở lên, F4). Nếu bận
+// hết thì để hệ điều hành chọn cổng bất kỳ (vẫn chạy nếu firewall cho phép).
+const (
+	probeFirstPort = 9040
+	probeLastPort  = 9049
+)
+
+// startProbeListener mở cổng probe trên mọi card mạng (xem probeFirstPort).
 func startProbeListener() (*probeListener, error) {
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		return nil, err
+	var ln net.Listener
+	var err error
+	for port := probeFirstPort; port <= probeLastPort; port++ {
+		if ln, err = net.Listen("tcp", ":"+strconv.Itoa(port)); err == nil {
+			break
+		}
+	}
+	if ln == nil {
+		if ln, err = net.Listen("tcp", ":0"); err != nil {
+			return nil, err
+		}
 	}
 	p := &probeListener{ln: ln}
 	go p.serve()

@@ -20,7 +20,7 @@ $env:GOOS = "linux"; $env:GOARCH = "amd64"; go build -o croc-nvl-linux .; Remove
 .\scripts\group\make-testfile.ps1 -SizeMB 10      # có sẵn test-50MB.bin thì không cần tạo lại
 ```
 
-**W, PowerShell "Run as administrator":** chạy lại vì rule đã đổi sang dải cổng 9009–9020.
+**W, PowerShell "Run as administrator":** chạy lại vì rule đã đổi sang dải cổng 9009–9039 (relay) và 9040–9049 (probe, từ bản sau commit f53d5b90).
 ```powershell
 .\scripts\group\firewall.ps1 -ExePath .\croc-nvl.exe
 ```

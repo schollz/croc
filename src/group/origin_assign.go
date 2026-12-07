@@ -116,6 +116,10 @@ func (o *Origin) startAssignment(source int, target *memberState) {
 		deadline: time.Now().Add(transferDeadline(o.size, o.sourceRate(source), o.expectedConcurrency(source))),
 	}
 	o.assignments[a.id] = a
+	fields := o.logAssignmentFields(a)
+	fields["route"] = o.plannedRoute(source, target.id) // đường dự kiến; chốt ở sender_ready
+	fields["deadlineMs"] = time.Until(a.deadline).Milliseconds()
+	o.logEvent(logAssign, fields)
 
 	if source == originID {
 		ctx, cancel := context.WithCancel(o.ctx)
@@ -150,6 +154,10 @@ func (o *Origin) onSenderReady(a *assignment, port string) {
 	t := o.members[a.target]
 	route, senderAddr := o.routeFor(a.source, a.target, port)
 	a.route = route
+	why := o.relayReason(a.source, a.target, route)
+	o.logEvent(logSenderReady, map[string]any{
+		"assignment": a.id, "route": route, "senderAddr": senderAddr, "relayReason": why,
+	})
 	err := t.ctl.send(message.TypeGroupAssign, assignMsg{
 		AssignmentID: a.id, Attempt: a.attempt, Role: roleRecv, PeerID: a.source, PeerName: o.sourceName(a.source),
 		Code: a.code, Route: route, SenderAddr: senderAddr, DeadlineMs: time.Until(a.deadline).Milliseconds(),
@@ -159,15 +167,43 @@ func (o *Origin) onSenderReady(a *assignment, port string) {
 		return
 	}
 	where := "qua relay chung"
-	switch {
-	case route == routeLAN:
+	switch why {
+	case "":
 		where = "đi thẳng LAN, bên nhận nối tới " + senderAddr
-	case o.topology().directIP(a.source, a.target) == "":
+	case "other_network":
+		where += ", vì hai máy khác mạng (khác IP công cộng)"
+	case "probe":
 		where += ", vì probe cho thấy không nối thẳng được"
-	case o.lanFailed[[2]int{a.source, a.target}]:
+	case "lan_failed":
 		where += ", vì lần trước đi thẳng bị hỏng"
 	}
 	o.printf("[→] Lượt #%d: %s → #%d %s (lần %d, %s)", a.id, o.sourceName(a.source), t.id, t.name, a.attempt, where)
+}
+
+// relayReason: vì sao lượt source → target đi relay ("" nếu đi LAN). Dùng để
+// in ra màn hình và ghi log (trường relayReason của sender_ready).
+func (o *Origin) relayReason(source, target int, route string) string {
+	switch {
+	case route == routeLAN:
+		return ""
+	case !mayShareLAN(o.observedOf(source), o.observedOf(target)):
+		return "other_network" // khác IP công cộng: không probe (origin_probe.go)
+	case !o.sameCluster(source, target):
+		return "probe"
+	case o.lanFailed[[2]int{source, target}]:
+		return "lan_failed"
+	default:
+		return "no_local_relay"
+	}
+}
+
+// plannedRoute: đường dự kiến của lượt source → target lúc giao (giống
+// routeFor, nhưng chưa biết bên gửi có mở được local relay không).
+func (o *Origin) plannedRoute(source, target int) string {
+	if o.lanFailed[[2]int{source, target}] || !o.sameCluster(source, target) {
+		return routeRelay
+	}
+	return routeLAN
 }
 
 // routeFor quyết định đường đi của một lượt source → target (D8):
@@ -220,6 +256,12 @@ func (o *Origin) onDone(m *memberState, done doneMsg) {
 	}
 	o.printf("[✓] #%d %s nhận xong từ %s, SHA-256 khớp: %s, đường %s, lần %d",
 		m.id, m.name, o.sourceName(a.source), describeTiming(done.Bytes, m.transferTime, m.waitTime), done.Route, a.attempt)
+	fields := o.logAssignmentFields(a)
+	fields["bytes"] = done.Bytes
+	fields["durationMs"] = done.DurationMs // member đo: từ lúc bắt đầu nhận tới lúc nhận đủ
+	fields["waitMs"] = done.WaitMs         // phần chờ byte đầu tiên
+	fields["elapsedMs"] = m.elapsed.Milliseconds()
+	o.logEvent(logTransferDone, fields)
 }
 
 // onFailedReport: một member báo group-failed. Member đó có thể là bên nhận
@@ -252,6 +294,7 @@ func (o *Origin) banSource(source, assignmentID int) {
 	s.banned = true
 	o.printf("[⛔] Cấm nguồn #%d %s: gửi file sai SHA-256 ở lượt #%d. Từ giờ máy này không được gửi tiếp nữa.",
 		s.id, s.name, assignmentID)
+	o.logEvent(logHolderBanned, map[string]any{"member": s.id, "name": s.name, "assignment": assignmentID})
 	for _, other := range o.assignments {
 		if !other.finished && other.source == source {
 			o.failAssignment(other, reasonSourceBanned, "")
@@ -277,26 +320,36 @@ func (o *Origin) failAssignment(a *assignment, reason, detail string) {
 		o.lanFailed[[2]int{a.source, a.target}] = true // D8: lần sau cặp này đi relay
 	}
 	t.lastFailedSource = a.source
+	shown := ""
 	if detail != "" {
-		detail = ": " + detail
+		shown = ": " + detail
 	}
-	o.printf("[!] Lượt #%d %s → #%d %s hỏng (%s%s)", a.id, o.sourceName(a.source), t.id, t.name, reason, detail)
+	o.printf("[!] Lượt #%d %s → #%d %s hỏng (%s%s)", a.id, o.sourceName(a.source), t.id, t.name, reason, shown)
+	next := "retry" // bên nhận sẽ ra sao (ghi log)
 	switch {
 	case !t.online:
 		t.status = statusOffline
+		next = "offline"
 	case t.attempts >= maxAttempts:
 		t.status = statusFailed
+		next = "failed"
 		o.printf("[✗] #%d %s thất bại %d lần, bỏ qua thành viên này.", t.id, t.name, t.attempts)
 	case isRateLimitedText(detail):
 		// Giao lại ngay thì relay lại từ chối và 5 lần thử bị đốt hết trong vài giây.
 		t.status = statusWaiting
 		t.retryAfter = time.Now().Add(rateLimitBackoff)
+		next = "retry_after_rate_limit"
 		o.printf("    Relay đang giới hạn số lần vào room (F7). #%d %s chờ %.0f s rồi giao lại.",
 			t.id, t.name, rateLimitBackoff.Seconds())
 	default:
 		t.status = statusWaiting
 		o.printf("    #%d %s quay lại hàng chờ, sẽ giao lại.", t.id, t.name)
 	}
+	fields := o.logAssignmentFields(a)
+	fields["reason"] = reason
+	fields["detail"] = detail
+	fields["next"] = next
+	o.logEvent(logTransferFailed, fields)
 }
 
 // stopBothSides dừng phiên croc của bên gửi và bên nhận của lượt a.

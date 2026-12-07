@@ -54,7 +54,9 @@ type OriginConfig struct {
 	// chỉ origin bị giới hạn (mô phỏng "origin mạng yếu, trong LAN thì nhanh").
 	ThrottleScope string
 	ExeName       string // tên file chạy, để in hướng dẫn cho member (mặc định "croc")
-	Out           io.Writer
+	// LogDir: thư mục ghi log JSONL của lần chạy (eventlog.go). "" = không ghi.
+	LogDir string
+	Out    io.Writer
 	// Start: mỗi lần nhận được một giá trị (người gửi nhấn Enter) thì bắt đầu ngay.
 	Start <-chan struct{}
 }
@@ -67,6 +69,8 @@ type OriginResult struct {
 	OriginSent    int // số lượt thành công do origin gửi
 	MemberSent    int // số lượt thành công do member gửi tiếp
 	OriginFailed  int // số lượt origin gửi nhưng hỏng (vì bất kỳ lý do gì)
+	GroupID       string
+	LogPath       string // file log JSONL ("" nếu không ghi log)
 }
 
 // MemberSummary là kết quả của một member.
@@ -178,6 +182,11 @@ type Origin struct {
 	sha      string
 	originIP string // IP mà origin dùng để tới relay (biết khi member đầu tiên vào)
 
+	// Log JSONL (eventlog.go). groupID không liên quan tới mã nhóm.
+	groupID   string
+	log       *eventLog // nil = không ghi log
+	logFailed bool
+
 	// Probe (probe.go, origin_probe.go).
 	probeKey       []byte               // BÍ MẬT: khóa ký câu trả lời probe, gửi cho member trong welcome
 	probe          *probeListener       // cổng probe của origin (nil nếu không mở được)
@@ -256,8 +265,12 @@ func NewOrigin(cfg OriginConfig) (*Origin, error) {
 	if err != nil {
 		return nil, err
 	}
+	groupID, err := newGroupID(time.Now())
+	if err != nil {
+		return nil, err
+	}
 	return &Origin{
-		cfg: cfg, out: out, code: code, parsed: parsed, limiter: limiter, probeKey: probeKey,
+		cfg: cfg, out: out, code: code, parsed: parsed, limiter: limiter, probeKey: probeKey, groupID: groupID,
 		reach:    map[probeLink]string{},
 		croc:     crocSettings{relay: cfg.RelayAddress, relayPass: cfg.RelayPassword, limiter: limiter},
 		fileName: filepath.Base(cfg.FilePath), size: size, sha: sha,
@@ -282,7 +295,10 @@ func (o *Origin) Run(ctx context.Context) (*OriginResult, error) {
 	o.ctx = ctx
 	o.startOriginProbe()
 	defer o.probe.close()
+	o.openLog()
+	defer o.log.close()
 	o.printHeader()
+	o.logGroupCreatedEvent()
 	go o.acceptMembers(ctx)
 
 	ticker := time.NewTicker(time.Second)
@@ -291,6 +307,7 @@ func (o *Origin) Run(ctx context.Context) (*OriginResult, error) {
 	for {
 		select {
 		case <-ctx.Done():
+			o.logEvent(logGroupAborted, map[string]any{"reason": ctx.Err().Error(), "started": o.started})
 			o.closeAll()
 			return nil, ctx.Err()
 		case _, ok := <-start:
@@ -446,6 +463,10 @@ func (o *Origin) onMemberJoined(e evMemberJoined) {
 	}
 	go o.readMember(m.id, m.ctl)
 	o.printf("[+] Thành viên #%d %s (%s) đã vào nhóm. Hiện có %d thành viên.", m.id, m.name, e.hello.RouteIP, len(o.members))
+	o.logEvent(logMemberJoined, map[string]any{
+		"member": m.id, "name": m.name, "requestedName": e.hello.Name,
+		"routeIp": e.hello.RouteIP, "lanIps": e.hello.LANIPs, "observedIp": e.hello.ObservedIP,
+	})
 	if clash != nil {
 		o.printf("[!] Tên %q trùng với thành viên #%d, nên trong nhóm gọi máy mới là %q. Lần sau hãy chạy join với --name khác.",
 			e.hello.Name, clash.id, name)
@@ -557,6 +578,7 @@ func (o *Origin) onMemberGone(e evMemberGone) {
 		m.status = statusOffline
 	}
 	o.printf("[-] #%d %s mất kết nối: %v", m.id, m.name, e.err)
+	o.logEvent(logMemberOffline, map[string]any{"member": m.id, "name": m.name, "status": m.status, "error": e.err.Error()})
 	// Mọi lượt mà member này đang nhận HOẶC đang gửi tiếp đều hỏng theo.
 	for _, a := range o.assignments {
 		if !a.finished && (a.target == m.id || a.source == m.id) {
@@ -614,7 +636,8 @@ func (o *Origin) maybeStart() {
 	o.started = true
 	o.startTime = time.Now()
 	o.printf("=== Bắt đầu (%s): chế độ %s, %d thành viên ===", o.startReason, o.cfg.Mode, len(o.members))
-	o.printClusters(true)
+	o.printClusters(true) // ghi cả sự kiện cluster_formed
+	o.logEvent(logGroupStarted, map[string]any{"reason": o.startReason, "memberCount": len(o.members)})
 }
 
 // allFinished: đã bắt đầu, và không còn ai đang chờ hay đang nhận.
@@ -641,7 +664,10 @@ func (o *Origin) finish() *OriginResult {
 
 	result := &OriginResult{
 		Total: total, MaxConcurrent: o.maxActive, OriginSent: o.originSent, MemberSent: o.memberSent,
-		OriginFailed: o.originFailed,
+		OriginFailed: o.originFailed, GroupID: o.groupID,
+	}
+	if o.log != nil {
+		result.LogPath = o.log.path
 	}
 	clusterOf := o.clusterLabels()
 	for _, id := range o.order {
@@ -656,6 +682,7 @@ func (o *Origin) finish() *OriginResult {
 			Cluster: clusterOf[m.id], TransferTime: m.transferTime, WaitTime: m.waitTime,
 		})
 	}
+	o.logGroupFinishedEvent(result)
 	o.printSummary(result)
 	return result
 }

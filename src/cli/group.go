@@ -36,8 +36,20 @@ func groupCommand() *cli.Command {
 					&cli.IntFlag{Name: "slots", Value: 1, Usage: "p2p: mỗi máy gửi cùng lúc tối đa N lượt"},
 					&cli.StringFlag{Name: "throttleUpload", Value: "", Usage: "giới hạn tốc độ gửi của MỖI MÁY, ví dụ 500k. Mặc định áp cho cả origin lẫn mọi thành viên khi gửi tiếp (xem --throttle-scope); mỗi máy dùng chung giới hạn cho mọi lượt nó gửi"},
 					&cli.StringFlag{Name: "throttle-scope", Value: "all", Usage: "--throttleUpload áp cho ai: all (origin và mọi thành viên) hoặc origin (chỉ origin, thành viên gửi tiếp không giới hạn)"},
+					&cli.StringFlag{Name: "log-dir", Value: "logs", Usage: "thư mục ghi log JSONL của lần gửi (\"\" = không ghi log). Xem bảng bằng: croc group report"},
 				},
 				Action: groupSend,
+			},
+			{
+				Name:      "report",
+				Usage:     "đọc log của origin và in bảng kết quả; nhiều lần chạy thì in thêm bảng trung bình",
+				ArgsUsage: "[thư mục hoặc file .jsonl ...] (mặc định: logs)",
+				HelpName:  "croc group report",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{Name: "detail", Usage: "in bảng từng thành viên cho mọi lần chạy"},
+					&cli.BoolFlag{Name: "md", Usage: "in bảng dạng Markdown (để dán vào báo cáo)"},
+				},
+				Action: groupReport,
 			},
 			{
 				Name:     "join",
@@ -76,6 +88,7 @@ func groupSend(c *cli.Context) error {
 		ThrottleUpload: flagFromAnyLevel(c, "throttleUpload"),
 		ThrottleScope:  strings.ToLower(c.String("throttle-scope")),
 		ExeName:        filepath.Base(os.Args[0]),
+		LogDir:         c.String("log-dir"),
 		Out:            os.Stdout,
 		Start:          start,
 	})
@@ -84,6 +97,13 @@ func groupSend(c *cli.Context) error {
 	}
 	_, err = origin.Run(c.Context)
 	return err
+}
+
+func groupReport(c *cli.Context) error {
+	return group.Report(os.Stdout, c.Args().Slice(), group.ReportOptions{
+		Detail:   c.Bool("detail"),
+		Markdown: c.Bool("md"),
+	})
 }
 
 func groupJoin(c *cli.Context) error {

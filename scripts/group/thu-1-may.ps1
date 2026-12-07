@@ -10,8 +10,10 @@
   - Member i: croc-nvl.exe group join --out <WorkDir>\may-i --name may-i
     Voi -Corrupt: may-1 vao nhom truoc va chay --corrupt-forward
     (gui tiep ban bi sua 1 byte) de thu bai "cam nguon gian lan".
-  - Man hinh cua tung vai duoc ghi vao file .log trong WorkDir.
-  Cuoi cung in man hinh cua origin va so SHA-256 cua moi file nhan duoc.
+  - Man hinh cua tung vai duoc ghi vao file .log trong WorkDir; log JSONL cua
+    origin ghi vao WorkDir\logs.
+  Cuoi cung in man hinh cua origin, so SHA-256 cua moi file nhan duoc va
+  bang cua `croc-nvl.exe group report`.
 
 .EXAMPLE
   .\scripts\group\thu-1-may.ps1
@@ -66,7 +68,8 @@ try {
     $env:CROC_RELAY = "127.0.0.1:$RelayPort"
 
     # 3. Origin.
-    $originArgs = @("group", "send", "--expect", "$Members", "--mode", $Mode, "--slots", "$Slots")
+    $logDir = Join-Path $work "logs"
+    $originArgs = @("group", "send", "--expect", "$Members", "--mode", $Mode, "--slots", "$Slots", "--log-dir", $logDir)
     if ($Throttle -ne "") { $originArgs += @("--throttleUpload", $Throttle, "--throttle-scope", $ThrottleScope) }
     $origin = Start-Role "origin" ($originArgs + @($file))
 
@@ -116,7 +119,10 @@ try {
         }
     }
     if ($ok) { Write-Host "Tat ca $Members may nhan dung file." -ForegroundColor Green }
-    Write-Host "Man hinh tung may: $work\*.log"
+    Write-Host ""
+    Write-Host "===== croc-nvl.exe group report =====" -ForegroundColor Cyan
+    & $exePath group report $logDir
+    Write-Host "Man hinh tung may: $work\*.log   Log JSONL: $logDir"
 } finally {
     foreach ($p in $started) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
 }

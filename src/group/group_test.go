@@ -44,6 +44,7 @@ type testGroupRun struct {
 	screen   string // màn hình của origin (khi opts.out == nil)
 	probeKey string // khóa probe (hex), để test kiểm tra không lộ ra màn hình
 	dropped  string // tên member đã bị cho rớt mạng (dropFirstSender)
+	code     string // mã nhóm, để test kiểm tra không có trong log
 }
 
 // runTestGroup chạy relay + origin + các member, chờ cả nhóm xong.
@@ -64,7 +65,7 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	origin, err := NewOrigin(OriginConfig{
 		RelayAddress: relay, RelayPassword: opts.relayPass, FilePath: source,
 		Expect: opts.members, Mode: opts.mode, Slots: opts.slots, ThrottleUpload: opts.throttle,
-		ThrottleScope: opts.throttleScope, Out: originOut,
+		ThrottleScope: opts.throttleScope, Out: originOut, LogDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func runTestGroup(t *testing.T, opts testGroupOptions) testGroupRun {
 	t.Logf("--- màn hình origin ---\n%s", originBuffer.String())
 	return testGroupRun{
 		origin: got.result, outDirs: outDirs, sha: sha, screen: originBuffer.String(),
-		probeKey: hex.EncodeToString(origin.probeKey), dropped: dropped,
+		probeKey: hex.EncodeToString(origin.probeKey), dropped: dropped, code: origin.Code(),
 	}
 }
 
@@ -224,6 +225,27 @@ func TestGroupP2PForwarding(t *testing.T) {
 	if run.origin.MaxConcurrent != 1 {
 		t.Errorf("p2p slots 1: origin gửi cùng lúc %d lượt, mong đợi 1", run.origin.MaxConcurrent)
 	}
+
+	// Log JSONL (mục 8) và bảng của `croc group report` đọc từ log đó.
+	checkEventLog(t, run, map[string]int{
+		logGroupCreated: 1, logMemberJoined: 3, logClusterFormed: 1, logGroupStarted: 1,
+		logAssign: 3, logSenderReady: 3, logTransferDone: 3, logGroupFinished: 1,
+	})
+	var report bytes.Buffer
+	if err := Report(&report, []string{run.origin.LogPath}, ReportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("--- croc group report ---\n%s", report.String())
+	wantTotal := fmt.Sprintf("%.1f", float64(run.origin.Total.Milliseconds())/1000)
+	wants := []string{run.origin.GroupID, "p2p", wantTotal, "may-1", "may-2", "may-3"}
+	for _, m := range run.origin.Members {
+		wants = append(wants, m.From) // "origin" hoặc "#k may-x" (thứ tự vào nhóm mỗi lần một khác)
+	}
+	for _, want := range wants {
+		if !strings.Contains(report.String(), want) {
+			t.Errorf("report thiếu %q", want)
+		}
+	}
 }
 
 // TestGroupCorruptSourceIsBanned: bài demo ở mục 10 của brief. Member #1 nhận
@@ -259,6 +281,16 @@ func TestGroupCorruptSourceIsBanned(t *testing.T) {
 	}
 	if !retried {
 		t.Error("không ai phải nhận lại, tức là máy gian lận chưa từng được giao gửi tiếp")
+	}
+	events := checkEventLog(t, run, map[string]int{logTransferFailed: 1, logHolderBanned: 1, logTransferDone: 3})
+	mismatch := false
+	for _, event := range events {
+		if event["event"] == logTransferFailed && event["reason"] == reasonHashMismatch && event["next"] == "retry" {
+			mismatch = true
+		}
+	}
+	if !mismatch {
+		t.Error("log thiếu transfer_failed với reason hash_mismatch và next retry")
 	}
 }
 
@@ -566,6 +598,23 @@ func groupSecretsChild(t *testing.T) {
 	mu.Lock()
 	secrets := append(append([]string{}, codes...), relayPass, run.probeKey)
 	mu.Unlock()
+
+	// File log không được chứa bí mật nào, kể cả mã nhóm (màn hình thì phải có
+	// mã nhóm để đọc cho các thành viên).
+	logData, err := os.ReadFile(run.origin.LogPath)
+	if err != nil {
+		t.Fatalf("không đọc được log: %v", err)
+	}
+	leakedInLog := 0
+	for _, secret := range append([]string{run.code}, secrets...) {
+		if bytes.Contains(logData, []byte(secret)) {
+			leakedInLog++
+		}
+	}
+	t.Logf("số bí mật (mã nhóm + code croc + mật khẩu relay + khóa probe) xuất hiện trong file log: %d/%d", leakedInLog, len(secrets)+1)
+	if leakedInLog > 0 {
+		t.Errorf("lộ %d bí mật vào file log", leakedInLog)
+	}
 	if err := os.WriteFile(os.Getenv("GROUP_SECRETS_FILE"), []byte(strings.Join(secrets, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}

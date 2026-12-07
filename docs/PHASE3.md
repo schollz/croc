@@ -16,7 +16,7 @@ Nhánh `nvl-group`. Mục tiêu GĐ3: origin **tự biết** máy nào nối th�
 | Giới hạn của relay | Đọc code relay (mục 3). Member dò origin 5 s một lần (trước là 2 s). Bị relay từ chối vì vượt giới hạn thì origin, member và lượt truyền đều **chờ 15 s** rồi mới thử lại, không đốt hết 5 lần thử trong vài giây |
 | Lập lịch mục 7, deadline, giao lại, 5 lần thì FAILED, member rớt thì hủy lượt liên quan | Đã có từ GĐ2; GĐ3 thêm test tích hợp "nguồn rớt mạng giữa lúc gửi tiếp" |
 | Bảng cuối | Thêm cột **Cụm** (A là cụm của origin) |
-| Firewall | `firewall.ps1` mở dải cổng 9009–9020 (trước là 9009–9013), ghi chú về mạng Public |
+| Firewall | `firewall.ps1` mở dải cổng 9009–9020 (trước là 9009–9013), ghi chú về mạng Public. **Sau bước C (PHASE4.md):** 9009–9039 cho relay/local relay, 9040–9049 cho probe (cổng probe cố định), gỡ rule Block do Windows tự tạo |
 
 Không sửa thêm gì trong croc gốc (`src/croc`, `src/tcp`...).
 
@@ -87,6 +87,8 @@ Chi tiết cách đếm:
 | `origin_probe.go` | Origin điều phối probe: ai thử tới ai, ghi kết quả, in cụm LAN |
 | `origin_assign.go` | Origin giao lượt: lập lịch, bắt đầu lượt, chọn đường (`routeFor`), xử lý done/failed, cấm nguồn, deadline |
 | `origin_print.go` | Mọi thứ origin in ra: phần đầu (mã nhóm, lệnh cho member), bảng tổng kết |
+| `eventlog.go` (GĐ4) | Ghi log JSONL `logs/<groupID>.jsonl` của origin; không bao giờ ghi bí mật |
+| `report.go` (GĐ4) | `croc group report`: đọc log, in bảng từng lần chạy, từng thành viên, trung bình |
 | `member.go` | Member: vào nhóm, probe khi được nhờ, nhận file vào thư mục tạm rồi kiểm tra, gửi tiếp khi được giao, heartbeat |
 
 Ngoài `src/group`: `src/cli/group.go` đọc cờ dòng lệnh; `src/croc/croc.go` có 2 chỗ thêm (`OnRelayReady`, `UploadLimiter`); `src/message` có thêm tên các tin `group-*`; `src/pakekey` có thêm purpose `group-control`; `src/codephrase` có `GenerateGroup`/`SplitGroup`.

@@ -5,6 +5,7 @@ package group
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -42,7 +43,15 @@ func (o *Origin) printHeader() {
 	fmt.Fprintf(o.out, "  SHA-256: %s\n", o.sha)
 	fmt.Fprintf(o.out, "  Chế độ:  %s\n", mode)
 	o.printThrottle()
-	fmt.Fprintf(o.out, "  Relay:   %s\n\n", o.cfg.RelayAddress)
+	fmt.Fprintf(o.out, "  Relay:   %s\n", o.cfg.RelayAddress)
+	if o.log != nil {
+		run := "./" + exe
+		if runtime.GOOS == "windows" {
+			run = ".\\" + exe
+		}
+		fmt.Fprintf(o.out, "  Log:     %s (xem bảng: %s group report %s)\n", o.log.path, run, o.cfg.LogDir)
+	}
+	fmt.Fprintln(o.out)
 	fmt.Fprintf(o.out, "Mã nhóm:  %s\n\n", o.code)
 	fmt.Fprintf(o.out, "Trên mỗi máy thành viên dùng Windows, chạy trong PowerShell:\n")
 	if o.cfg.RelayAddress != models.DEFAULT_RELAY {

@@ -29,5 +29,8 @@
 // Origin xử lý mọi sự kiện trong MỘT vòng lặp duy nhất (origin.go), nên trạng
 // thái của nhóm không bao giờ bị hai goroutine sửa cùng lúc.
 //
+// Đo đạc (GĐ4): origin ghi log JSONL logs/<groupID>.jsonl (eventlog.go);
+// `croc group report` đọc log và in bảng (report.go). Xem docs/PHASE4.md.
+//
 // Toàn bộ thiết kế: docs/BRIEF_CHO_AI.md.
 package group

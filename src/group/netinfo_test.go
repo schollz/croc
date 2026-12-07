@@ -109,6 +109,9 @@ func TestMayShareLAN(t *testing.T) {
 		{"100.64.3.4", "100.70.1.1", true, "CGNAT (4G) không phải IP công cộng: phải probe"},
 		{"", "203.0.113.5", true, "chưa biết IP: phải probe"},
 		{"127.0.0.1", "127.0.0.1", true, "relay trên cùng máy: phải probe"},
+		{"192.168.1.85", "192.168.1.194", true, "relay trong LAN (buổi thử 07/12): IP riêng khác nhau, vẫn phải probe"},
+		{"2001:db8:1::10", "2001:db8:1::20", true, "IPv6 không có NAT: cùng LAN vẫn khác IP, phải probe"},
+		{"2001:db8:1::10", "203.0.113.5", true, "một bên IPv6, một bên IPv4: không so được, phải probe"},
 	}
 	for _, tc := range cases {
 		if got := mayShareLAN(tc.a, tc.b); got != tc.want {

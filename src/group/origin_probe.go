@@ -77,19 +77,33 @@ func (o *Origin) probeTargetFor(id int) probeTargetMsg {
 	return target
 }
 
-// startProbes: member m vừa vào nhóm. Xem đầu file.
-func (o *Origin) startProbes(m *memberState) {
-	var targets []probeTargetMsg // những máy m cần thử nối tới
-	var skipped []string         // khác IP công cộng → không probe
+// probePlan chia các máy khác (origin + member đang online) thành 2 nhóm, theo
+// IP mà relay nhìn thấy (mayShareLAN): probe = có thể cùng LAN, phải thử;
+// skip = chắc chắn khác mạng (khác IPv4 công cộng), không cần thử.
+func (o *Origin) probePlan(m *memberState) (probe, skip []int) {
 	others := append([]int{originID}, o.order...)
 	for _, id := range others {
 		if id == m.id || (id != originID && !o.members[id].online) {
 			continue
 		}
-		if !mayShareLAN(m.hello.ObservedIP, o.observedOf(id)) {
-			skipped = append(skipped, o.sourceName(id))
-			continue
+		if mayShareLAN(m.hello.ObservedIP, o.observedOf(id)) {
+			probe = append(probe, id)
+		} else {
+			skip = append(skip, id)
 		}
+	}
+	return probe, skip
+}
+
+// startProbes: member m vừa vào nhóm. Xem đầu file.
+func (o *Origin) startProbes(m *memberState) {
+	var targets []probeTargetMsg // những máy m cần thử nối tới
+	var skipped []string         // khác IP công cộng → không probe
+	probe, skip := o.probePlan(m)
+	for _, id := range skip {
+		skipped = append(skipped, o.sourceName(id))
+	}
+	for _, id := range probe {
 		targets = append(targets, o.probeTargetFor(id))
 		if id != originID {
 			// Member cũ thử nối tới m (để biết m gửi tiếp cho nó được không).
@@ -180,10 +194,12 @@ func (o *Origin) clusterLabels() map[int]string {
 //
 //	Cụm LAN (theo probe): A = origin, #1 may-1 | B = #2 may-2, #3 may-3
 //
-// always = false: chỉ in khi khác lần in trước.
+// always = false: chỉ in khi khác lần in trước. Mỗi lần in thì ghi thêm sự
+// kiện cluster_formed vào log.
 func (o *Origin) printClusters(always bool) {
+	groups := o.currentClusters()
 	var parts []string
-	for i, group := range o.currentClusters() {
+	for i, group := range groups {
 		names := make([]string, len(group))
 		for j, id := range group {
 			names[j] = o.sourceName(id)
@@ -196,4 +212,5 @@ func (o *Origin) printClusters(always bool) {
 	}
 	o.shownClusters = text
 	o.printf("Cụm LAN (theo probe): %s", text)
+	o.logClusters(groups)
 }

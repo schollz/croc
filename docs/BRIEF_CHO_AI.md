@@ -90,7 +90,7 @@ Gợi ý vị trí code: package mới `src/group/` (điều phối, lập lịc
 1. **Tạo nhóm.** Origin chạy `croc group send film.mp4 --expect 4`. Tính SHA-256 (đọc theo luồng, không nạp cả file vào RAM), sinh mã nhóm, in mã ra màn hình.
 2. **Tham gia.** Mỗi member chạy `croc group join` với mã nhóm. Member mở kênh điều khiển tới origin qua relay: thử room `<nhóm>-ctl-1`, `-ctl-2`… cho tới khi không bị `room full` (F1). Hai bên làm PAKE như croc gốc để có khóa; mọi tin sau đó đều mã hóa (F10).
 3. **Báo thông tin.** Member gửi `hello`: IP công cộng (lấy từ `ipaddr` relay trả về khi kết nối, F8; origin không tự thấy được vì relay chỉ nối ống), danh sách IP LAN (dải private), cổng probe, tên máy.
-4. **Phân cụm LAN.** Origin gom sơ bộ theo IP công cộng, rồi yêu cầu các member trong mỗi nhóm thử kết nối TCP thẳng tới `IP LAN:cổng probe` của nhau (timeout 500 ms). Kết nối được thì cùng cụm. Lý do: cùng IP công cộng chưa chắc nói chuyện thẳng được (wifi trường chia subnet, client isolation, 4G dùng CGNAT).
+4. **Phân cụm LAN.** Origin gom sơ bộ theo IP công cộng (chỉ kết luận "khác mạng" khi hai máy có **IPv4** công cộng khác nhau; IPv6 không có NAT nên luôn probe), rồi yêu cầu các member trong mỗi nhóm thử kết nối TCP thẳng tới `IP LAN:cổng probe` của nhau (đã làm: timeout 1,5 s, cổng probe 9040–9049; PHASE3.md, PHASE4.md). Kết nối được thì cùng cụm. Lý do: cùng IP công cộng chưa chắc nói chuyện thẳng được (wifi trường chia subnet, client isolation, 4G dùng CGNAT).
 5. **Bắt đầu** khi đủ `--expect` member hoặc người gửi nhấn Enter.
 6. **Lập lịch và truyền** (lặp tới khi xong, mục 7):
    - Origin chọn một nguồn rảnh và một member đang chờ, sinh **code croc ngẫu nhiên 4 từ chữ thường** cho cặp này (F2), gửi `assign` cho bên gửi trước.
@@ -194,7 +194,7 @@ Thí nghiệm: N ∈ {2, 3, 4} (theo số máy thật), file 100 MB và 800 MB n
 | 1. Kênh điều khiển + gửi `seq`/`par` | Mã nhóm 4 từ (6.6), kênh điều khiển (6.1, các tin hello/welcome/assign/ready/done/failed/cancel/heartbeat/finished), callback `OnRelayReady` (6.5), D8 (đi thẳng bằng `Options.IP`, hỏng thì lần sau qua relay), `croc group send --mode seq\|par` và `croc group join` | 3 người nhận đủ file từ origin, SHA-256 khớp, không lộ code croc/mật khẩu relay | 04/12 |
 | 2. Chuyển tiếp | Member nhận xong trở thành nguồn và gửi tiếp khi được giao; kiểm tra SHA-256; cấm nguồn gửi sai | Có người nhận file từ người nhận khác | 06/12 |
 | 3. Lập lịch `p2p` + phân cụm | Lập lịch mục 7, probe LAN (bên trả lời phải xác nhận đúng memberID, vì card mạng ảo có thể trùng IP), deadline, giao lại | Tự chạy hết nhóm không cần thao tác tay | 08/12 |
-| 4. Đo đạc + demo | Log JSONL, `croc group report`, 3 chế độ, Wireshark, `docs/HUONG_DAN_DEMO.md`, tập demo | Bảng số liệu và kịch bản demo | 09/12 |
+| 4. Đo đạc + demo | Log JSONL, `croc group report`, 3 chế độ, Wireshark, `docs/DEMO.md` (và phiếu thử nhóm `docs/THU_NHOM.md`), tập demo | Bảng số liệu và kịch bản demo | 09/12 |
 
 Hết mỗi giai đoạn dừng lại để nhóm chạy thử trên laptop thật rồi mới làm tiếp.
 

@@ -21,6 +21,25 @@ func testProbeListener(t *testing.T, id int, key []byte) *probeListener {
 	return p
 }
 
+// TestProbeListenerUsesFixedPorts: cổng probe nằm trong dải cố định mà
+// firewall.ps1 mở sẵn; dải đó bận hết thì vẫn mở được ở cổng khác.
+func TestProbeListenerUsesFixedPorts(t *testing.T) {
+	first := testProbeListener(t, 1, nil)
+	if port := first.port(); port < probeFirstPort || port > probeLastPort {
+		t.Fatalf("cổng probe %d, mong đợi trong %d-%d", port, probeFirstPort, probeLastPort)
+	}
+	// Chiếm hết các cổng còn trống trong dải.
+	for port := probeFirstPort; port <= probeLastPort; port++ {
+		if ln, err := net.Listen("tcp", ":"+strconv.Itoa(port)); err == nil {
+			t.Cleanup(func() { ln.Close() })
+		}
+	}
+	fallback := testProbeListener(t, 2, nil)
+	if port := fallback.port(); port >= probeFirstPort && port <= probeLastPort {
+		t.Fatalf("dải %d-%d đã bận hết mà vẫn lấy được cổng %d", probeFirstPort, probeLastPort, port)
+	}
+}
+
 func TestProbeVerifiesMemberID(t *testing.T) {
 	key, _ := newProbeKey()
 	otherKey, _ := newProbeKey()
