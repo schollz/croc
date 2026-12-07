@@ -63,4 +63,5 @@ func TestDirectoryRefreshRejectsInvalidUpdateAndPublishesFallback(t *testing.T) 
 	require.Equal(t, 200, response.Code)
 	require.Contains(t, response.Body.String(), `"relayAddresses":["1.getcroc.com:9009","2.getcroc.com:9009","3.getcroc.com:9009","4.getcroc.com:9009"]`)
 	require.Contains(t, response.Body.String(), `"relayCandidates":["valid.example:9009"]`)
+	require.Contains(t, response.Body.String(), `"publicRelay":true`)
 }

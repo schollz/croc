@@ -782,11 +782,13 @@ export function App() {
   const sendTextBytes = useMemo(() => new Blob([sendText]).size, [sendText]);
   const directReceiveURL = useMemo(
     () => {
-      const url = new URL(makeDirectReceiveURL(sendCode, window.location.origin, sendRelay));
+      const relayHint = runtimeSettings.publicRelay &&
+        settings.gatewayURL === defaultSettings.gatewayURL ? undefined : sendRelay;
+      const url = new URL(makeDirectReceiveURL(sendCode, window.location.origin, relayHint));
       if (settings.pake === "pq") url.searchParams.set("pake", "pq");
       return url.toString();
     },
-    [sendCode, sendRelay, settings.pake],
+    [sendCode, sendRelay, settings.pake, settings.gatewayURL],
   );
   const storedSettings = useMemo<StoredSettings>(
     () => ({
