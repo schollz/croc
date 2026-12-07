@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { beforeEach } from "vitest";
 
 beforeEach(() => {
+  if (typeof document === "undefined") return;
   document.cookie = "croc-web-transfer-preferences=; Path=/; Max-Age=0";
 });
 
