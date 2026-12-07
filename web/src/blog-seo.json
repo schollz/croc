@@ -29,6 +29,31 @@
   },
   "posts": [
     {
+      "slug": "croc-defaults-to-p384",
+      "title": "croc now defaults to P-384",
+      "seoTitle": "croc Now Defaults to P-384 for Key Exchange",
+      "description": "A precautionary change to croc’s default key exchange while the details of the P-256 concerns emerge.",
+      "category": "Security",
+      "publishedAt": "2026-12-07",
+      "modifiedAt": "2026-12-07",
+      "wordCount": 100,
+      "readingMinutes": 1,
+      "relatedSlugs": [
+        "why-croc-is-secure",
+        "pake-step-by-step"
+      ],
+      "keywords": [
+        "croc security",
+        "P-384",
+        "P-256",
+        "password-authenticated key exchange",
+        "croc encryption"
+      ],
+      "image": "/blog/images/croc-defaults-to-p384.webp",
+      "socialImage": "/blog/images/croc-defaults-to-p384.jpg",
+      "imageAlt": "Two computers exchange messages and independently derive the same cryptographic key."
+    },
+    {
       "slug": "croc-v11-6-release-update",
       "title": "croc v11.6 spends less time waiting",
       "seoTitle": "croc v11.6: Faster Folder Transfers and Browser Updates",

@@ -166,6 +166,46 @@ export function readingMinutes(blocks: BlogBlock[]) {
 
 const drafts: DraftBlogPost[] = [
   {
+    "slug": "croc-defaults-to-p384",
+    "number": "13",
+    "title": "croc now defaults to P-384",
+    "category": "Security",
+    "publishedAt": "2026-12-07",
+    "publishedLabel": "December 7, 2026",
+    "author": "schollz",
+    "visual": "handshake",
+    "description": "A precautionary change to croc’s default key exchange while the details of the P-256 concerns emerge.",
+    "takeaway": "croc now defaults to P-384 as a precaution while the details of the P-256 concerns emerge.",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "text": "croc now defaults to **P-384** for its password-authenticated key exchange, as a precaution against the recent concerns around P-256."
+      },
+      {
+        "type": "paragraph",
+        "text": "Bruce Schneier reports that P-256 has been weakened, though the details are still unclear. int08h’s writeup explains what we know and how much remains speculation. Meanwhile, Triplebit has moved its Caddy configuration toward P-384 and hybrid post-quantum cryptography.",
+        "links": [
+          {
+            "label": "Bruce Schneier reports",
+            "href": "https://www.schneier.com/blog/archives/2026/12/nsa-urging-transition-to-post-quantum-cryptography.html"
+          },
+          {
+            "label": "int08h’s writeup",
+            "href": "https://www.int08h.com/post/how-cooked-are-your-keys/"
+          },
+          {
+            "label": "Triplebit has moved its Caddy configuration",
+            "href": "https://www.triplebit.org/blog/pqc-2026-caddy/"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "For croc, switching the default to P-384 is a small precaution worth taking while we learn more. P-384 isn’t quantum-resistant, and a larger curve isn’t a guarantee against an undisclosed attack. But given the uncertainty around P-256, I’d rather leave some extra room."
+      }
+    ]
+  },
+  {
     "slug": "why-croc-is-secure",
     "number": "12",
     "title": "Why croc is secure",

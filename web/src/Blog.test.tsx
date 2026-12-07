@@ -14,11 +14,11 @@ describe("Blog", () => {
     ).toBeVisible();
     const posts = within(screen.getByRole("region", { name: "All posts" }));
     const articles = posts.getAllByRole("article");
-    expect(articles).toHaveLength(17);
+    expect(articles).toHaveLength(18);
     expect(posts.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
-      "Why croc is secure",
+      "croc now defaults to P-384",
     );
-    expect(posts.getAllByRole("heading", { level: 2 })[6]).toHaveTextContent(
+    expect(posts.getAllByRole("heading", { level: 2 })[7]).toHaveTextContent(
       "How fast is croc?",
     );
     for (const article of articles) {
