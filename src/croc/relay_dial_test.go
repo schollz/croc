@@ -204,3 +204,26 @@ func TestRelayControlCancellationClosesPendingHandshake(t *testing.T) {
 		t.Fatal("canceled relay handshake remained blocked")
 	}
 }
+
+func TestNormalizeRelayAddress(t *testing.T) {
+	for address, want := range map[string]string{
+		"":                       "",
+		"relay.example":          "relay.example:9009",
+		"relay.example:9010":     "relay.example:9010",
+		"relay.example:":         "relay.example:9009",
+		"10.0.0.5":               "10.0.0.5:9009",
+		"10.0.0.5:9010":          "10.0.0.5:9010",
+		"::1":                    "[::1]:9009",
+		"[::1]":                  "[::1]:9009",
+		"[::1]:":                 "[::1]:9009",
+		"[::1]:9010":             "[::1]:9010",
+		"2001:db8::5":            "[2001:db8::5]:9009",
+		"[2001:db8::5]":          "[2001:db8::5]:9009",
+		"[2001:db8::5]:9010":     "[2001:db8::5]:9010",
+		"croc6.schollz.com:9009": "croc6.schollz.com:9009",
+	} {
+		if got := normalizeRelayAddress(address); got != want {
+			t.Errorf("normalizeRelayAddress(%q) = %q, want %q", address, got, want)
+		}
+	}
+}

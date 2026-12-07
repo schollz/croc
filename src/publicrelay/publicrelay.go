@@ -4,22 +4,37 @@ package publicrelay
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
+
+	"github.com/schollz/croc/v11/src/codephrase"
 )
 
 const ProbeTimeout = time.Second
 
-var relays = []string{
-	"1.getcroc.com:9009",
-	"2.getcroc.com:9009",
-	"3.getcroc.com:9009",
-	"4.getcroc.com:9009",
-	"croc.fyrastack.com:9009",
+// FallbackRelays is the frozen four-relay pool used before DNS discovery.
+// Its order must remain unchanged so older CLI codes retain their mapping.
+func FallbackRelays() []string {
+	return []string{"1.getcroc.com:9009", "2.getcroc.com:9009", "3.getcroc.com:9009", "4.getcroc.com:9009"}
 }
 
-// Relays returns a copy of the protocol-ordered public relay pool.
-func Relays() []string {
-	return append([]string(nil), relays...)
+// LegacyCandidates returns the distinct rendezvous addresses used by earlier
+// prefixes of an append-only relay pool, newest first. New invitations carry
+// their address explicitly; this is only for invitations without that hint.
+func LegacyCandidates(code string, addresses []string) []string {
+	var candidates []string
+	for count := len(addresses); count > 0; count-- {
+		index, _ := codephrase.RelayIndex(code, count)
+		if !slices.Contains(candidates, addresses[index]) {
+			candidates = append(candidates, addresses[index])
+		}
+	}
+	for _, address := range addresses {
+		if !slices.Contains(candidates, address) {
+			candidates = append(candidates, address)
+		}
+	}
+	return candidates
 }
 
 // Probe measures one complete croc ping/pong exchange.

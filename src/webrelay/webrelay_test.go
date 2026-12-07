@@ -63,7 +63,7 @@ func TestNormalizeConfigAllowsPublicRelayPortPools(t *testing.T) {
 	config, err := normalizeConfig(Config{})
 	require.NoError(t, err)
 	var hosts []string
-	for _, address := range publicrelay.Relays() {
+	for _, address := range publicrelay.FallbackRelays() {
 		host, _, err := net.SplitHostPort(address)
 		require.NoError(t, err)
 		hosts = append(hosts, host)

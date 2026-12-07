@@ -39,6 +39,7 @@ const (
 	TypeSASReveal        Type = "sas-reveal"
 	TypeSASResult        Type = "sas-result"
 	TypePAKE             Type = "pake"
+	TypePAKESelect       Type = "pake-select"
 	TypePAKEConfirm      Type = "pake-confirm"
 	TypeTailcatOffer     Type = "tailcat-offer"
 	TypeTailcatStatus    Type = "tailcat-status"

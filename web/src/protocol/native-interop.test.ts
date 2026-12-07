@@ -167,7 +167,10 @@ describe("Go ↔ native protocol", () => {
               Initiator: initiator,
               Responder: responder,
             };
-            const expected = await oracle<Record<string, string>>("peer-sas", args);
+            const expected = await oracle<Record<string, string>>(
+              "peer-sas",
+              args,
+            );
             const actual = await engine.derivePeerKeys(
               js.key,
               salt,
@@ -341,7 +344,9 @@ describe("Go ↔ native protocol", () => {
       "about-search-other-the-and-laos-extra",
     ]) {
       await expect(sshCodeComponents(code)).rejects.toThrow("invalid SSH code");
-      await expect(oracle("sshCode", { Code: code })).rejects.toThrow("invalid SSH code");
+      await expect(oracle("sshCode", { Code: code })).rejects.toThrow(
+        "invalid SSH code",
+      );
     }
   });
   it("rejects wrong passwords through confirmation", async () => {
@@ -382,4 +387,100 @@ describe("Go ↔ native protocol", () => {
       engine.encodeChunk(cipher, new Uint8Array(), false),
     ).rejects.toThrow(/context/);
   });
+});
+
+import { startPQ, respondPQ } from "./pq";
+import type { CrocMessage } from "./types";
+import type { PeerKeys } from "./engine-types";
+type GoPQFrame = {
+  Version: number;
+  Step: number;
+  Suite: string;
+  Nonce: string;
+  Payload: string;
+  Features: string[] | null;
+};
+function goPQFrame(m: CrocMessage) {
+  return {
+    Version: m.v,
+    Step: m.n,
+    Suite: m.m,
+    Nonce: m.b2,
+    Payload: m.b,
+    Features: m.f ?? [],
+  };
+}
+function jsPQFrame(f: GoPQFrame): CrocMessage {
+  return {
+    t: "pake",
+    v: f.Version,
+    n: f.Step,
+    m: f.Suite,
+    b2: decode(f.Nonce),
+    b: decode(f.Payload),
+    f: f.Features ?? [],
+  };
+}
+function expectPQKeys(actual: PeerKeys, expected: Record<string, string>) {
+  for (const [name, value] of Object.entries(actual))
+    expect(value).toEqual(decode(expected[name]));
+}
+for (const role of ["receiver", "sender"]) {
+  it(`PQ P384/MLKEM1024 Go ↔ native ${role}`, async () => {
+    const context = {
+      Password: password,
+      Purpose: "peer-transfer",
+      Room: "interop-pq-room",
+      Features: ["sas-v1", "bundle-v1"],
+    };
+    if (role === "receiver") {
+      const a = startPQ(
+        password,
+        context.Purpose,
+        context.Room,
+        context.Features,
+      );
+      const b = await oracle<{ handle: number; frame: GoPQFrame }>(
+        "pqRespond",
+        { ...context, Frame: goPQFrame(a.frame) },
+      );
+      const done = a.state.finish(jsPQFrame(b.frame));
+      const keys = await oracle<Record<string, string>>("pqFinishResponder", {
+        Handle: b.handle,
+        Frame: goPQFrame(done.frame!),
+      });
+      expectPQKeys(done.keys, keys);
+    } else {
+      const a = await oracle<{ handle: number; frame: GoPQFrame }>(
+        "pqStart",
+        context,
+      );
+      const b = respondPQ(
+        password,
+        context.Purpose,
+        context.Room,
+        jsPQFrame(a.frame),
+        context.Features,
+      );
+      const done = await oracle<{
+        frame: GoPQFrame;
+        keys: Record<string, string>;
+      }>("pqFinishInitiator", { Handle: a.handle, Frame: goPQFrame(b.frame) });
+      expectPQKeys(b.state.finish(jsPQFrame(done.frame)).keys, done.keys);
+    }
+  });
+}
+
+import { pqUpgradeFeature } from "./pake-negotiation";
+it("binds the same capability offer in Go and TypeScript", async () => {
+  const offer: CrocMessage = {
+    t: "pake",
+    v: 2,
+    b: Uint8Array.of(1, 2, 3),
+    b2: new TextEncoder().encode("p384"),
+    f: ["pake-pq-v3", "sas-v1"],
+  };
+  expect(await pqUpgradeFeature(offer)).toBe(
+    await oracle<string>("pqUpgradeFeature", { Frame: goPQFrame(offer) }),
+  );
 });

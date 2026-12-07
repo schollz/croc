@@ -1,4 +1,7 @@
 import { useSASVerification } from "./SASVerification";
+import { ToggleOption } from "./ToggleOption";
+import { SendContentTabs } from "./SendContentTabs";
+import { readTransferPreferences, rememberTransferPreference } from "./transfer-preferences";
 import {
   lazy,
   Suspense,
@@ -110,6 +113,7 @@ function sendHashAlgorithm(mode: SendMode): FileHashAlgorithm {
 const runtimeSettings = window.__CROC_RUNTIME_CONFIG__ ?? {};
 const requestedReceiveCode =
   new URLSearchParams(window.location.search).get("code")?.trim() ?? "";
+const requestedRelay = new URLSearchParams(window.location.search).get("relay") ?? undefined;
 const requestedStoredURL = /^\/s\/[A-Za-z0-9_-]{22}$/.test(
   window.location.pathname,
 )
@@ -262,12 +266,8 @@ const defaultSettings: TransferSettings = {
     runtimeSettings.relayAddresses?.filter(Boolean) ||
     import.meta.env.VITE_CROC_RELAY_ADDRESSES?.split(",")
       .map((address) => address.trim())
-      .filter(Boolean) || [
-      "1.getcroc.com:9009",
-      "2.getcroc.com:9009",
-      "3.getcroc.com:9009",
-      "4.getcroc.com:9009",
-    ],
+      .filter(Boolean) || [],
+  relayCandidates: runtimeSettings.relayCandidates ?? [],
   relayPassword:
     runtimeSettings.relayPassword ||
     import.meta.env.VITE_CROC_RELAY_PASSWORD ||
@@ -668,14 +668,22 @@ export function App() {
   const [relayPreloader] = useState(() => new RelayPreloader());
   const restoredStoredUpload = useMemo(restoreStoredUpload, []);
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [preferences] = useState(readTransferPreferences);
   const [settings, setSettings] = useState<TransferSettings>(() => ({
     gatewayURL: storedValue("croc-web-gateway", defaultSettings.gatewayURL),
     relayAddresses: defaultSettings.relayAddresses,
+    relayCandidates: defaultSettings.relayCandidates,
     relayPassword: storedValue(
       "croc-web-relay-password",
       defaultSettings.relayPassword,
     ),
     storeAPI: defaultSettings.storeAPI,
+    pake:
+      new URLSearchParams(window.location.search).get("pake") === "pq"
+        ? "pq"
+        : new URLSearchParams(window.location.search).get("pake") === "spake2"
+          ? "spake2"
+          : preferences.requirePQ ? "pq" : "auto",
   }));
   const [rememberPassword, setRememberPassword] = useState(() => {
     try {
@@ -693,18 +701,19 @@ export function App() {
   );
   const [sshActive, setSSHActive] = useState(false);
   const [sendCode, setSendCode] = useState("");
-  const [sendConfirm, setSendConfirm] = useState(false);
+  const [sendRelay, setSendRelay] = useState<string>();
+  const [sendConfirm, setSendConfirm] = useState(preferences.sendConfirm);
+  const [receiveConfirm, setReceiveConfirm] = useState(preferences.receiveConfirm);
   const sendSAS = useSASVerification();
   const receiveSAS = useSASVerification();
   useEffect(() => { if (sendMode === "stored") setSendConfirm(false); }, [sendMode]);
-  const [sendLetters, setSendLetters] = useState(false);
+  const [sendLetters, setSendLetters] = useState(preferences.scrambledCode);
   const [canSwitchSendCode, setCanSwitchSendCode] = useState(false);
   const [sendDetailsVisible, setSendDetailsVisible] = useState(false);
   const [sendActivity, setSendActivity] = useState<Activity>(restoredStoredUpload ? "done" : "idle");
   const [sendStatus, setSendStatus] = useState("");
   const [sendProgress, setSendProgress] = useState<FileProgress>();
   const [completedSend, setCompletedSend] = useState<string[]>([]);
-  const [codeCopyState, setCodeCopyState] = useState<CopyState>("idle");
   const [directLinkCopyState, setDirectLinkCopyState] =
     useState<CopyState>("idle");
   const [storedUpload, setStoredUpload] =
@@ -742,7 +751,6 @@ export function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const receivePanel = useRef<HTMLFormElement>(null);
   const relaySettingsDialog = useRef<HTMLDialogElement>(null);
-  const codeCopyReset = useRef<number>(undefined);
   const directLinkCopyReset = useRef<number>(undefined);
   const receivedTextCopyReset = useRef<number>(undefined);
   const receiveOfferKind = useRef<TransferOffer["kind"]>("files");
@@ -773,8 +781,12 @@ export function App() {
   );
   const sendTextBytes = useMemo(() => new Blob([sendText]).size, [sendText]);
   const directReceiveURL = useMemo(
-    () => makeDirectReceiveURL(sendCode),
-    [sendCode],
+    () => {
+      const url = new URL(makeDirectReceiveURL(sendCode, window.location.origin, sendRelay));
+      if (settings.pake === "pq") url.searchParams.set("pake", "pq");
+      return url.toString();
+    },
+    [sendCode, sendRelay, settings.pake],
   );
   const storedSettings = useMemo<StoredSettings>(
     () => ({
@@ -836,8 +848,6 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      if (codeCopyReset.current !== undefined)
-        window.clearTimeout(codeCopyReset.current);
       if (directLinkCopyReset.current !== undefined)
         window.clearTimeout(directLinkCopyReset.current);
       if (receivedTextCopyReset.current !== undefined)
@@ -1028,6 +1038,8 @@ export function App() {
     );
     if (!active()) return;
     setSendCode(code);
+    const relay = settings.relayAddresses[relayIndex];
+    setSendRelay(relay);
     const sendingText = sendContent === "text";
     const prepared = sendingText
       ? await prepareText(sendText, { onStatus }, signal)
@@ -1044,6 +1056,7 @@ export function App() {
         files: prepared,
         sendingText,
         secret: code,
+        relay,
         settings,
         signal,
         callbacks: {
@@ -1079,17 +1092,13 @@ export function App() {
     sendConnectionPhase.current = undefined;
     setCanSwitchSendCode(false);
     if (currentSendMode === "direct") {
-      if (codeCopyReset.current !== undefined) {
-        window.clearTimeout(codeCopyReset.current);
-        codeCopyReset.current = undefined;
-      }
-      setCodeCopyState("idle");
       if (directLinkCopyReset.current !== undefined) {
         window.clearTimeout(directLinkCopyReset.current);
         directLinkCopyReset.current = undefined;
       }
       setDirectLinkCopyState("idle");
       setSendCode("");
+      setSendRelay(undefined);
       setSendDetailsVisible(true);
     }
     sendAbort.current = controller;
@@ -1152,8 +1161,14 @@ export function App() {
     // Check the ref too: a recipient may have connected before React has
     // rendered the disabled checkbox.
     if (sendConnectionPhase.current !== "waiting") return;
+    rememberTransferPreference("scrambledCode", letters);
     setSendLetters(letters);
     void startSend(letters);
+  }
+
+  function setRequirePostQuantum(checked: boolean) {
+    setSettings(current => ({ ...current, pake: checked ? "pq" : "auto" }));
+    rememberTransferPreference("requirePQ", checked);
   }
 
   function receiveCallbacks(signal: AbortSignal): ReceiveCallbacks {
@@ -1218,8 +1233,9 @@ export function App() {
 
   async function receiveDirect(signal: AbortSignal) {
     return receiveFiles({
-      confirm: false,
+      confirm: receiveConfirm,
       secret: receiveCode.trim(),
+      relay: requestedRelay,
       settings,
       signal,
       callbacks: receiveCallbacks(signal),
@@ -1397,7 +1413,17 @@ export function App() {
               <Upload aria-hidden="true" />
             </span>
             <div>
-              <h2>{sendMode === "stored" ? "Store files" : "Send files"}</h2>
+              {sendMode === "stored" ? <h2>Store files</h2> : (
+                <SendContentTabs
+                  value={sendContent}
+                  disabled={sendBusy}
+                  onChange={(content) => {
+                    if (content === sendContent) return;
+                    setSendContent(content);
+                    resetSendPresentation();
+                  }}
+                />
+              )}
               {sendBusy ? (
                 <p>
                   {sendMode === "direct" && sendContent === "text"
@@ -1433,7 +1459,7 @@ export function App() {
             <div className="send-waiting-status" role="status" aria-live="polite">
               <h3>{sendStatus}</h3>
               {sendMode === "direct" && canSwitchSendCode && (
-                <p>Share the code or browser link below. Keep this tab open.</p>
+                <p>Share the link below. Keep this tab open.</p>
               )}
             </div>
           )}
@@ -1441,7 +1467,7 @@ export function App() {
           {sendSAS.panel}
 
           {!sendBusy && (
-            <>
+            <div id="send-content-panel" role={sendMode === "direct" ? "tabpanel" : undefined} aria-labelledby={sendMode === "direct" ? `send-content-${sendContent}-tab` : undefined}>
           {sendContent === "files" || sendMode === "stored" ? (
             <>
               <button
@@ -1509,19 +1535,7 @@ export function App() {
                   ))}
                 </ul>
               )}
-              {sendMode === "direct" && (
-                <button
-                  className="send-content-link"
-                  type="button"
-                  disabled={sendBusy}
-                  onClick={() => {
-                    setSendContent("text");
-                    resetSendPresentation();
-                  }}
-                >
-                  <MessageSquareText aria-hidden="true" /> Send text instead
-                </button>
-              )}
+
             </>
           ) : (
             <div className="text-composer">
@@ -1551,78 +1565,19 @@ export function App() {
                   {sendTextBytes > maxTextTransferBytes ? " — too large" : ""}
                 </span>
               </div>
-              <button
-                className="send-content-link"
-                type="button"
-                disabled={sendBusy}
-                onClick={() => {
-                  setSendContent("files");
-                  resetSendPresentation();
-                }}
-              >
-                <Upload aria-hidden="true" /> Send files instead
-              </button>
+
             </div>
           )}
 
-          {sendMode === "direct" && (
-            <label className="send-content-link send-verification-option">
-              <input
-                type="checkbox"
-                checked={sendConfirm}
-                disabled={sendBusy}
-                onChange={(event) => setSendConfirm(event.target.checked)}
-              />
-              Confirm with verification words
-            </label>
-          )}
-            </>
+            </div>
           )}
 
           {sendMode === "direct" && sendDetailsVisible && (
             <>
               <div className="direct-share-controls">
-                <div className="send-code">
-                  <span className="send-code-label">Use this code:</span>
-                  <code
-                    className={`send-code-value ${codeCopyState}`}
-                    data-format={sendLetters ? "letters" : "words"}
-                    aria-label="Croc code"
-                  >
-                    {sendCode}
-                  </code>
-                  <button
-                    className={`send-code-copy ${codeCopyState}`}
-                    type="button"
-                    aria-label={codeCopyState === "copied" ? "Code copied" : "Copy code"}
-                    disabled={!sendCode}
-                    onClick={() => {
-                      const attempt = sendAttempt.current;
-                      void copyWithFeedback(
-                        sendCode,
-                        setCodeCopyState,
-                        codeCopyReset,
-                        () => sendAttempt.current === attempt,
-                      );
-                    }}
-                  >
-                    {codeCopyState === "copied" ? <Check /> : <Copy />}
-                  </button>
-                  <span
-                    className="visually-hidden"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    {codeCopyState === "copied"
-                      ? "Copied"
-                      : codeCopyState === "error"
-                        ? "Copy failed"
-                        : ""}
-                  </span>
-                </div>
                 {sendCode.trim().length >= 6 && (
                   <div className="direct-share-link">
-                    <label htmlFor="direct-browser-link">Browser link</label>
+                    <label htmlFor="direct-browser-link">Share link</label>
                     <div className="direct-share-row">
                       <input
                         id="direct-browser-link"
@@ -1634,10 +1589,10 @@ export function App() {
                         type="button"
                         aria-label={
                           directLinkCopyState === "copied"
-                            ? "Browser link copied"
+                            ? "Link copied"
                             : directLinkCopyState === "error"
-                              ? "Browser link copy failed"
-                              : "Copy browser link"
+                              ? "Link copy failed"
+                              : "Copy link"
                         }
                         onClick={() => {
                           const attempt = sendAttempt.current;
@@ -1667,16 +1622,46 @@ export function App() {
                   description="Scan with a phone to open the receive page. Keep this browser open while the direct transfer runs."
                 />
               </div>
-              <label className="send-code-format">
-                <input
-                  type="checkbox"
-                  checked={sendLetters}
-                  disabled={!canSwitchSendCode}
-                  onChange={(event) => switchSendCode(event.target.checked)}
-                />
-                Use letters instead
-              </label>
+              <p className="field-help">Open this link in a browser or paste it into croc.</p>
+
             </>
+          )}
+
+          {sendMode === "direct" && (
+            <div className="transfer-options" role="group" aria-label="Send options">
+              <ToggleOption
+                label="Require confirmation"
+                checked={sendConfirm}
+                disabled={sendBusy}
+                onChange={(checked) => {
+                  setSendConfirm(checked);
+                  rememberTransferPreference("sendConfirm", checked);
+                }}
+              />
+              <ToggleOption
+                label="Require post-quantum key exchange (experimental)"
+                text="Require post-quantum"
+                hint="(experimental)"
+                checked={settings.pake === "pq"}
+                disabled={sendBusy || receiveBusy}
+                onChange={setRequirePostQuantum}
+              />
+              <div hidden>
+                <ToggleOption
+                  label="Scrambled code"
+                  description="Replace the three-word code with random letter groups."
+                  checked={sendLetters}
+                  disabled={sendDetailsVisible && !canSwitchSendCode}
+                  onChange={(checked) => {
+                    if (sendDetailsVisible) switchSendCode(checked);
+                    else {
+                      setSendLetters(checked);
+                      rememberTransferPreference("scrambledCode", checked);
+                    }
+                  }}
+                />
+              </div>
+            </div>
           )}
 
           {sendMode === "stored" && !sendBusy && !storedUpload && (
@@ -1840,6 +1825,28 @@ export function App() {
                 or select Receive.
               </p>
             </>
+          )}
+
+          {!storedReceiveActive && (
+            <div className="transfer-options" role="group" aria-label="Receive options">
+              <ToggleOption
+                label="Require confirmation"
+                checked={receiveConfirm}
+                disabled={receiveBusy}
+                onChange={(checked) => {
+                  setReceiveConfirm(checked);
+                  rememberTransferPreference("receiveConfirm", checked);
+                }}
+              />
+              <ToggleOption
+                label="Require post-quantum key exchange (experimental)"
+                text="Require post-quantum"
+                hint="(experimental)"
+                checked={settings.pake === "pq"}
+                disabled={sendBusy || receiveBusy}
+                onChange={setRequirePostQuantum}
+              />
+            </div>
           )}
 
           {offer && (

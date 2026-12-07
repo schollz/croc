@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import { makeDirectReceiveURL, ShareQRCode } from "./share-qr";
 
 describe("receiver QR code", () => {
+  it("includes the selected relay in a share link", () => {
+    const link = new URL(makeDirectReceiveURL("word-word-word", "https://send.example", "relay.example:9009"));
+    expect(link.searchParams.get("relay")).toBe("relay.example:9009");
+    expect(link.searchParams.get("code")).toBe("word-word-word");
+  });
   it("builds a same-origin receive link with an encoded croc code", () => {
     expect(
       makeDirectReceiveURL(

@@ -112,3 +112,38 @@ describe("native engine worker lifecycle", () => {
     }
   });
 });
+
+it("releases late PQ worker allocations after cancelling either role", async () => {
+  for (const sender of [false, true]) {
+    const worker = new FakeWorker(),
+      engine = new CrocProtocolEngine(worker as unknown as Worker);
+    const abort = new AbortController();
+    const result = sender
+      ? engine.pqRespond(
+          Uint8Array.of(1),
+          "peer-transfer",
+          "room",
+          { t: "pake" },
+          [],
+          abort.signal,
+        )
+      : engine.pqStart(
+          Uint8Array.of(1),
+          "peer-transfer",
+          "room",
+          [],
+          abort.signal,
+        );
+    abort.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    worker.result({ handle: 72, frame: { t: "pake" } });
+    await vi.waitFor(() =>
+      expect(worker.calls.at(-1)).toMatchObject({
+        method: "pqRelease",
+        args: [72],
+      }),
+    );
+    worker.result();
+    engine.close();
+  }
+});

@@ -1,3 +1,5 @@
+import { peerHandshake } from "./peer-handshake";
+import { pinnedRelayIndex, receiveRelay } from "./relay-invitation";
 import { SAS_FEATURE, verifySAS } from "./sas";
 import {
   BUNDLE_FEATURE,
@@ -51,7 +53,6 @@ import type {
 } from "./types";
 import { maxTextTransferBytes } from "./types";
 import { protocolEngine } from "./engine";
-import { DEFAULT_PAKE_CURVE } from "./key";
 
 const CHUNK_SIZE = 32 * 1024;
 const MAX_DECOMPRESSED_CHUNK_SIZE = CHUNK_SIZE + 8;
@@ -60,7 +61,6 @@ const HANDSHAKE = textEncoder.encode("handshake");
 const IP_REQUEST = textEncoder.encode("ips?");
 const PAKE_PROTOCOL_VERSION = 2;
 const PAKE_SALT_SIZE = 32;
-const PAKE_PURPOSE_TRANSFER = "peer-transfer";
 const PAKE_PURPOSE_LOCAL_PROBE = "local-ip-probe";
 
 function abortError() {
@@ -389,6 +389,7 @@ export async function sendFiles(options: {
   files: PreparedFile[];
   sendingText?: boolean;
   secret: string;
+  relay?: string;
   settings: TransferSettings;
   callbacks?: TransferCallbacks;
   confirm?: boolean;
@@ -411,7 +412,7 @@ export async function sendFiles(options: {
   }
   const totalSize = files.reduce((total, file) => total + file.size, 0);
   const { room, passphrase } = await engine.codeComponents(secret);
-  const relayIndex = await engine.relayIndex(
+  const relayIndex = options.relay !== undefined ? pinnedRelayIndex(settings, options.relay) : await engine.relayIndex(
     secret,
     settings.relayAddresses.length,
   );
@@ -419,7 +420,6 @@ export async function sendFiles(options: {
   let data: CrocSocket[] = [];
   let key: Uint8Array | undefined;
   let cipherHandle: number | undefined;
-  let pakeHandle: number | undefined;
   try {
     callbacks.onStatus?.("Connecting to relay…");
     const relay = await connectRelay(
@@ -436,54 +436,7 @@ export async function sendFiles(options: {
     checkAbort(signal);
     callbacks.onConnectionPhase?.("connected");
 
-    const peerPake = await receiveControl(control);
-    if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
-      throw new Error("Recipient did not start a croc PAKE handshake");
-    }
-    requirePakeVersion(peerPake.v);
-    const curve = textDecoder.decode(peerPake.b2);
-    const pake = await engine.pakeInitWithIdentities(
-      textEncoder.encode(passphrase),
-      1,
-      curve,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      signal,
-    );
-    pakeHandle = pake.handle;
-    const finished = await engine.pakeUpdate(pake.handle, peerPake.b);
-    const salt = randomBytes(PAKE_SALT_SIZE);
-    const peerKeys = await engine.derivePeerKeys(
-      finished.key,
-      salt,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      curve,
-      peerPake.b,
-      finished.bytes,
-    );
-    await sendControl(control, {
-      t: "pake",
-      v: PAKE_PROTOCOL_VERSION,
-      b: finished.bytes,
-      b2: salt,
-      f: [BUNDLE_FEATURE, SAS_FEATURE],
-    });
-    const confirmationA = await receiveControl(control);
-    if (confirmationA.t !== "pake-confirm" || !confirmationA.b) {
-      throw new Error("Recipient did not confirm the croc PAKE handshake");
-    }
-    requirePakeVersion(confirmationA.v);
-    if (
-      !(await engine.confirmPeerKey(peerKeys.confirmationA, confirmationA.b))
-    ) {
-      throw new Error("Recipient PAKE confirmation failed");
-    }
-    await sendControl(control, {
-      t: "pake-confirm",
-      v: PAKE_PROTOCOL_VERSION,
-      b: peerKeys.confirmationB,
-    });
+    const { peerPake, peerKeys } = await peerHandshake(control, true, settings.pake, room, passphrase, signal);
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
     await verifySAS({ control, key, peerKeys, isSender: true,
@@ -688,8 +641,6 @@ export async function sendFiles(options: {
     await reportPeerError(control, key, error);
     throw error;
   } finally {
-    if (pakeHandle !== undefined)
-      await engine.pakeRelease(pakeHandle).catch(() => undefined);
     if (cipherHandle !== undefined) {
       await engine.cipherRelease(cipherHandle).catch(() => {});
     }
@@ -860,92 +811,33 @@ export class DataReceiver {
 
 export async function receiveFiles(options: {
   secret: string;
+  relay?: string;
   settings: TransferSettings;
   callbacks: ReceiveCallbacks;
   confirm?: boolean;
   signal?: AbortSignal;
 }) {
-  const { secret, settings, callbacks, signal } = options;
+  const { secret, callbacks, signal } = options;
+  let { settings } = options;
   checkProtocolCapabilities();
   const engine = protocolEngine();
   validateSecret(secret);
   const { room, passphrase } = await engine.codeComponents(secret);
-  const relayIndex = await engine.relayIndex(
-    secret,
-    settings.relayAddresses.length,
-  );
   let control: CrocSocket | undefined;
   let data: CrocSocket[] = [];
   let key: Uint8Array | undefined;
   let cipherHandle: number | undefined;
-  let pakeHandle: number | undefined;
   let receiver: DataReceiver | undefined;
   try {
     callbacks.onStatus?.("Connecting to relay…");
-    const relay = await connectRelay(
-      settings,
-      room,
-      controlPort(relayAddress(settings, relayIndex)),
-      relayIndex,
-      signal,
-    );
+    const { relay, index: relayIndex, settings: selectedSettings } = await receiveRelay(settings, secret, room, passphrase, options.relay, signal);
+    settings = selectedSettings;
     control = relay.socket;
     callbacks.onStatus?.("Waiting for sender…");
     await control.send(HANDSHAKE);
 
     callbacks.onStatus?.("Authenticating code…");
-    const curve = DEFAULT_PAKE_CURVE;
-    const pake = await engine.pakeInitWithIdentities(
-      textEncoder.encode(passphrase),
-      0,
-      curve,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      signal,
-    );
-    pakeHandle = pake.handle;
-    await sendControl(control, {
-      t: "pake",
-      v: PAKE_PROTOCOL_VERSION,
-      b: pake.bytes,
-      b2: textEncoder.encode(curve),
-      f: [BUNDLE_FEATURE, SAS_FEATURE],
-    });
-    const peerPake = await receiveControl(control);
-    if (peerPake.t !== "pake" || !peerPake.b || !peerPake.b2) {
-      throw new Error("Sender did not complete the croc PAKE handshake");
-    }
-    requirePakeVersion(peerPake.v);
-    if (peerPake.b2.byteLength !== PAKE_SALT_SIZE) {
-      throw new Error(
-        `Sender provided an invalid ${peerPake.b2.byteLength}-byte PAKE salt`,
-      );
-    }
-    const finished = await engine.pakeUpdate(pake.handle, peerPake.b);
-    const peerKeys = await engine.derivePeerKeys(
-      finished.key,
-      peerPake.b2,
-      PAKE_PURPOSE_TRANSFER,
-      room,
-      curve,
-      pake.bytes,
-      peerPake.b,
-    );
-    await sendControl(control, {
-      t: "pake-confirm",
-      v: PAKE_PROTOCOL_VERSION,
-      b: peerKeys.confirmationA,
-    });
-    const confirmationB = await receiveControl(control);
-    if (confirmationB.t !== "pake-confirm" || !confirmationB.b) {
-      throw new Error("Sender did not confirm the croc PAKE handshake");
-    }
-    requirePakeVersion(confirmationB.v);
-    if (
-      !(await engine.confirmPeerKey(peerKeys.confirmationB, confirmationB.b))
-    ) {
-      throw new Error("Sender PAKE confirmation failed");
-    }
+    const { peerPake, peerKeys } = await peerHandshake(control, false, settings.pake, room, passphrase, signal);
     key = peerKeys.key;
     cipherHandle = await engine.cipherInit(key);
     await verifySAS({ control, key, peerKeys, isSender: false,
@@ -1225,8 +1117,6 @@ export async function receiveFiles(options: {
     throw error;
   } finally {
     receiver?.stop();
-    if (pakeHandle !== undefined)
-      await engine.pakeRelease(pakeHandle).catch(() => undefined);
     if (cipherHandle !== undefined) {
       await engine.cipherRelease(cipherHandle).catch(() => {});
     }

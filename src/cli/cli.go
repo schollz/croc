@@ -33,6 +33,10 @@ import (
 // Version specifies the version
 var Version = buildversion.Value
 
+var resolvePublicDirectory = func(ctx context.Context) (publicrelay.Directory, error) {
+	return publicrelay.DefaultResolver().Resolve(ctx)
+}
+
 // Run will run the command line program
 func Run() (err error) {
 	return RunContext(context.Background())
@@ -44,11 +48,40 @@ func RunContext(ctx context.Context) (err error) {
 	// use all of the processors
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
+	output, colorEnabled := termui.Output(os.Stderr)
+	writeDonationMessage(output, colorEnabled)
 	err = newApp().RunContext(ctx, os.Args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	return err
+}
+
+func writeDonationMessage(output io.Writer, colorEnabled bool) {
+	const headline = "help is needed"
+	const donationPrompt = "Every $1 helps sustain croc:"
+	lines := []string{
+		termui.Color("I personally cover $320/month in server costs to keep croc free.", termui.Bold+termui.Magenta, colorEnabled),
+		termui.Color("Your contribution is needed to sustain this service.", termui.Magenta, colorEnabled),
+		termui.Color(donationPrompt, termui.Magenta, colorEnabled) + " " +
+			termui.Color("https://github.com/sponsors/schollz", termui.BrightMagenta, colorEnabled),
+		fmt.Sprintf("%*s %s", len(donationPrompt), "BTC:",
+			termui.Color("3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y", termui.BrightMagenta, colorEnabled)),
+	}
+	width := len(headline)
+	for _, line := range lines {
+		width = max(width, len(termui.Plain(line)))
+	}
+	heading := strings.Repeat(" ", (width-len(headline))/2) +
+		termui.Color(headline, termui.Bold+termui.BrightMagenta, colorEnabled)
+	lines = append([]string{heading}, lines...)
+	border := termui.Color("+"+strings.Repeat("-", width+2)+"+", termui.Magenta, colorEnabled)
+	side := termui.Color("|", termui.Magenta, colorEnabled)
+	fmt.Fprintln(output, border)
+	for _, line := range lines {
+		fmt.Fprintf(output, "%s %s%s %s\n", side, line, strings.Repeat(" ", width-len(termui.Plain(line))), side)
+	}
+	fmt.Fprintln(output, border)
 }
 
 func newApp() *cli.App {
@@ -80,6 +113,9 @@ func newApp() *cli.App {
 
    Receive a file using code:
       croc secret-code
+
+   Receive a file using a browser link:
+      croc 'https://getcroc.com/?code=secret-code'
 
    Store files for later download:
       croc store --downloads 3 --expiration 3d file.txt
@@ -217,7 +253,8 @@ func newApp() *cli.App {
 		&cli.BoolFlag{Name: "no-update-check", Usage: "skip the update check on send and receive", EnvVars: []string{"CROC_NO_UPDATE_CHECK"}},
 		&cli.StringFlag{Name: "revoke", Usage: "revoke a stored transfer using its local sender receipt"},
 		&cli.StringFlag{Name: "multicast", Value: "239.255.255.250", Usage: "multicast address to use for local discovery"},
-		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
+		&cli.StringFlag{Name: "pake", Value: string(pakekey.ModeAuto), Usage: "peer key exchange (auto prefers PQ with SPAKE2 compatibility; pq requires P-384/ML-KEM-1024; spake2 requires SPAKE2)"},
+		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve and select SPAKE2 (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
 		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
 		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"CROC_RELAY6"}},
@@ -410,12 +447,12 @@ func resolveSendSharedSecret(sharedSecret, envSecret string) string {
 	return sharedSecret
 }
 
-func generateSendCode(letters bool, relayIndex int, publicRelayMode bool) (string, error) {
+func generateSendCode(letters bool, relayIndex int, publicRelayMode bool, relays []string) (string, error) {
 	if publicRelayMode {
 		if letters {
-			return codephrase.GenerateLettersForRelay(relayIndex, len(publicrelay.Relays()))
+			return codephrase.GenerateLettersForRelay(relayIndex, len(relays))
 		}
-		return codephrase.GenerateForRelay(relayIndex, len(publicrelay.Relays()))
+		return codephrase.GenerateForRelay(relayIndex, len(relays))
 	}
 	if letters {
 		return codephrase.GenerateLetters()
@@ -432,8 +469,7 @@ func usesPublicRelay(c *cli.Context, options croc.Options) bool {
 		options.RelayAddress6 == models.DEFAULT_RELAY6
 }
 
-func assignPublicRelay(options *croc.Options, relayIndex int) error {
-	relays := publicrelay.Relays()
+func assignPublicRelay(options *croc.Options, relayIndex int, relays []string) error {
 	if relayIndex < 0 || relayIndex >= len(relays) {
 		return codephrase.ErrInvalidRelayIndex
 	}
@@ -444,18 +480,22 @@ func assignPublicRelay(options *croc.Options, relayIndex int) error {
 	return nil
 }
 
-func assignPublicRelayForCode(options *croc.Options) error {
-	relays := publicrelay.Relays()
+func assignPublicRelayForCode(options *croc.Options, relays []string) error {
 	relayIndex, err := codephrase.RelayIndex(options.SharedSecret, len(relays))
 	if err != nil {
 		return err
 	}
 	log.Debugf("code maps to public relay index %d", relayIndex)
-	return assignPublicRelay(options, relayIndex)
+	if err := assignPublicRelay(options, relayIndex, relays); err != nil {
+		return err
+	}
+	if !options.IsSender {
+		options.RelayCandidates = publicrelay.LegacyCandidates(options.SharedSecret, relays)
+	}
+	return nil
 }
 
-func selectBestPublicRelay(ctx context.Context, probe publicrelay.Probe) (int, error) {
-	relays := publicrelay.Relays()
+func selectBestPublicRelay(ctx context.Context, probe publicrelay.Probe, relays []string) (int, error) {
 	best, duration, err := publicrelay.SelectFirst(
 		ctx,
 		relays,
@@ -518,18 +558,17 @@ func clearBestPublicRelayOnSendError(generatedPublicCode bool, err error) {
 	}
 }
 
-func selectPublicRelay(ctx context.Context, probe publicrelay.Probe) (int, error) {
+func selectPublicRelay(ctx context.Context, probe publicrelay.Probe, relays []string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	relays := publicrelay.Relays()
 	if relayIndex, err := loadBestPublicRelay(relays); err == nil {
 		return relayIndex, nil
 	} else if !os.IsNotExist(err) {
 		log.Debugf("ignoring invalid public relay cache: %v", err)
 	}
 
-	relayIndex, err := selectBestPublicRelay(ctx, probe)
+	relayIndex, err := selectBestPublicRelay(ctx, probe, relays)
 	if err != nil {
 		return 0, err
 	}
@@ -605,6 +644,9 @@ func applyRememberedStringOptions(c *cli.Context, options *croc.Options, remembe
 	if !c.IsSet("pass") && remembered.RelayPassword != "" {
 		options.RelayPassword = remembered.RelayPassword
 	}
+	if !c.IsSet("pake") && remembered.PAKE != "" {
+		options.PAKE = remembered.PAKE
+	}
 	if !c.IsSet("curve") && remembered.Curve != "" {
 		options.Curve = remembered.Curve
 	}
@@ -676,7 +718,31 @@ func parseRelayPorts(portsFlag string) []string {
 	return ports
 }
 
+func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
+	mode, err := pakekey.ParseMode(string(options.PAKE))
+	if err != nil {
+		return err
+	}
+	if c.IsSet("curve") {
+		if mode == pakekey.ModePQ && c.IsSet("pake") {
+			return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+		}
+		// An explicit curve opts into SPAKE2, including over a remembered PQ
+		// preference. The default or a remembered curve alone does not opt in.
+		mode = pakekey.ModeSPAKE2
+	}
+	options.PAKE = mode
+	return nil
+}
+
 func send(c *cli.Context) (err error) {
+	mode, err := pakekey.ParseMode(c.String("pake"))
+	if err != nil {
+		return err
+	}
+	if mode == pakekey.ModePQ && c.IsSet("curve") {
+		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	}
 	finishVersionCheck := startTransferVersionCheck(c, getSendConfigFile(false))
 	defer finishVersionCheck()
 
@@ -692,6 +758,9 @@ func send(c *cli.Context) (err error) {
 		return errors.New("--transport must be auto for stored transfers")
 	}
 	if stored {
+		if mode == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		if c.Bool("letters") {
 			return errors.New("--letters applies to live-transfer codes and cannot be combined with --store")
 		}
@@ -749,6 +818,7 @@ func send(c *cli.Context) (err error) {
 		Overwrite:         c.Bool("overwrite"),
 		Rename:            c.Bool("rename"),
 		Curve:             c.String("curve"),
+		PAKE:              pakekey.Mode(c.String("pake")),
 		HashAlgorithm:     c.String("hash"),
 		ThrottleUpload:    c.String("throttleUpload"),
 		ZipFolder:         c.Bool("zip"),
@@ -778,6 +848,9 @@ func send(c *cli.Context) (err error) {
 		}
 		applyRememberedSendOptions(c, &crocOptions, rememberedOptions)
 	}
+	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
+		return err
+	}
 	downgradedTransport, err := resolveSendTransport(&crocOptions)
 	if err != nil {
 		return err
@@ -790,6 +863,13 @@ func send(c *cli.Context) (err error) {
 	}
 	writeTailcatRelayFallbackWarning(os.Stderr, crocOptions.Quiet, downgradedTransport)
 	publicRelayMode := usesPublicRelay(c, crocOptions)
+	var publicDirectory publicrelay.Directory
+	if publicRelayMode {
+		publicDirectory, err = resolvePublicDirectory(c.Context)
+		if err != nil {
+			return err
+		}
+	}
 
 	var fnames []string
 	stdinIsPipe := false
@@ -854,22 +934,22 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 	if len(crocOptions.SharedSecret) == 0 {
 		var relayIndex int
 		if publicRelayMode {
-			relayIndex, err = selectPublicRelay(c.Context, tcp.MeasureServerLatencyContext)
+			relayIndex, err = selectPublicRelay(c.Context, tcp.MeasureServerLatencyContext, publicDirectory.Addresses)
 			if err != nil {
 				return err
 			}
 		}
-		crocOptions.SharedSecret, err = generateSendCode(c.Bool("letters"), relayIndex, publicRelayMode)
+		crocOptions.SharedSecret, err = generateSendCode(c.Bool("letters"), relayIndex, publicRelayMode, publicDirectory.Addresses)
 		if err != nil {
 			return fmt.Errorf("could not generate code phrase: %w", err)
 		}
 		if publicRelayMode {
-			if err = assignPublicRelay(&crocOptions, relayIndex); err != nil {
+			if err = assignPublicRelay(&crocOptions, relayIndex, publicDirectory.Addresses); err != nil {
 				return err
 			}
 		}
 	} else if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+		if err = assignPublicRelayForCode(&crocOptions, publicDirectory.Addresses); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
 	}
@@ -1063,6 +1143,13 @@ func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, rememb
 }
 
 func receive(c *cli.Context) (err error) {
+	mode, err := pakekey.ParseMode(c.String("pake"))
+	if err != nil {
+		return err
+	}
+	if mode == pakekey.ModePQ && c.IsSet("curve") {
+		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	}
 	rememberedConfigFile, _ := getReceiveConfigFile(false)
 	finishVersionCheck := startTransferVersionCheck(c, rememberedConfigFile)
 	defer finishVersionCheck()
@@ -1071,6 +1158,9 @@ func receive(c *cli.Context) (err error) {
 	comm.HttpProxy = c.String("connect")
 	if storedToken := strings.TrimSpace(os.Getenv("CROC_STORE_TOKEN")); storedToken != "" {
 		setDebugLevel(c)
+		if mode == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, storedToken)
 	}
 	crocOptions := croc.Options{
@@ -1090,6 +1180,7 @@ func receive(c *cli.Context) (err error) {
 		Overwrite:         c.Bool("overwrite"),
 		Rename:            c.Bool("rename"),
 		Curve:             c.String("curve"),
+		PAKE:              pakekey.Mode(c.String("pake")),
 		TestFlag:          c.Bool("testing"),
 		MulticastAddress:  c.String("multicast"),
 		Quiet:             c.Bool("quiet"),
@@ -1129,6 +1220,9 @@ Run croc with no argument and paste the link at the prompt, or use:
 `)
 			return nil
 		}
+		if mode == pakekey.ModePQ || crocOptions.PAKE == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
 
@@ -1150,12 +1244,17 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 		applyRememberedReceiveOptions(c, &crocOptions, rememberedOptions)
 	}
-	publicRelayMode := usesPublicRelay(c, crocOptions)
-
+	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
+		return err
+	}
 	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
+	receiveLink, _, err := parseReceiveLink(crocOptions.SharedSecret)
+	if err != nil {
+		return err
+	}
 	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if !(runtime.GOOS == "windows") && crocOptions.SharedSecret != "" && !classicInsecureMode {
+	} else if runtime.GOOS != "windows" && crocOptions.SharedSecret != "" && receiveLink == nil && !classicInsecureMode {
 		commandLineSecret := crocOptions.SharedSecret
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
 		if crocOptions.SharedSecret == "" {
@@ -1171,12 +1270,23 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 	}
 	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
+		if mode == pakekey.ModePQ || crocOptions.PAKE == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
-	if publicRelayMode {
-		if err = assignPublicRelayForCode(&crocOptions); err != nil {
+	if err = applyReceiveLink(c, &crocOptions); err != nil {
+		return err
+	}
+	if usesPublicRelay(c, crocOptions) {
+		publicDirectory, resolveErr := resolvePublicDirectory(c.Context)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		if err = assignPublicRelayForCode(&crocOptions, publicDirectory.Addresses); err != nil {
 			return fmt.Errorf("could not select public relay: %w", err)
 		}
+		crocOptions.RelayCandidates = publicDirectory.Candidates(crocOptions.SharedSecret)
 	}
 	if c.String("out") != "" {
 		if err = os.Chdir(c.String("out")); err != nil {

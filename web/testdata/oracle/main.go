@@ -15,6 +15,8 @@ import (
 )
 
 type request struct {
+	Frame                                            pakekey.PQFrame
+	Features                                         []string
 	Method                                           string
 	Password, Bytes, Key, Salt, Initiator, Responder []byte
 	Role, Handle, Count                              int
@@ -23,10 +25,49 @@ type request struct {
 }
 
 var instances = map[int]*pake.Pake{}
+var pqInitiators = map[int]*pakekey.PQInitiator{}
+var pqResponders = map[int]*pakekey.PQResponder{}
 var next int
 
 func call(q request) (any, error) {
 	switch q.Method {
+	case "pqUpgradeFeature":
+		return pakekey.PQUpgradeFeature(q.Frame)
+	case "pqStart":
+		state, frame, err := pakekey.StartPQ(q.Password, q.Purpose, q.Room, q.Features)
+		if err != nil {
+			return nil, err
+		}
+		next++
+		pqInitiators[next] = state
+		return map[string]any{"handle": next, "frame": frame}, nil
+	case "pqRespond":
+		state, frame, err := pakekey.RespondPQ(q.Password, q.Purpose, q.Room, q.Frame, q.Features)
+		if err != nil {
+			return nil, err
+		}
+		next++
+		pqResponders[next] = state
+		return map[string]any{"handle": next, "frame": frame}, nil
+	case "pqFinishInitiator":
+		state := pqInitiators[q.Handle]
+		delete(pqInitiators, q.Handle)
+		if state == nil {
+			return nil, fmt.Errorf("unknown PQ initiator")
+		}
+		defer state.Destroy()
+		frame, keys, err := state.Finish(q.Frame)
+		return map[string]any{"frame": frame, "keys": pqKeys(keys)}, err
+	case "pqFinishResponder":
+		state := pqResponders[q.Handle]
+		delete(pqResponders, q.Handle)
+		if state == nil {
+			return nil, fmt.Errorf("unknown PQ responder")
+		}
+		defer state.Destroy()
+		keys, err := state.Finish(q.Frame)
+		return pqKeys(keys), err
+
 	case "init":
 		var p *pake.Pake
 		var err error
@@ -102,6 +143,9 @@ func call(q request) (any, error) {
 		return codephrase.RelayIndex(q.Code, q.Count)
 	}
 	return nil, fmt.Errorf("unknown method")
+}
+func pqKeys(k pakekey.Keys) any {
+	return map[string]any{"key": k.EncryptionKey, "confirmationA": k.ConfirmationA, "confirmationB": k.ConfirmationB, "sasRoot": k.SASRoot, "sessionID": k.SessionID}
 }
 func main() {
 	scanner := bufio.NewScanner(os.Stdin)

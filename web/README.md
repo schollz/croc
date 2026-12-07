@@ -93,9 +93,9 @@ To manually try SAS verification with the local website, run `make serve` from
 the repository root in one terminal. In another terminal, run `make send-test`:
 croc generates a fresh code and prints a receive link at `http://localhost:9014`.
 Open that link to receive in the browser. To try the other direction, send from
-the local website and run `make receive-test`, then paste its generated code
-at the terminal prompt. The two Make targets can also exchange files with each
-other by pasting the sender's code into the receiver's prompt.
+the local website and run `make receive-test`, then paste its code or browser
+link at the prompt; links automatically load the site's relay settings. The two
+Make targets can also exchange files by pasting the sender's code at the prompt.
 
 Both targets use `--confirm`: compare both words and explicitly approve on each
 side, then accept the offered file. `send-test` sends `README.md` by default;
@@ -173,10 +173,16 @@ croc-web --pass YOUR_RELAY_PASSWORD \
   files.example.com
 ```
 
-The server injects the authoritative ordered relay addresses and password as
-browser defaults through `/config.js`. Public clients use
-`1.getcroc.com,2.getcroc.com,3.getcroc.com,4.getcroc.com`; operators can provide another
-comma-separated order with `--relays`.
+The server supplies relay settings through `/config.js`. By default it reads
+`relays.getcroc.com` TXT every 60 seconds, preserving the listed order:
+
+```text
+v=croc1;relays=relay-one.example:9009,relay-two.example:9009
+```
+
+Failed lookups fall back to `1.getcroc.com:9009` through `4.getcroc.com:9009`.
+Use `--relays` to override discovery. Directory updates leave active transfers
+on their selected relays.
 
 For generated direct sends, the browser stores the winning relay address in the
 functional `croc-best-relay` cookie for 30 days. Later sends reuse that exact

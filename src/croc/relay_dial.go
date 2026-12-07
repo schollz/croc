@@ -27,11 +27,49 @@ type rawRelayDialResult struct {
 }
 
 type relayControlResult struct {
-	connection *comm.Comm
-	address    string
-	banner     string
-	externalIP string
-	capability string
+	connection         *comm.Comm
+	address            string
+	banner             string
+	externalIP         string
+	capability         string
+	probeAuthenticated bool
+	localIPs           []string
+}
+
+// Compatibility lookups are sequential: different public hostnames can point
+// to the same relay, and simultaneous room joins could pair two receivers with
+// one another. A TCP/relay handshake alone never selects a candidate.
+func (c *Client) connectReceiverPublicRelayControl(ctx context.Context, addresses ...string) (relayControlResult, error) {
+	if len(c.Options.RelayCandidates) == 0 || c.Options.IP != "" || c.Options.OnlyLocal {
+		return c.connectRelayControlContext(ctx, addresses...)
+	}
+	var failures []error
+	for _, address := range c.Options.RelayCandidates {
+		if err := ctx.Err(); err != nil {
+			return relayControlResult{}, err
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		route, err := c.connectRelayControlContext(attemptCtx, address)
+		if err == nil {
+			stopClose := context.AfterFunc(attemptCtx, route.connection.Close)
+			route.localIPs, err = c.requestLocalIPs(route.connection, func(conn *comm.Comm) ([]byte, error) {
+				return receiveControlFrameWithBudget(conn, localProbeReadTimeout)
+			})
+			stopped := stopClose()
+			if err == nil && stopped && attemptCtx.Err() == nil {
+				cancel()
+				route.probeAuthenticated = true
+				return route, nil
+			}
+			if err == nil {
+				err = attemptCtx.Err()
+			}
+			route.connection.Close()
+		}
+		cancel()
+		failures = append(failures, fmt.Errorf("%s: %w", address, err))
+	}
+	return relayControlResult{}, fmt.Errorf("could not authenticate a sender on the known relays: %w", errors.Join(failures...))
 }
 
 type receiverRelayAttempt struct {
@@ -190,7 +228,7 @@ func (c *Client) connectReceiverRelayControl(publicAddresses ...string) (relayCo
 			case <-routeCtx.Done():
 				return
 			}
-			result, err := c.connectRelayControlContext(routeCtx, publicAddresses...)
+			result, err := c.connectReceiverPublicRelayControl(routeCtx, publicAddresses...)
 			attempt := receiverRelayAttempt{result: result, err: err}
 			select {
 			case attempts <- attempt:

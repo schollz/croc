@@ -13,87 +13,100 @@ import (
 
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/sas"
 )
 
 func TestSASLiveTransfers(t *testing.T) {
-	for _, requested := range []string{"sender", "receiver", "both"} {
-		t.Run(requested, func(t *testing.T) {
-			var mu sync.Mutex
-			var challenges []SASChallenge
-			verify := func(ctx context.Context, q SASChallenge) (bool, error) {
-				mu.Lock()
-				challenges = append(challenges, q)
-				mu.Unlock()
-				if q.Format != sas.Format || len(q.SessionID) != 64 || q.Words[0] == "" || q.Words[1] == "" {
-					t.Errorf("invalid challenge: %+v", q)
-				}
-				// No destination files or directories can exist while a user is
-				// still deciding, even if the other user has already approved.
-				if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 {
-					t.Errorf("destination changed before SAS approval: %v, %v", entries, err)
-				}
-				return true, ctx.Err()
-			}
-			sender := Options{NoPrompt: true, Confirm: requested != "receiver", VerifySAS: verify}
-			receiver := Options{NoPrompt: true, Confirm: requested != "sender", VerifySAS: verify}
-			dir, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello", "b.txt": "world", "empty/": ""}, nil, sender, receiver)
-			if sendErr != nil || receiveErr != nil {
-				t.Fatalf("transfer: %v / %v", sendErr, receiveErr)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if len(challenges) != 2 || challenges[0] != challenges[1] {
-				t.Fatalf("challenges: %+v", challenges)
-			}
-			if data, err := os.ReadFile(filepath.Join(dir, "b.txt")); err != nil || string(data) != "world" {
-				t.Fatalf("payload: %q, %v", data, err)
+	for _, mode := range []pakekey.Mode{pakekey.ModeAuto, pakekey.ModeSPAKE2, pakekey.ModePQ} {
+		t.Run(string(mode), func(t *testing.T) {
+			for _, requested := range []string{"sender", "receiver", "both"} {
+				t.Run(requested, func(t *testing.T) {
+					var mu sync.Mutex
+					var challenges []SASChallenge
+					verify := func(ctx context.Context, q SASChallenge) (bool, error) {
+						mu.Lock()
+						challenges = append(challenges, q)
+						mu.Unlock()
+						if q.Format != sas.Format || len(q.SessionID) != 64 || q.Words[0] == "" || q.Words[1] == "" {
+							t.Errorf("invalid challenge: %+v", q)
+						}
+						// No destination files or directories can exist while a user is
+						// still deciding, even if the other user has already approved.
+						if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 {
+							t.Errorf("destination changed before SAS approval: %v, %v", entries, err)
+						}
+						return true, ctx.Err()
+					}
+					sender := Options{PAKE: mode, NoPrompt: true, Confirm: requested != "receiver", VerifySAS: verify}
+					receiver := Options{PAKE: mode, NoPrompt: true, Confirm: requested != "sender", VerifySAS: verify}
+					dir, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello", "b.txt": "world", "empty/": ""}, nil, sender, receiver)
+					if sendErr != nil || receiveErr != nil {
+						t.Fatalf("transfer: %v / %v", sendErr, receiveErr)
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					if len(challenges) != 2 || challenges[0] != challenges[1] {
+						t.Fatalf("challenges: %+v", challenges)
+					}
+					if data, err := os.ReadFile(filepath.Join(dir, "b.txt")); err != nil || string(data) != "world" {
+						t.Fatalf("payload: %q, %v", data, err)
+					}
+				})
 			}
 		})
 	}
 }
 
 func TestSASRefusalsWriteNothing(t *testing.T) {
-	for _, failure := range []string{"reject", "callback error", "missing verifier"} {
-		t.Run(failure, func(t *testing.T) {
-			verify := func(context.Context, SASChallenge) (bool, error) { return true, nil }
-			refuse := func(context.Context, SASChallenge) (bool, error) { return false, nil }
-			if failure == "callback error" {
-				refuse = func(context.Context, SASChallenge) (bool, error) { return true, errors.New("verification failed") }
-			}
-			if failure == "missing verifier" {
-				refuse = nil
-			}
-			dir, e1, e2 := promptTransfer(t, map[string]string{"secret.txt": "secret", "empty/": ""}, nil,
-				Options{NoPrompt: true, Confirm: true, VerifySAS: refuse}, Options{NoPrompt: true, VerifySAS: verify})
-			if e1 == nil || e2 == nil {
-				t.Fatalf("refusal succeeded: %v / %v", e1, e2)
-			}
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Fatalf("refusal wrote %v", entries)
+	for _, mode := range []pakekey.Mode{pakekey.ModeAuto, pakekey.ModeSPAKE2, pakekey.ModePQ} {
+		t.Run(string(mode), func(t *testing.T) {
+			for _, failure := range []string{"reject", "callback error", "missing verifier"} {
+				t.Run(failure, func(t *testing.T) {
+					verify := func(context.Context, SASChallenge) (bool, error) { return true, nil }
+					refuse := func(context.Context, SASChallenge) (bool, error) { return false, nil }
+					if failure == "callback error" {
+						refuse = func(context.Context, SASChallenge) (bool, error) { return true, errors.New("verification failed") }
+					}
+					if failure == "missing verifier" {
+						refuse = nil
+					}
+					dir, e1, e2 := promptTransfer(t, map[string]string{"secret.txt": "secret", "empty/": ""}, nil,
+						Options{PAKE: mode, NoPrompt: true, Confirm: true, VerifySAS: refuse}, Options{PAKE: mode, NoPrompt: true, VerifySAS: verify})
+					if e1 == nil || e2 == nil {
+						t.Fatalf("refusal succeeded: %v / %v", e1, e2)
+					}
+					if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+						t.Fatalf("refusal wrote %v", entries)
+					}
+				})
 			}
 		})
 	}
 }
 
 func TestSASPeerRejectionCancelsPendingVerifier(t *testing.T) {
-	started, cancelled := make(chan struct{}), make(chan struct{})
-	defer func() {
-		select {
-		case <-cancelled:
-		case <-time.After(time.Second):
-			t.Error("verifier was not cancelled")
-		}
-	}()
-	_, e1, e2 := promptTransfer(t, map[string]string{"secret.txt": "secret"}, nil,
-		Options{NoPrompt: true, Confirm: true, VerifySAS: func(ctx context.Context, _ SASChallenge) (bool, error) {
-			close(started)
-			<-ctx.Done()
-			close(cancelled)
-			return false, ctx.Err()
-		}}, Options{NoPrompt: true, VerifySAS: func(context.Context, SASChallenge) (bool, error) { <-started; return false, nil }})
-	if e1 == nil || e2 == nil {
-		t.Fatalf("refusal succeeded: %v / %v", e1, e2)
+	for _, mode := range []pakekey.Mode{pakekey.ModeAuto, pakekey.ModeSPAKE2, pakekey.ModePQ} {
+		t.Run(string(mode), func(t *testing.T) {
+			started, cancelled := make(chan struct{}), make(chan struct{})
+			defer func() {
+				select {
+				case <-cancelled:
+				case <-time.After(time.Second):
+					t.Error("verifier was not cancelled")
+				}
+			}()
+			_, e1, e2 := promptTransfer(t, map[string]string{"secret.txt": "secret"}, nil,
+				Options{PAKE: mode, NoPrompt: true, Confirm: true, VerifySAS: func(ctx context.Context, _ SASChallenge) (bool, error) {
+					close(started)
+					<-ctx.Done()
+					close(cancelled)
+					return false, ctx.Err()
+				}}, Options{PAKE: mode, NoPrompt: true, VerifySAS: func(context.Context, SASChallenge) (bool, error) { <-started; return false, nil }})
+			if e1 == nil || e2 == nil {
+				t.Fatalf("refusal succeeded: %v / %v", e1, e2)
+			}
+		})
 	}
 }
 

@@ -9,7 +9,7 @@ const MAX_RAW_BUFFER = 4 * 1024 * 1024;
 
 type SocketMode = "framed" | "handoff" | "raw";
 
-export function gatewayForPort(gateway: string, relayIndex: number, port: string) {
+export function gatewayForPort(gateway: string, relayIndex: number, port: string, address?: string) {
   const base = new URL(gateway || "/ws", window.location.href);
   if (base.protocol === "http:") base.protocol = "ws:";
   if (base.protocol === "https:") base.protocol = "wss:";
@@ -21,6 +21,7 @@ export function gatewayForPort(gateway: string, relayIndex: number, port: string
   }
   base.searchParams.set("relay", String(relayIndex));
   base.searchParams.set("port", port);
+  if (address !== undefined) base.searchParams.set("address", address);
   return base.toString();
 }
 
@@ -87,13 +88,14 @@ export class CrocSocket {
     relayIndex: number,
     port: string,
     signal?: AbortSignal,
+    address?: string,
   ) {
     return new Promise<CrocSocket>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Transfer cancelled", "AbortError"));
         return;
       }
-      const socket = new WebSocket(gatewayForPort(gateway, relayIndex, port));
+      const socket = new WebSocket(gatewayForPort(gateway, relayIndex, port, address));
       const crocSocket = new CrocSocket(socket, signal);
       const onOpen = () => {
         cleanup();

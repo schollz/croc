@@ -14,11 +14,11 @@ describe("Blog", () => {
     ).toBeVisible();
     const posts = within(screen.getByRole("region", { name: "All posts" }));
     const articles = posts.getAllByRole("article");
-    expect(articles).toHaveLength(17);
+    expect(articles).toHaveLength(19);
     expect(posts.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
-      "Why croc is secure",
+      "What it costs to keep croc running",
     );
-    expect(posts.getAllByRole("heading", { level: 2 })[6]).toHaveTextContent(
+    expect(posts.getAllByRole("heading", { level: 2 })[8]).toHaveTextContent(
       "How fast is croc?",
     );
     for (const article of articles) {
@@ -53,6 +53,20 @@ describe("Blog", () => {
       "content",
       "summary_large_image",
     );
+  });
+
+  it("renders the finance chart with a mobile source, explanatory caption, and sponsor link", () => {
+    render(<Blog slug="what-it-costs-to-run-croc" />);
+
+    const chart = screen.getByRole("img", { name: /monthly donations versus hosting costs/i });
+    expect(chart).toHaveAttribute("src", "/blog/images/what-it-costs-to-run-croc-chart.svg");
+    expect(chart.closest("picture")?.querySelector("source")).toHaveAttribute("media", "(max-width: 600px)");
+    expect(chart.closest("figure")?.querySelector("figcaption")).toHaveTextContent("Donations and hosting bills, December 2024–November 2026.");
+    const body = document.querySelector(".blog-article-body")!;
+    const paragraphs = body.querySelectorAll(":scope > p");
+    expect(paragraphs[0].querySelector("a")).toHaveAttribute("href", "https://github.com/sponsors/schollz");
+    expect(paragraphs[paragraphs.length - 1].querySelector("a")).toHaveAttribute("href", "https://github.com/sponsors/schollz");
+    expect(body.querySelector('a[href$=".json"], a[href$=".csv"], a[href$=".pdf"]')).toBeNull();
   });
 
   it("renders the beginner security guide with a local diagram and deeper walkthrough", () => {

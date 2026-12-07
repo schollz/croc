@@ -1,6 +1,7 @@
 BINARY := croc
 WEB_BINARY := croc-web
 UPDATE_BINARY := croc-update
+LINUX_ARCH ?= amd64
 AIR_VERSION := v1.65.1
 BUILD_FLAGS := -buildvcs=false -trimpath -tags netgo,osusergo
 LDFLAGS := -s -w -buildid=
@@ -10,14 +11,21 @@ TEST_WEB_URL ?= http://localhost:9014
 TEST_FILE ?= README.md
 TEST_OUT_DIR ?= ./tmp/receive-test
 
-.PHONY: build web-assets build-web serve check-test-server send-test receive-test
+.PHONY: build build-linux web-assets build-web serve check-test-server send-test receive-test
 
 build:
 	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(BINARY) .
 	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(UPDATE_BINARY) ./cmd/croc-update
 
-web-assets:
-	cd web && if [ ! -d node_modules ]; then npm install; fi && npm run embed
+# Override LINUX_ARCH to build for another Linux architecture (e.g. arm64).
+build-linux:
+	GOOS=linux GOARCH=$(LINUX_ARCH) $(MAKE) build
+
+web/node_modules/.package-lock.json: web/package.json web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
+
+web-assets: web/node_modules/.package-lock.json
+	cd web && npm run embed
 
 build-web: web-assets
 	CGO_ENABLED=0 go build $(BUILD_FLAGS) -ldflags="$(LDFLAGS)" -o $(WEB_BINARY) ./cmd/croc-web
