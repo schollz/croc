@@ -472,6 +472,29 @@ Public DERP is best effort and may apply fairness limits; see Tailscale's
 [performance guidance](https://tailscale.com/docs/reference/troubleshooting/poor-performance-tailnet).
 
 
+#### Experimental post-quantum key exchange
+
+Live transfers default to `--pake auto`: use the P-384/ML-KEM-1024 hybrid
+when both peers advertise support, or SPAKE2 with P-384 for older peers.
+
+To require PQ, enable it on either device; the other can stay on auto:
+
+```bash
+croc --pake pq send file.txt
+croc --pake pq
+```
+
+The browser offers **Require post-quantum key exchange (experimental)** for live
+transfers. Receive links and QR codes preserve that requirement. `--pake pq`
+rejects peers without PQ support, and a failed PQ exchange never retries SPAKE2.
+Use `--pake spake2` to force the classical exchange. Add `--confirm` to compare
+verification words before sharing filenames or contents.
+
+This mode implements an unaudited draft protocol and supports live file/text
+transfers; SSH and stored transfers retain their existing protocols. See the
+[handshake specification](src/pakekey/PQ.md) for transcript binding, confirmation,
+and implementation limitations.
+
 #### Change Encryption Curve
 
 To choose a different elliptic curve for encryption, use the `--curve` flag:

@@ -24,6 +24,7 @@ export type BlogTextLink = {
 export type BlogBlock =
   | { type: "heading"; text: string; size?: "small" }
   | { type: "security-diagram"; kind: "relay" | "handshake"; caption: string }
+  | { type: "image"; src: string; mobileSrc?: string; alt: string; caption: string; width: number; height: number }
   | { type: "paragraph"; text: string; links?: BlogTextLink[] }
   | { type: "list"; items: string[] }
   | { type: "code"; label: string; lines: string[] }
@@ -131,7 +132,7 @@ const fileTransferToolOrder = [
 
 export function blogWordCount(blocks: BlogBlock[]) {
   return blocks.flatMap((block) => {
-    if (block.type === "security-diagram") return [block.caption];
+    if (block.type === "security-diagram" || block.type === "image") return [block.caption];
     if (block.type === "list") return block.items;
     if (block.type === "code") return block.lines;
     if (block.type === "details") return [block.summary, ...block.lines];
@@ -165,6 +166,51 @@ export function readingMinutes(blocks: BlogBlock[]) {
 }
 
 const drafts: DraftBlogPost[] = [
+  {
+    slug: "what-it-costs-to-run-croc",
+    number: "14",
+    title: "What it costs to keep croc running",
+    category: "Project finances",
+    publishedAt: "2026-12-07",
+    publishedLabel: "December 7, 2026",
+    author: "schollz",
+    visual: "relay",
+    description: "Two years of donations and server bills, and why continued support matters.",
+    takeaway: "Donations pay for most of croc’s hosting, but the bills still exceed the support coming in.",
+    blocks: [
+      {
+        type: "paragraph",
+        text: "Support croc through GitHub Sponsors. Donations help pay for the bandwidth that keeps file transfers free.",
+        links: [{ label: "Support croc through GitHub Sponsors", href: "https://github.com/sponsors/schollz" }],
+      },
+      {
+        type: "paragraph",
+        text: "I added up two years of donations and server bills. Donations covered most of croc’s hosting, leaving a shortfall of **about $250** before counting any development time.",
+      },
+      {
+        type: "image",
+        src: "/blog/images/what-it-costs-to-run-croc-chart.svg",
+        mobileSrc: "/blog/images/what-it-costs-to-run-croc-chart-mobile.svg",
+        width: 1440,
+        height: 900,
+        alt: "Monthly donations versus hosting costs, with the cumulative difference below. Most months fall short, leaving an overall deficit of about $250.",
+        caption: "Donations and hosting bills, December 2024–November 2026.",
+      },
+      {
+        type: "paragraph",
+        text: "Most months, donations didn’t cover the bills. The better months helped carry the quieter ones. Support grew in the most recent year, but so did the hosting costs, and the last few months have still run a deficit.",
+      },
+      {
+        type: "paragraph",
+        text: "Bandwidth is a big part of that cost. October alone had **about 14 TB** of bandwidth overage, adding **about $135** before tax. Relaying files adds up.",
+      },
+      {
+        type: "paragraph",
+        text: "If croc is useful to you, help pay for its next month of hosting through GitHub Sponsors.",
+        links: [{ label: "GitHub Sponsors", href: "https://github.com/sponsors/schollz" }],
+      },
+    ],
+  },
   {
     "slug": "croc-defaults-to-p384",
     "number": "13",

@@ -29,6 +29,31 @@
   },
   "posts": [
     {
+      "slug": "what-it-costs-to-run-croc",
+      "title": "What it costs to keep croc running",
+      "seoTitle": "What It Costs to Keep croc Running: Donations and Server Bills",
+      "description": "Two years of donations and server bills, and why continued support matters.",
+      "category": "Project finances",
+      "publishedAt": "2026-12-07",
+      "modifiedAt": "2026-12-07",
+      "wordCount": 131,
+      "readingMinutes": 1,
+      "relatedSlugs": [
+        "how-croc-moves-a-file",
+        "why-croc-works-this-way"
+      ],
+      "keywords": [
+        "croc donations",
+        "croc server costs",
+        "GitHub Sponsors",
+        "open source funding",
+        "croc hosting"
+      ],
+      "image": "/blog/images/what-it-costs-to-run-croc.webp",
+      "socialImage": "/blog/images/what-it-costs-to-run-croc.jpg",
+      "imageAlt": "Croc donations of $2,567 compared with $2,814 in server costs, leaving a $247 shortfall."
+    },
+    {
       "slug": "croc-defaults-to-p384",
       "title": "croc now defaults to P-384",
       "seoTitle": "croc Now Defaults to P-384 for Key Exchange",

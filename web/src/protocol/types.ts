@@ -9,6 +9,7 @@ export type MessageType =
   | "bundle-closed"
   | "pake"
   | "pake-confirm"
+  | "pake-select"
   | "ssh-authorize"
   | "ssh-offer"
   | "externalip"
@@ -103,6 +104,7 @@ export interface PreparedFile {
 }
 
 export interface TransferSettings {
+  pake?: import("./pake-mode").PakeMode;
   gatewayURL: string;
   relayAddresses: string[];
   relayPassword: string;

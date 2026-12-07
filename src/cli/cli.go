@@ -217,6 +217,7 @@ func newApp() *cli.App {
 		&cli.BoolFlag{Name: "no-update-check", Usage: "skip the update check on send and receive", EnvVars: []string{"CROC_NO_UPDATE_CHECK"}},
 		&cli.StringFlag{Name: "revoke", Usage: "revoke a stored transfer using its local sender receipt"},
 		&cli.StringFlag{Name: "multicast", Value: "239.255.255.250", Usage: "multicast address to use for local discovery"},
+		&cli.StringFlag{Name: "pake", Value: string(pakekey.ModeAuto), Usage: "peer key exchange (auto prefers PQ with SPAKE2 compatibility; pq requires P-384/ML-KEM-1024; spake2 requires SPAKE2)"},
 		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
 		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
@@ -566,6 +567,9 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("rename") {
 		options.Rename = remembered.Rename
 	}
+	if !c.IsSet("pake") && remembered.PAKE != "" {
+		options.PAKE = remembered.PAKE
+	}
 	if !c.IsSet("curve") && remembered.Curve != "" {
 		options.Curve = remembered.Curve
 	}
@@ -639,7 +643,26 @@ func parseRelayPorts(portsFlag string) []string {
 	return ports
 }
 
+func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
+	mode, err := pakekey.ParseMode(string(options.PAKE))
+	if err != nil {
+		return err
+	}
+	options.PAKE = mode
+	if mode == pakekey.ModePQ && c.IsSet("curve") {
+		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	}
+	return nil
+}
+
 func send(c *cli.Context) (err error) {
+	mode, err := pakekey.ParseMode(c.String("pake"))
+	if err != nil {
+		return err
+	}
+	if mode == pakekey.ModePQ && c.IsSet("curve") {
+		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	}
 	finishVersionCheck := startTransferVersionCheck(c, getSendConfigFile(false))
 	defer finishVersionCheck()
 
@@ -655,6 +678,9 @@ func send(c *cli.Context) (err error) {
 		return errors.New("--transport must be auto for stored transfers")
 	}
 	if stored {
+		if mode == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		if c.Bool("letters") {
 			return errors.New("--letters applies to live-transfer codes and cannot be combined with --store")
 		}
@@ -712,6 +738,7 @@ func send(c *cli.Context) (err error) {
 		Overwrite:         c.Bool("overwrite"),
 		Rename:            c.Bool("rename"),
 		Curve:             c.String("curve"),
+		PAKE:              pakekey.Mode(c.String("pake")),
 		HashAlgorithm:     c.String("hash"),
 		ThrottleUpload:    c.String("throttleUpload"),
 		ZipFolder:         c.Bool("zip"),
@@ -740,6 +767,9 @@ func send(c *cli.Context) (err error) {
 			return
 		}
 		applyRememberedSendOptions(c, &crocOptions, rememberedOptions)
+	}
+	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
+		return err
 	}
 	downgradedTransport, err := resolveSendTransport(&crocOptions)
 	if err != nil {
@@ -1033,6 +1063,9 @@ func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, rememb
 	if !c.IsSet("rename") {
 		options.Rename = remembered.Rename
 	}
+	if !c.IsSet("pake") && remembered.PAKE != "" {
+		options.PAKE = remembered.PAKE
+	}
 	if !c.IsSet("curve") && remembered.Curve != "" {
 		options.Curve = remembered.Curve
 	}
@@ -1062,6 +1095,13 @@ func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, rememb
 }
 
 func receive(c *cli.Context) (err error) {
+	mode, err := pakekey.ParseMode(c.String("pake"))
+	if err != nil {
+		return err
+	}
+	if mode == pakekey.ModePQ && c.IsSet("curve") {
+		return errors.New("--curve is only available with --pake spake2; pq uses the fixed P-384/ML-KEM-1024 suite")
+	}
 	rememberedConfigFile, _ := getReceiveConfigFile(false)
 	finishVersionCheck := startTransferVersionCheck(c, rememberedConfigFile)
 	defer finishVersionCheck()
@@ -1070,6 +1110,9 @@ func receive(c *cli.Context) (err error) {
 	comm.HttpProxy = c.String("connect")
 	if storedToken := strings.TrimSpace(os.Getenv("CROC_STORE_TOKEN")); storedToken != "" {
 		setDebugLevel(c)
+		if mode == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, storedToken)
 	}
 	crocOptions := croc.Options{
@@ -1089,6 +1132,7 @@ func receive(c *cli.Context) (err error) {
 		Overwrite:         c.Bool("overwrite"),
 		Rename:            c.Bool("rename"),
 		Curve:             c.String("curve"),
+		PAKE:              pakekey.Mode(c.String("pake")),
 		TestFlag:          c.Bool("testing"),
 		MulticastAddress:  c.String("multicast"),
 		Quiet:             c.Bool("quiet"),
@@ -1128,6 +1172,9 @@ Run croc with no argument and paste the link at the prompt, or use:
 `)
 			return nil
 		}
+		if mode == pakekey.ModePQ || crocOptions.PAKE == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
 
@@ -1148,6 +1195,9 @@ Run croc with no argument and paste the link at the prompt, or use:
 			return
 		}
 		applyRememberedReceiveOptions(c, &crocOptions, rememberedOptions)
+	}
+	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
+		return err
 	}
 	publicRelayMode := usesPublicRelay(c, crocOptions)
 
@@ -1170,6 +1220,9 @@ Run croc with no argument and paste the link at the prompt, or use:
 		}
 	}
 	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
+		if mode == pakekey.ModePQ || crocOptions.PAKE == pakekey.ModePQ {
+			return errors.New("--pake pq is only supported for live transfers")
+		}
 		return receiveStored(c, crocOptions.SharedSecret)
 	}
 	if publicRelayMode {

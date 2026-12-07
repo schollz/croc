@@ -880,6 +880,17 @@ function BlogRichText({
 }
 
 function BlogBlockView({ block, index }: { block: BlogBlock; index: number }) {
+  if (block.type === "image") {
+    return (
+      <figure className="blog-figure">
+        <picture>
+          {block.mobileSrc && <source media="(max-width: 600px)" srcSet={block.mobileSrc} />}
+          <img src={block.src} alt={block.alt} width={block.width} height={block.height} loading="lazy" decoding="async" />
+        </picture>
+        <figcaption>{block.caption}</figcaption>
+      </figure>
+    );
+  }
   if (block.type === "security-diagram") {
     return <SecurityDiagram kind={block.kind} caption={block.caption} />;
   }

@@ -50,7 +50,7 @@ export function useSASVerification() {
       </div>
       <p className="sas-words" aria-label="Verification words">
         {pending.challenge.words.map((word, index) => (
-          <strong className="sas-word" key={index}>{word}</strong>
+          <strong className="sas-word" key={index}>{index > 0 ? " " : ""}{word}</strong>
         ))}
       </p>
       <div className="sas-actions">

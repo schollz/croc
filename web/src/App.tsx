@@ -678,6 +678,12 @@ export function App() {
       defaultSettings.relayPassword,
     ),
     storeAPI: defaultSettings.storeAPI,
+    pake:
+      new URLSearchParams(window.location.search).get("pake") === "pq"
+        ? "pq"
+        : new URLSearchParams(window.location.search).get("pake") === "spake2"
+          ? "spake2"
+          : "auto",
   }));
   const [rememberPassword, setRememberPassword] = useState(() => {
     try {
@@ -696,6 +702,7 @@ export function App() {
   const [sshActive, setSSHActive] = useState(false);
   const [sendCode, setSendCode] = useState("");
   const [sendConfirm, setSendConfirm] = useState(false);
+  const [receiveConfirm, setReceiveConfirm] = useState(false);
   const sendSAS = useSASVerification();
   const receiveSAS = useSASVerification();
   useEffect(() => { if (sendMode === "stored") setSendConfirm(false); }, [sendMode]);
@@ -775,8 +782,12 @@ export function App() {
   );
   const sendTextBytes = useMemo(() => new Blob([sendText]).size, [sendText]);
   const directReceiveURL = useMemo(
-    () => makeDirectReceiveURL(sendCode),
-    [sendCode],
+    () => {
+      const url = new URL(makeDirectReceiveURL(sendCode));
+      if (settings.pake === "pq") url.searchParams.set("pake", "pq");
+      return url.toString();
+    },
+    [sendCode, settings.pake],
   );
   const storedSettings = useMemo<StoredSettings>(
     () => ({
@@ -1220,7 +1231,7 @@ export function App() {
 
   async function receiveDirect(signal: AbortSignal) {
     return receiveFiles({
-      confirm: false,
+      confirm: receiveConfirm,
       secret: receiveCode.trim(),
       settings,
       signal,
@@ -1568,15 +1579,29 @@ export function App() {
           )}
 
           {sendMode === "direct" && (
-            <label className="send-content-link send-verification-option">
-              <input
-                type="checkbox"
-                checked={sendConfirm}
-                disabled={sendBusy}
-                onChange={(event) => setSendConfirm(event.target.checked)}
-              />
-              Confirm with verification words
-            </label>
+            <>
+              <label className="send-content-link send-verification-option">
+                <input
+                  type="checkbox"
+                  checked={sendConfirm}
+                  disabled={sendBusy}
+                  onChange={(event) => setSendConfirm(event.target.checked)}
+                />
+                Confirm with verification words
+              </label>
+              <label className="send-content-link send-verification-option">
+                <input
+                  type="checkbox"
+                  checked={settings.pake === "pq"}
+                  disabled={sendBusy || receiveBusy}
+                  onChange={(event) => setSettings(current => ({
+                    ...current,
+                    pake: event.target.checked ? "pq" : "auto",
+                  }))}
+                />
+                Require post-quantum key exchange (experimental)
+              </label>
+            </>
           )}
             </>
           )}
@@ -1841,6 +1866,32 @@ export function App() {
                 Paste or type the code, stored link, or CLI token, then press Enter
                 or select Receive.
               </p>
+            </>
+          )}
+
+          {!storedReceiveActive && (
+            <>
+              <label className="send-content-link send-verification-option">
+                <input
+                  type="checkbox"
+                  checked={receiveConfirm}
+                  disabled={receiveBusy}
+                  onChange={event => setReceiveConfirm(event.target.checked)}
+                />
+                Confirm with verification words
+              </label>
+              <label className="send-content-link send-verification-option">
+                <input
+                  type="checkbox"
+                  checked={settings.pake === "pq"}
+                  disabled={sendBusy || receiveBusy}
+                  onChange={(event) => setSettings(current => ({
+                    ...current,
+                    pake: event.target.checked ? "pq" : "auto",
+                  }))}
+                />
+                Require post-quantum key exchange (experimental)
+              </label>
             </>
           )}
 

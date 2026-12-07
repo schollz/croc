@@ -3059,6 +3059,23 @@ body:has(.relay-settings-modal[open]) {
   grid-template-columns: minmax(0, 720px);
 }
 
+.blog-figure {
+  margin: 2rem 0;
+}
+
+.blog-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.blog-figure figcaption {
+  margin-top: 0.9rem;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 .security-diagram {
   margin: 2rem 0;
   border: 1px solid var(--soft-border);

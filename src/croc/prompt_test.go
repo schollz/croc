@@ -16,7 +16,7 @@ import (
 // folder (the working directory for the test) and returns the receive folder
 // and both errors. A name ending in "/" is an empty folder; existing holds
 // files to create in the receive folder first.
-func promptTransfer(t *testing.T, files, existing map[string]string, sender, receiver Options) (receiveDir string, sendErr, receiveErr error) {
+func promptTransfer(t *testing.T, files, existing map[string]string, sender, receiver Options, inspect ...func(*Client, *Client)) (receiveDir string, sendErr, receiveErr error) {
 	t.Helper()
 	relay := startTestRelay(t, 4)
 	source := t.TempDir()
@@ -48,7 +48,10 @@ func promptTransfer(t *testing.T, files, existing map[string]string, sender, rec
 	}
 	secret := fmt.Sprintf("prompt-%d", time.Now().UnixNano())
 	for _, o := range []*Options{&sender, &receiver} {
-		o.SharedSecret, o.RelayAddress, o.RelayPassword = secret, relay.address, "pass123"
+		if o.SharedSecret == "" {
+			o.SharedSecret = secret
+		}
+		o.RelayAddress, o.RelayPassword = relay.address, "pass123"
 		o.DisableLocal, o.DisableClipboard, o.Curve = true, true, "siec"
 	}
 	sender.IsSender, sender.Transport, sender.RelayPorts = true, TransportRelay, slices.Clone(relay.allPorts)
@@ -73,6 +76,9 @@ func promptTransfer(t *testing.T, files, existing map[string]string, sender, rec
 		case <-timeout:
 			t.Fatal("transfer timed out")
 		}
+	}
+	for _, check := range inspect {
+		check(s, r)
 	}
 	// Both errors are reported together: which side fails first is a race.
 	return receiveDir, errs[0], errs[1]

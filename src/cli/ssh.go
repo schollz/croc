@@ -13,6 +13,7 @@ import (
 	"github.com/schollz/croc/v11/src/comm"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/sshshare"
 	"github.com/schollz/croc/v11/src/tcp"
 	"github.com/schollz/croc/v11/src/termui"
@@ -20,6 +21,13 @@ import (
 )
 
 func sshSession(c *cli.Context) error {
+	mode, err := pakekey.ParseMode(c.String("pake"))
+	if err != nil {
+		return err
+	}
+	if mode == pakekey.ModePQ {
+		return errors.New("--pake pq currently supports file and text transfers, not SSH sharing")
+	}
 	setDebugLevel(c)
 	comm.Socks5Proxy = c.String("socks5")
 	comm.HttpProxy = c.String("connect")

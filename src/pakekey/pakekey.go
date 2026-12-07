@@ -8,10 +8,32 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/schollz/pake/v3"
 	"golang.org/x/crypto/hkdf"
 )
+
+// Mode selects the allowed peer-transfer handshakes, independently of SPAKE2's curve.
+type Mode string
+
+const (
+	ModeAuto   Mode = "auto"
+	ModeSPAKE2 Mode = "spake2"
+	ModePQ     Mode = "pq"
+)
+
+// ParseMode normalizes the default spelling and rejects unsupported modes.
+func ParseMode(value string) (Mode, error) {
+	mode := Mode(strings.ToLower(strings.TrimSpace(value)))
+	if mode == "" {
+		mode = ModeAuto
+	}
+	if mode != ModeAuto && mode != ModeSPAKE2 && mode != ModePQ {
+		return "", fmt.Errorf("invalid PAKE mode %q (choose auto, spake2 or pq)", value)
+	}
+	return mode, nil
+}
 
 const (
 	// DefaultCurve is the peer PAKE default; explicit curve choices remain supported.

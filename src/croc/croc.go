@@ -46,7 +46,6 @@ import (
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/redact"
-	"github.com/schollz/croc/v11/src/sas"
 	"github.com/schollz/croc/v11/src/tailcattransport"
 	"github.com/schollz/croc/v11/src/tcp"
 	"github.com/schollz/croc/v11/src/termui"
@@ -122,6 +121,7 @@ type Options struct {
 	Overwrite         bool
 	Rename            bool
 	Curve             string
+	PAKE              pakekey.Mode `json:",omitempty"`
 	HashAlgorithm     string
 	ThrottleUpload    string
 	ZipFolder         bool
@@ -260,6 +260,11 @@ type Client struct {
 	pakeCurve                  string
 	pakeKeys                   pakekey.Keys
 	pakeConfirmationPending    bool
+	activePAKE                 pakekey.Mode
+	pakeUpgradeBinding         string
+	pakeUpgradeRequested       bool
+	pqInitiator                *pakekey.PQInitiator
+	pqResponder                *pakekey.PQResponder
 	peerSAS                    bool
 	sasVerified                bool
 	sasPending                 bool
@@ -446,6 +451,10 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 
 	// setup basic info
 	c.Options = ops
+	c.Options.PAKE, err = pakekey.ParseMode(string(ops.PAKE))
+	if err != nil {
+		return nil, err
+	}
 	c.Options.Transport, err = ParseTransportMode(string(c.Options.Transport))
 	if err != nil {
 		return nil, err
@@ -496,8 +505,8 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 		log.Debugf("Throttling Upload to %#v", c.limiter.Limit())
 	}
 
-	// initialize pake for recipient
-	if !c.Options.IsSender {
+	// initialize SPAKE2 for the recipient; PQ gets a fresh nonce per attempt.
+	if !c.Options.IsSender && c.Options.PAKE != pakekey.ModePQ {
 		c.Pake, err = pakekey.Init(
 			[]byte(c.pakePassphrase),
 			0,
@@ -791,6 +800,10 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.resetLifecycle()
 	c.Key = nil
 	c.dataAEAD = nil
+	c.clearPQHandshake()
+	c.activePAKE = ""
+	c.pakeUpgradeBinding = ""
+	c.pakeUpgradeRequested = false
 	c.pakeInitiator = nil
 	c.pakeResponder = nil
 	c.pakeCurve = ""
@@ -823,7 +836,7 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.TotalSent = 0
 	c.TotalChunksTransferred = 0
 	c.numfinished = 0
-	if !c.Options.IsSender {
+	if !c.Options.IsSender && c.Options.PAKE != pakekey.ModePQ {
 		pakeInstance, err := pakekey.Init(
 			[]byte(c.pakePassphrase),
 			0,
@@ -1903,9 +1916,15 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
 		flags.WriteString("--pass " + shellQuote(c.Options.RelayPassword) + " ")
 	}
+	if c.Options.PAKE == pakekey.ModePQ {
+		flags.WriteString("--pake pq ")
+	}
 	webURL := ""
 	if c.Options.Transport != TransportDERP {
 		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret)
+		if c.Options.PAKE == pakekey.ModePQ {
+			webURL += "&pake=pq"
+		}
 	}
 	clipboardNotice := ""
 	if !c.Options.DisableClipboard {
@@ -2357,6 +2376,7 @@ func (c *Client) Receive() (err error) {
 }
 
 func (c *Client) transfer() (err error) {
+	defer c.clearPQHandshake()
 	// connect to the server
 
 	// quit with c.quit <- true
@@ -2402,15 +2422,7 @@ func (c *Client) transfer() (err error) {
 	// if recipient, initialize with sending pake information
 	log.Debug("ready")
 	if !c.Options.IsSender && !c.lifecycleSnapshot().ChannelSecured {
-		c.pakeInitiator = append([]byte(nil), c.Pake.Bytes()...)
-		c.pakeCurve = c.Options.Curve
-		err = message.Send(c.connection(0), c.Key, message.Message{
-			Type:     message.TypePAKE,
-			Version:  pakekey.ProtocolVersion,
-			Bytes:    c.pakeInitiator,
-			Bytes2:   []byte(c.Options.Curve),
-			Features: c.pakeFeatures(),
-		})
+		err = c.startPeerPake()
 		if err != nil {
 			return
 		}
@@ -2896,19 +2908,16 @@ func (c *Client) processMessagePake(m message.Message, attempt *transferAttemptS
 	if !c.Options.IsSender {
 		c.setReceiveStatus(receiveStatusAuthenticatingCode)
 	}
-	if m.Version != pakekey.ProtocolVersion {
-		return incompatiblePakeVersionError{got: m.Version}
+	if handled, selectErr := c.selectPeerPake(m); handled || selectErr != nil {
+		return selectErr
 	}
-	c.peerSAS = supportsFeature(m.Features, sas.Feature)
-	c.tailcat.peerCapable = supportsFeature(m.Features, tailcatFeature)
-	c.tailcat.peerRequired = supportsFeature(m.Features, tailcatRequiredFeature)
-	c.peerInlineMetadata = supportsFeature(m.Features, inlinePeerMetadataFeature)
-	c.peerProgressiveHash = supportsFeature(m.Features, progressiveFileHashFeature)
-	c.peerChunkedFileInfo = supportsFeature(m.Features, chunkedFileInfoFeature)
-	c.peerStagedTransport = supportsFeature(m.Features, stagedTransportFeature)
-	c.peerImplicitTailcatReady = supportsFeature(m.Features, implicitTailcatReadyFeature)
-	c.bundles.peerHandshake = supportsFeature(m.Features, bundle.Feature)
-	c.bundles.peerNative = c.bundles.peerHandshake && supportsFeature(m.Features, bundle.NativeFeature)
+	if err := c.requireTransferPakeVersion(m.Version); err != nil {
+		return err
+	}
+	if c.transferPakeMode() == pakekey.ModePQ {
+		return c.processMessagePQ(m)
+	}
+	c.recordPeerFeatures(m.Features)
 	if c.pakeConfirmationPending || c.Key != nil {
 		return pakeHandshakeError{err: fmt.Errorf("unexpected duplicate PAKE payload")}
 	}
@@ -3009,8 +3018,11 @@ func (c *Client) derivePakeKeys(salt []byte) error {
 }
 
 func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferAttemptState) error {
-	if m.Version != pakekey.ProtocolVersion {
-		return incompatiblePakeVersionError{got: m.Version}
+	if err := c.requireTransferPakeVersion(m.Version); err != nil {
+		return err
+	}
+	if c.transferPakeMode() == pakekey.ModePQ && (len(m.Bytes2) != 0 || len(m.Features) != 0 || m.Num != 0 || m.Message != "") {
+		return pakeHandshakeError{err: fmt.Errorf("invalid PQ key confirmation frame")}
 	}
 	if !c.pakeConfirmationPending || len(c.pakeKeys.EncryptionKey) == 0 || c.Key != nil {
 		return pakeHandshakeError{err: fmt.Errorf("unexpected PAKE confirmation")}
@@ -3022,7 +3034,7 @@ func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferA
 		}
 		if err := message.Send(c.connection(0), nil, message.Message{
 			Type:    message.TypePAKEConfirm,
-			Version: pakekey.ProtocolVersion,
+			Version: c.transferPakeVersion(),
 			Bytes:   c.pakeKeys.ConfirmationB,
 		}); err != nil {
 			return pakeHandshakeError{err: err}
@@ -3043,6 +3055,7 @@ func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferA
 	}
 	c.pakeKeys = pakekey.Keys{}
 	c.pakeConfirmationPending = false
+	log.Debugf("peer PAKE confirmed using %s", c.transferPakeMode())
 	c.markStartup("peer-pake-complete")
 	return c.beginSAS(attempt)
 }
@@ -3203,7 +3216,7 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 	}
 
 	// Only PAKE setup and confirmation messages may be unencrypted.
-	if m.Type != message.TypePAKE && m.Type != message.TypePAKEConfirm && c.Key == nil {
+	if m.Type != message.TypePAKE && m.Type != message.TypePAKEConfirm && m.Type != message.TypePAKESelect && c.Key == nil {
 		err = fmt.Errorf("unencrypted communication rejected")
 		done = true
 		return
@@ -3236,6 +3249,8 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		c.tailcat.terminal.Store(true)
 		return
+	case message.TypePAKESelect:
+		err = c.processMessagePakeSelect(m)
 	case message.TypePAKE:
 		err = c.processMessagePake(m, attempt)
 		if err != nil {
