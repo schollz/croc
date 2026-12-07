@@ -22,6 +22,11 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Fprint(os.Stderr, os.Getenv("CROC_UPDATE_TEST_VERSION_STDERR"))
+		if output := os.Getenv("CROC_UPDATE_TEST_VERSION_STDOUT"); output != "" {
+			fmt.Print(output)
+			return
+		}
 		fmt.Printf("%s version %s\n", tool, version)
 		return
 	}
