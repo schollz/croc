@@ -29,6 +29,29 @@ type blockingCLIReader struct {
 	release chan struct{}
 }
 
+func TestRunContextVersionHasNoBanner(t *testing.T) {
+	for _, flag := range []string{"--version", "-v"} {
+		t.Run(flag, func(t *testing.T) {
+			output, err := os.CreateTemp(t.TempDir(), "version-output")
+			require.NoError(t, err)
+			t.Cleanup(func() { output.Close() })
+			oldArgs, oldStdout, oldStderr := os.Args, os.Stdout, os.Stderr
+			os.Args = []string{"croc", flag}
+			os.Stdout, os.Stderr = output, output
+			t.Cleanup(func() {
+				os.Args, os.Stdout, os.Stderr = oldArgs, oldStdout, oldStderr
+			})
+
+			require.NoError(t, RunContext(t.Context()))
+			_, err = output.Seek(0, io.SeekStart)
+			require.NoError(t, err)
+			data, err := io.ReadAll(output)
+			require.NoError(t, err)
+			require.Equal(t, "croc version "+Version+"\n", string(data))
+		})
+	}
+}
+
 func TestCurveDefaultAndOverrides(t *testing.T) {
 	for _, test := range []struct {
 		name, explicit, remembered, want string

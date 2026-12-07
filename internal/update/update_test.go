@@ -82,6 +82,46 @@ func writeFixture(t *testing.T, dir, tool string, binary []byte) string {
 	return name
 }
 
+func TestExecutableVersion(t *testing.T) {
+	binary := writeFixture(t, t.TempDir(), Croc, buildFixture(t, Croc, "11.7.0"))
+	const banner = "+------------------------------------------------------------------+\n" +
+		"|                          help is needed                          |\n" +
+		"| I personally cover $320/month in server costs to keep croc free. |\n" +
+		"| Your contribution is needed to sustain this service.             |\n" +
+		"| Every $1 helps sustain croc: https://github.com/sponsors/schollz |\n" +
+		"|                         BTC: 3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y  |\n" +
+		"+------------------------------------------------------------------+\n"
+	for _, test := range []struct {
+		name, stdout, stderr, want string
+		legacy                     bool
+	}{
+		{name: "plain", want: "11.7.0"},
+		{name: "installed with banner", stderr: banner, legacy: true, want: "11.7.0"},
+		{name: "download with banner", stderr: banner, want: "11.7.0"},
+		{name: "legacy prefix", stdout: "croc version v10.4.4\n", stderr: banner, legacy: true, want: "10.4.4"},
+		{name: "download rejects legacy prefix", stdout: "croc version v10.4.4\n"},
+		{name: "wrong tool", stdout: "croc-update version 11.7.0\n", stderr: banner},
+		{name: "invalid version", stdout: "croc version broken\n", stderr: banner},
+		{name: "version only on stderr", stdout: " \n", stderr: "croc version 11.7.0\n"},
+		{name: "extra stdout", stdout: "croc version 11.7.0\nunexpected output\n"},
+		{name: "oversized stdout", stdout: strings.Repeat("x", 4097)},
+		{name: "oversized stderr", stderr: strings.Repeat("x", 4097)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("CROC_UPDATE_TEST_VERSION_STDOUT", test.stdout)
+			t.Setenv("CROC_UPDATE_TEST_VERSION_STDERR", test.stderr)
+			got, err := executableVersion(t.Context(), binary, Croc, test.legacy)
+			if test.want == "" {
+				if err == nil {
+					t.Fatalf("invalid output accepted as version %q", got)
+				}
+			} else if err != nil || got != test.want {
+				t.Fatalf("version = %q, error = %v; want %q", got, err, test.want)
+			}
+		})
+	}
+}
+
 // The real commands run as native executables. Their archives also contain
 // compiled executables, not scripts (which do not reproduce ETXTBSY/PE locks).
 func TestNativeComplementaryUpdates(t *testing.T) {

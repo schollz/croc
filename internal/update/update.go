@@ -255,13 +255,17 @@ func Confirm(ctx context.Context, prompt string) (bool, error) {
 }
 
 // A bounded writer also protects version checks against a damaged executable.
-type versionOutput struct{ bytes.Buffer }
+type versionOutput struct{ buffer bytes.Buffer }
 
 func (w *versionOutput) Write(p []byte) (int, error) {
-	if len(p)+w.Len() > 4096 {
+	if len(p)+w.buffer.Len() > 4096 {
 		return 0, errors.New("version output is too large")
 	}
-	return w.Buffer.Write(p)
+	return w.buffer.Write(p)
+}
+
+func (w *versionOutput) String() string {
+	return w.buffer.String()
 }
 
 func installedVersion(ctx context.Context, target, tool string) (string, error) {
@@ -283,7 +287,10 @@ func executableVersion(ctx context.Context, target, tool string, legacy bool) (s
 	defer cancel()
 	command := exec.CommandContext(ctx, target, "--version")
 	output := &versionOutput{}
-	command.Stdout, command.Stderr = output, output
+	// Version output is on stdout. Older croc releases also print a donation
+	// banner on stderr, which must not become part of the version string.
+	command.Stdout = output
+	command.Stderr = &versionOutput{}
 	if err := command.Run(); err != nil {
 		return "", fmt.Errorf("inspect %s version: %w", target, err)
 	}

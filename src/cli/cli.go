@@ -48,8 +48,13 @@ func RunContext(ctx context.Context) (err error) {
 	// use all of the processors
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
-	output, colorEnabled := termui.Output(os.Stderr)
-	writeDonationMessage(output, colorEnabled)
+	// Keep version queries machine-readable, including for older updaters that
+	// combine stdout and stderr when inspecting this executable.
+	versionOnly := len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v")
+	if !versionOnly {
+		output, colorEnabled := termui.Output(os.Stderr)
+		writeDonationMessage(output, colorEnabled)
+	}
 	err = newApp().RunContext(ctx, os.Args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
