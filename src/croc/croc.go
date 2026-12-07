@@ -1924,7 +1924,8 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		hashResult <- prepareErr
 	}()
 	flags := &strings.Builder{}
-	if c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
+	// Public relay codes already determine the rendezvous address on receivers.
+	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
 		flags.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
 	}
 	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
@@ -1935,7 +1936,11 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	webURL := ""
 	if c.Options.Transport != TransportDERP {
-		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret, c.Options.RelayAddress)
+		relayHint := c.Options.RelayAddress
+		if c.Options.PublicRelay {
+			relayHint = ""
+		}
+		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret, relayHint)
 		if c.Options.PAKE == pakekey.ModePQ {
 			webURL += "&pake=pq"
 		}
