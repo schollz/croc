@@ -42,6 +42,7 @@ import { App } from "./App";
 
 type Session = {
   secret: string;
+  relay: string;
   signal: AbortSignal;
   callbacks: TransferCallbacks;
   resolve(): void;
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  delete window.__CROC_RUNTIME_CONFIG__!.publicRelay;
   await act(async () => {
     for (const session of sessions) session.resolve();
   });
@@ -85,6 +87,23 @@ async function start() {
 }
 
 describe("live send code format", () => {
+  it.each([true, false, undefined])("shares the selected relay only for custom configurations (publicRelay=%s)", async (publicRelay) => {
+    window.__CROC_RUNTIME_CONFIG__!.publicRelay = publicRelay;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await start();
+    const link = (screen.getByLabelText("Share link") as HTMLInputElement).value;
+    const query = new URL(link).searchParams;
+    expect(query.get("code")).toBe(sessions[0].secret);
+    expect(query.get("relay")).toBe(publicRelay ? null : sessions[0].relay);
+    expect(screen.getByLabelText("QR value").textContent).toBe(link);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(link));
+  });
+
   it("remembers send options across page loads, including turning them off", () => {
     const labels = ["Require confirmation", "Require post-quantum key exchange (experimental)"];
     let view = render(<App />);

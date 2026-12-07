@@ -81,6 +81,7 @@ type runtimeConfig struct {
 	GatewayURL      string             `json:"gatewayURL"`
 	RelayAddresses  []string           `json:"relayAddresses"`
 	RelayCandidates []string           `json:"relayCandidates,omitempty"`
+	PublicRelay     bool               `json:"publicRelay,omitempty"`
 	RelayPassword   string             `json:"relayPassword"`
 	Store           store.PublicConfig `json:"store"`
 }
@@ -135,6 +136,7 @@ func Handler(config Config) (http.Handler, error) {
 	if normalized.DiscoverRelays && h.resolveRelays == nil {
 		h.resolveRelays = publicrelay.DefaultResolver().Resolve
 	}
+	h.runtimeConfig.PublicRelay = h.resolveRelays != nil
 	if err := h.refreshDirectory(context.Background(), true); err != nil {
 		return nil, err
 	}
