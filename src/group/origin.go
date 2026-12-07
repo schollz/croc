@@ -68,6 +68,10 @@ type MemberSummary struct {
 	Attempts int           // số lượt đã giao cho member này
 	Sent     int           // số lượt member này đã gửi tiếp thành công
 	Banned   bool          // bị cấm làm nguồn vì gửi file sai
+	// TransferTime: thời gian của lượt thành công (từ lúc member bắt đầu nhận
+	// tới lúc nhận đủ); WaitTime: phần đầu của nó, trước khi có byte đầu tiên.
+	TransferTime time.Duration
+	WaitTime     time.Duration
 }
 
 // memberState là những gì origin biết về một member.
@@ -84,10 +88,12 @@ type memberState struct {
 	sourceSince      time.Time // lúc nhận xong, tức lúc trở thành nguồn
 	banned           bool      // đã gửi file sai → không được làm nguồn nữa
 
-	elapsed time.Duration // lúc nhận xong (tính từ lúc nhóm bắt đầu)
-	from    int           // nguồn của lượt thành công
-	route   string        // đường đi của lượt thành công
-	sent    int           // số lượt đã gửi tiếp thành công
+	elapsed      time.Duration // lúc nhận xong (tính từ lúc nhóm bắt đầu)
+	from         int           // nguồn của lượt thành công
+	route        string        // đường đi của lượt thành công
+	transferTime time.Duration // thời gian của lượt thành công (member đo)
+	waitTime     time.Duration // trong đó, chờ bao lâu mới có byte đầu tiên
+	sent         int           // số lượt đã gửi tiếp thành công
 }
 
 // assignment là một lượt truyền: source → target.
@@ -519,6 +525,7 @@ func (o *Origin) finish() *OriginResult {
 		result.Members = append(result.Members, MemberSummary{
 			ID: m.id, Name: m.name, Status: m.status, Elapsed: m.elapsed, From: from, Route: m.route,
 			Attempts: m.attempts, Sent: m.sent, Banned: m.banned,
+			TransferTime: m.transferTime, WaitTime: m.waitTime,
 		})
 	}
 	o.printSummary(result)

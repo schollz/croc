@@ -213,6 +213,28 @@ func TestGroupThrottleIsPerMachine(t *testing.T) {
 	}
 }
 
+// TestGroupSequentialThrottleKeepsSpeed: chế độ seq với giới hạn 512k, 3 lượt
+// origin gửi nối tiếp nhau, đúng đường đi đã bị chậm khoảng 3 lần ở lượt thứ
+// hai trong buổi thử thật (BAO_CAO_THU_G1_G3.md, mục 3.1). Mỗi lượt 1,5 MiB
+// không được lâu hơn 1,5 MiB ÷ 512 KiB/s = 3 s (cộng 15% và 1,2 s bắt tay).
+// Lượt 1 bắt đầu với xô vé đầy nên nhanh hơn; lượt 2, 3 bắt đầu với xô gần
+// cạn nên gần đúng 3 s.
+func TestGroupSequentialThrottleKeepsSpeed(t *testing.T) {
+	const size = 1536 << 10
+	run := runTestGroup(t, testGroupOptions{
+		relayPass: testRelayPass, mode: modeSeq, members: 3, fileSize: size, throttle: "512k",
+	})
+	checkAllReceived(t, run)
+	ideal := time.Duration(size) * time.Second / (512 << 10) // 1,5 MiB ÷ 512 KiB/s = 3 s
+	limit := ideal*115/100 + 1200*time.Millisecond
+	for _, m := range run.origin.Members {
+		t.Logf("#%d %s: lượt mất %v (chờ %v mới có byte đầu tiên)", m.ID, m.Name, m.TransferTime, m.WaitTime)
+		if m.TransferTime <= 0 || m.TransferTime > limit {
+			t.Errorf("#%d %s: lượt mất %v, giới hạn 512k cho phép tối đa khoảng %v", m.ID, m.Name, m.TransferTime, limit)
+		}
+	}
+}
+
 // TestGroupLANFallsBackToRelay kiểm tra D8: lượt đi thẳng LAN không nối được
 // thì lượt đó hỏng, và lần giao lại phải đi qua relay chung.
 func TestGroupLANFallsBackToRelay(t *testing.T) {

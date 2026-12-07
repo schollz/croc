@@ -89,6 +89,9 @@ type doneMsg struct {
 	Bytes        int64  `json:"bytes"`
 	DurationMs   int64  `json:"durationMs"`
 	Route        string `json:"route"`
+	// WaitMs: bao lâu kể từ lúc bắt đầu nhận thì byte dữ liệu đầu tiên mới tới.
+	// Giúp phân biệt "truyền chậm" với "đứng chờ rồi mới truyền".
+	WaitMs int64 `json:"waitMs,omitempty"`
 }
 
 // failedMsg: member → origin, khi lượt truyền hỏng.

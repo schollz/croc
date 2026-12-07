@@ -192,16 +192,16 @@ func (o *Origin) onDone(m *memberState, done doneMsg) {
 	m.sourceSince = time.Now() // từ giờ member này là một nguồn
 	m.from = a.source
 	m.route = done.Route
+	m.transferTime = time.Duration(done.DurationMs) * time.Millisecond
+	m.waitTime = time.Duration(done.WaitMs) * time.Millisecond
 	if a.source == originID {
 		o.originSent++
 	} else {
 		o.members[a.source].sent++
 		o.memberSent++
 	}
-	seconds := float64(done.DurationMs) / 1000
-	speed := float64(done.Bytes) / (1 << 20) / max(seconds, 0.001)
-	o.printf("[✓] #%d %s nhận xong từ %s, SHA-256 khớp: %.1f s, %.1f MiB/s, đường %s, lần %d",
-		m.id, m.name, o.sourceName(a.source), seconds, speed, done.Route, a.attempt)
+	o.printf("[✓] #%d %s nhận xong từ %s, SHA-256 khớp: %s, đường %s, lần %d",
+		m.id, m.name, o.sourceName(a.source), describeTiming(done.Bytes, m.transferTime, m.waitTime), done.Route, a.attempt)
 }
 
 // onFailedReport: một member báo group-failed. Member đó có thể là bên nhận

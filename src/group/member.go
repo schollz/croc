@@ -279,7 +279,10 @@ func (mem *member) receiveAssignment(ctx context.Context, cancel context.CancelF
 	defer os.RemoveAll(tempDir)
 
 	started := time.Now()
-	if err := runReceive(ctx, mem.settings, a.Code, tempDir, senderAddr); err != nil {
+	stopWatching := watchFirstData(tempDir, started)
+	err := runReceive(ctx, mem.settings, a.Code, tempDir, senderAddr)
+	wait := stopWatching()
+	if err != nil {
 		reason := reasonCrocError
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			reason = reasonDeadline
@@ -307,16 +310,78 @@ func (mem *member) receiveAssignment(ctx context.Context, cancel context.CancelF
 	mem.received = dest
 	mem.mu.Unlock()
 
-	err := mem.ctl.send(message.TypeGroupDone, doneMsg{
+	err = mem.ctl.send(message.TypeGroupDone, doneMsg{
 		AssignmentID: a.AssignmentID, SHA256: mem.welcome.SHA256, Bytes: mem.welcome.Size,
-		DurationMs: duration.Milliseconds(), Route: a.Route,
+		DurationMs: duration.Milliseconds(), Route: a.Route, WaitMs: wait.Milliseconds(),
 	})
 	if err != nil {
 		mem.printf("[!] Không báo được cho origin: %v", err)
 	}
-	speed := float64(mem.welcome.Size) / (1 << 20) / max(duration.Seconds(), 0.001)
-	mem.printf("[✓] Đã nhận đủ từ %s, SHA-256 khớp (%.1f s, %.1f MiB/s). Lưu tại %s", a.PeerName, duration.Seconds(), speed, dest)
+	mem.printf("[✓] Đã nhận đủ từ %s, SHA-256 khớp (%s). Lưu tại %s",
+		a.PeerName, describeTiming(mem.welcome.Size, duration, wait), dest)
 	mem.printf("    Từ giờ máy này có thể gửi tiếp cho người khác.")
+}
+
+// watchFirstData kiểm tra thư mục tạm mỗi 100 ms. Lần đầu thấy có byte dữ liệu
+// thì ghi lại đã chờ bao lâu (tính từ started). Hàm trả về stop: gọi stop()
+// để dừng theo dõi và lấy thời gian chờ đó (bằng toàn bộ thời gian nếu không
+// có byte nào). Dùng để phân biệt "truyền chậm đều" với "đứng chờ rồi mới
+// truyền" (báo cáo thử thật, mục 3.1).
+func watchFirstData(dir string, started time.Time) (stop func() time.Duration) {
+	done := make(chan struct{})
+	result := make(chan time.Duration, 1)
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				result <- time.Since(started)
+				return
+			case <-ticker.C:
+				if bytesIn(dir) > 0 {
+					result <- time.Since(started)
+					return
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	var wait time.Duration
+	return func() time.Duration {
+		once.Do(func() {
+			close(done)
+			wait = <-result
+		})
+		return wait
+	}
+}
+
+// bytesIn: tổng kích thước các file nằm ngay trong thư mục dir.
+func bytesIn(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+// describeTiming: "24.6 s, 2.0 MiB/s" kèm phần chờ nếu đáng kể, ví dụ
+// "75.2 s, 0.7 MiB/s; chờ 50.1 s mới có byte đầu tiên, khi đang truyền 2.0 MiB/s".
+func describeTiming(size int64, duration, wait time.Duration) string {
+	mib := float64(size) / (1 << 20)
+	text := fmt.Sprintf("%.1f s, %.1f MiB/s", duration.Seconds(), mib/max(duration.Seconds(), 0.001))
+	if wait >= time.Second {
+		active := max((duration - wait).Seconds(), 0.001)
+		text += fmt.Sprintf("; chờ %.1f s mới có byte đầu tiên, khi đang truyền %.1f MiB/s", wait.Seconds(), mib/active)
+	}
+	return text
 }
 
 // ---------------------------------------------------------------------------
