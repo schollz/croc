@@ -2099,33 +2099,14 @@ export function App({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       </dialog>
 
-      {embedded && (
+      {embedded && task !== "home" && (
         <nav className="docs-header-actions" aria-label="Docs navigation">
-          <a href="/blog" aria-label="croc docs home">croc docs</a>
-          {task !== "home" && (
-            <button
-              type="button"
-              disabled={navigationLocked}
-              onClick={() => navigateTask("home")}
-            >
-              <X aria-hidden="true" /> Hide controls
-            </button>
-          )}
           <button
             type="button"
-            aria-haspopup="dialog"
-            aria-controls="relay-settings"
-            onClick={() => relaySettingsDialog.current?.showModal()}
+            disabled={navigationLocked}
+            onClick={() => navigateTask("home")}
           >
-            Relay settings
-          </button>
-          <button
-            className="docs-theme-toggle"
-            type="button"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
-          >
-            {theme === "dark" ? "Light mode" : "Dark mode"}
+            <X aria-hidden="true" /> Hide controls
           </button>
         </nav>
       )}

@@ -170,7 +170,7 @@ const drafts: DraftBlogPost[] = [
   {
     "slug": "croc-v11-7-release-update",
     "number": "06",
-    "title": "croc v11.7 adds experimental post-quantum key exchange",
+    "title": "croc v11.7 gets ready for post-quantum crypto",
     "category": "Release notes",
     "publishedAt": "2026-12-08",
     "publishedLabel": "December 8, 2026",
@@ -195,7 +195,17 @@ const drafts: DraftBlogPost[] = [
       },
       {
         "type": "paragraph",
-        "text": "The new exchange combines P-384 with ML-KEM-1024 using a construction called CPaceOQUAKE. It uses the shared code to establish a fresh key for encrypting the transfer."
+        "text": "The new exchange combines P-384 with ML-KEM-1024 using a construction called CPaceOQUAKE. It uses the shared code to establish a fresh key for encrypting the transfer. The source implementation is available in pqpake and is currently based on the IETF Internet-Draft draft-vos-cfrg-pqpake-04.",
+        "links": [
+          {
+            "label": "pqpake",
+            "href": "https://github.com/schollz/pqpake"
+          },
+          {
+            "label": "draft-vos-cfrg-pqpake-04",
+            "href": "https://www.ietf.org/archive/id/draft-vos-cfrg-pqpake-04.txt"
+          }
+        ]
       },
       {
         "type": "paragraph",

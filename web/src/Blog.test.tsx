@@ -16,7 +16,7 @@ describe("Blog", () => {
     const articles = posts.getAllByRole("article");
     expect(articles).toHaveLength(20);
     expect(posts.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
-      "croc v11.7 adds experimental post-quantum key exchange",
+      "croc v11.7 gets ready for post-quantum crypto",
     );
     expect(posts.getAllByRole("heading", { level: 2 })[9]).toHaveTextContent(
       "How fast is croc?",
@@ -39,8 +39,8 @@ describe("Blog", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "croc docs home" }),
-    ).toHaveAttribute("href", "/blog");
+      screen.queryByRole("link", { name: "croc docs home" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", {
       name: "More ways to transfer with croc",
     })).not.toBeInTheDocument();
@@ -64,7 +64,7 @@ describe("Blog", () => {
     render(<Blog slug="croc-v11-7-release-update" />);
 
     expect(screen.getByRole("heading", {
-      name: "croc v11.7 adds experimental post-quantum key exchange", level: 1,
+      name: "croc v11.7 gets ready for post-quantum crypto", level: 1,
     })).toBeVisible();
     const article = document.querySelector<HTMLElement>(".blog-article-body")!;
     expect(article.querySelector("pre")).toHaveTextContent("croc --pake pq send file.txt");
@@ -135,9 +135,9 @@ describe("Blog", () => {
     expect(screen.getByRole("cell", { name: "Six-word read/write and read-only invitations" })).toBeVisible();
     expect(
       screen.getByRole("img", {
-        name: /one host shell, a shared PTY, and separate read\/write and read-only invitations/i,
+        name: /one host terminal connects to two guest terminals/i,
       }),
-    ).toHaveClass("blog-article-visual-cover");
+    ).toHaveAttribute("src", "/blog/images/share-terminal-with-croc-ssh.webp");
     expect(document.querySelector('meta[property="og:image"]')).toHaveAttribute(
       "content",
       "https://getcroc.com/blog/images/share-terminal-with-croc-ssh.jpg",
@@ -241,9 +241,9 @@ describe("Blog", () => {
     );
     expect(
       screen.getByRole("img", {
-        name: /three black-and-white panels/i,
+        name: /a teal shield with an ivory checkmark and a gold key/i,
       }),
-    ).toHaveClass("blog-article-visual-cover");
+    ).toHaveAttribute("src", "/blog/images/croc-v11-release-update.webp");
     expect(document.querySelector('meta[property="article:section"]')).toHaveAttribute(
       "content",
       "Updates",
@@ -289,9 +289,9 @@ describe("Blog", () => {
     );
     expect(
       screen.getByRole("img", {
-        name: /Tailcat direct transport, public DERP fallback/i,
+        name: /two teal laptops connected by a gold double-headed arrow/i,
       }),
-    ).toHaveClass("blog-article-visual-cover");
+    ).toHaveAttribute("src", "/blog/images/croc-v11-3-release-update.webp");
   });
 
   it("renders a direct article route", () => {

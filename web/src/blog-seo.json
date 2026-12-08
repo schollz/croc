@@ -30,14 +30,14 @@
   "posts": [
     {
       "slug": "croc-v11-7-release-update",
-      "title": "croc v11.7 adds experimental post-quantum key exchange",
-      "seoTitle": "croc v11.7: Experimental Post-Quantum Key Exchange",
+      "title": "croc v11.7 gets ready for post-quantum crypto",
+      "seoTitle": "croc v11.7 Gets Ready for Post-Quantum Crypto",
       "kind": "update",
       "description": "Experimental post-quantum key exchange, browser receive links in the CLI, and a relay directory that can change without a new release.",
       "category": "Release notes",
       "publishedAt": "2026-12-08",
       "modifiedAt": "2026-12-08",
-      "wordCount": 463,
+      "wordCount": 479,
       "readingMinutes": 3,
       "relatedSlugs": [
         "pake-step-by-step",
@@ -194,7 +194,7 @@
       ],
       "image": "/blog/images/croc-v11-5-release-update.webp",
       "socialImage": "/blog/images/croc-v11-5-release-update.jpg",
-      "imageAlt": "Three black-and-white panels show a version check, a verified standalone update, and a shared SSH terminal ending clearly in croc v11.5.",
+      "imageAlt": "A teal download arrow enters a tray beside a gold verification checkmark on an ivory background.",
       "thumbnailImage": "/blog/images/square/croc-v11-5-release-update.webp"
     },
     {
@@ -224,7 +224,7 @@
       ],
       "image": "/blog/images/croc-v11-4-release-update.webp",
       "socialImage": "/blog/images/croc-v11-4-release-update.jpg",
-      "imageAlt": "Three black-and-white panels show native terminal hosting, browser joining, and separate read/write and read-only roles in croc v11.4.",
+      "imageAlt": "A teal terminal window above two gold figures represents sharing a terminal on an ivory background.",
       "thumbnailImage": "/blog/images/square/croc-v11-4-release-update.webp"
     },
     {
@@ -255,7 +255,7 @@
       ],
       "image": "/blog/images/share-terminal-with-croc-ssh.webp",
       "socialImage": "/blog/images/share-terminal-with-croc-ssh.jpg",
-      "imageAlt": "Three black-and-white panels show one host shell, a shared PTY, and separate read/write and read-only invitations.",
+      "imageAlt": "One host terminal connects to two guest terminals with teal and gold title bars on an ivory background.",
       "thumbnailImage": "/blog/images/square/share-terminal-with-croc-ssh.webp"
     },
     {
@@ -285,7 +285,7 @@
       ],
       "image": "/blog/images/croc-v11-3-release-update.webp",
       "socialImage": "/blog/images/croc-v11-3-release-update.jpg",
-      "imageAlt": "Three black-and-white panels show Tailcat direct transport, public DERP fallback, and the established croc relay path.",
+      "imageAlt": "Two teal laptops connected by a gold double-headed arrow represent peer-to-peer transfers on an ivory background.",
       "thumbnailImage": "/blog/images/square/croc-v11-3-release-update.webp"
     },
     {
@@ -351,7 +351,7 @@
       ],
       "image": "/blog/images/croc-v11-release-update.webp",
       "socialImage": "/blog/images/croc-v11-release-update.jpg",
-      "imageAlt": "Three black-and-white panels use a shield, group, and lightning icon to represent the croc v11 release.",
+      "imageAlt": "A teal shield with an ivory checkmark and a gold key represents the croc v11 release.",
       "thumbnailImage": "/blog/images/square/croc-v11-release-update.webp"
     },
     {

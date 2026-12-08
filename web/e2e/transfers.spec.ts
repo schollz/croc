@@ -522,7 +522,7 @@ test("publishes rich metadata and project links", async ({ page }) => {
   const receivePanel = page.locator(".receive-panel");
   await expect(
     receivePanel.getByRole("button", { name: "Receive", exact: true }),
-  ).toHaveCSS("font-size", "12px");
+  ).toHaveCSS("font-size", "14px");
   await expect(
     receivePanel.getByText(
       "Enter a croc code or encrypted stored link. Review before saving or displaying.",
@@ -534,6 +534,7 @@ test("publishes rich metadata and project links", async ({ page }) => {
   await expect(
     page.locator('a[href="https://example.test/croc-macos-intel"]'),
   ).toBeVisible();
+  await page.getByText("Other macOS builds", { exact: true }).click();
   await expect(
     page.locator('a[href="https://example.test/croc-macos-arm"]'),
   ).toBeVisible();
