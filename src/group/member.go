@@ -424,12 +424,17 @@ func bytesIn(dir string) int64 {
 	return total
 }
 
+// slowStartThreshold: chỉ in phần "chờ … s mới có byte đầu tiên" khi chờ từ
+// chừng này trở lên. Lập kết nối croc bình thường (relay, PAKE, mở 4 kênh dữ
+// liệu) mất khoảng 0,5–1,5 s; dưới 3 s thì không có gì bất thường để báo.
+const slowStartThreshold = 3 * time.Second
+
 // describeTiming: "24.6 s, 2.0 MiB/s" kèm phần chờ nếu đáng kể, ví dụ
 // "75.2 s, 0.7 MiB/s; chờ 50.1 s mới có byte đầu tiên, khi đang truyền 2.0 MiB/s".
 func describeTiming(size int64, duration, wait time.Duration) string {
 	mib := float64(size) / (1 << 20)
 	text := fmt.Sprintf("%.1f s, %.1f MiB/s", duration.Seconds(), mib/max(duration.Seconds(), 0.001))
-	if wait >= time.Second {
+	if wait >= slowStartThreshold {
 		active := max((duration - wait).Seconds(), 0.001)
 		text += fmt.Sprintf("; chờ %.1f s mới có byte đầu tiên, khi đang truyền %.1f MiB/s", wait.Seconds(), mib/active)
 	}

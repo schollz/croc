@@ -205,7 +205,7 @@ type Origin struct {
 	lanFailed    map[[2]int]bool // D8: cặp (nguồn, đích) đã hỏng khi đi thẳng → đi relay
 	nextMemberID int
 	nextAssignID int
-	startReason  string // đã có lệnh bắt đầu (đủ người / nhấn Enter), đang chờ probe xong
+	startReason  string // đã có lệnh bắt đầu (đủ người / nhấn Enter), đang chờ probe của member mới
 	started      bool
 	startTime    time.Time
 	maxActive    int
@@ -609,7 +609,7 @@ func (o *Origin) onRoomProblem(e evRoomProblem) {
 // ---------------------------------------------------------------------------
 
 // requestStart: đủ người hoặc người gửi nhấn Enter. Nhóm thật sự bắt đầu ở
-// maybeStart, khi các member đã probe xong (để lập lịch biết ai cùng cụm).
+// maybeStart, khi mỗi member đã có kết quả probe CỦA CHÍNH NÓ (xem maybeStart).
 func (o *Origin) requestStart(reason string) {
 	if o.started {
 		return
@@ -622,8 +622,13 @@ func (o *Origin) requestStart(reason string) {
 	o.maybeStart()
 }
 
-// maybeStart bắt đầu nhóm nếu đã có lệnh bắt đầu và không member nào còn đang
-// probe (mỗi member chờ tối đa probeGiveUp). Gọi sau mỗi sự kiện và mỗi giây.
+// maybeStart bắt đầu nhóm nếu đã có lệnh bắt đầu và mọi member đã báo kết quả
+// probe của chính nó (hoặc đã quá probeGiveUp). Gọi sau mỗi sự kiện và mỗi giây.
+//
+// Chủ ý chỉ chờ probe "member mới → các máy khác": đó là các chiều cần để member
+// mới NHẬN file (bên nhận nối tới bên gửi). Probe ngược "máy cũ → member mới"
+// chỉ cần khi member mới đã có file và gửi tiếp, tức là ít nhất một lượt truyền
+// sau, nên không chờ; kết quả về sau thì cụm được in lại (printClusters).
 func (o *Origin) maybeStart() {
 	if o.started || o.startReason == "" {
 		return

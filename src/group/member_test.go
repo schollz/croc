@@ -38,6 +38,10 @@ func TestDescribeTiming(t *testing.T) {
 	if got := describeTiming(size, 25*time.Second, 200*time.Millisecond); got != "25.0 s, 2.0 MiB/s" {
 		t.Errorf("chờ ngắn thì không ghi phần chờ: %q", got)
 	}
+	// 1,1 s là thời gian lập kết nối bình thường (phiếu B+C, bài 3): không báo.
+	if got := describeTiming(size, 26*time.Second, 1100*time.Millisecond); strings.Contains(got, "chờ") {
+		t.Errorf("chờ 1,1 s không được ghi phần chờ: %q", got)
+	}
 	got := describeTiming(size, 75*time.Second, 50*time.Second)
 	if !strings.Contains(got, "chờ 50.0 s") || !strings.Contains(got, "khi đang truyền 2.0 MiB/s") {
 		t.Errorf("chờ lâu thì phải ghi phần chờ và tốc độ khi đang truyền: %q", got)
