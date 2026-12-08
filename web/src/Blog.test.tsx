@@ -34,7 +34,7 @@ describe("Blog", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "croc field notes home" }),
+      screen.getByRole("link", { name: "croc docs home" }),
     ).toHaveAttribute("href", "/blog");
     expect(screen.queryByRole("navigation", {
       name: "More ways to transfer with croc",
@@ -273,7 +273,7 @@ describe("Blog", () => {
     ).toBeVisible();
     expect(screen.queryByText("IN ONE SENTENCE")).not.toBeInTheDocument();
     expect(document.title).toBe(
-      "What the three words are doing | croc field notes",
+      "What the three words are doing | croc docs",
     );
     expect(
       screen.getByRole("img", {

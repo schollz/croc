@@ -592,15 +592,11 @@ function BlogTeaser() {
       className="home-blog-teaser"
       aria-labelledby="home-blog-title"
     >
-      <div className="home-blog-heading">
-        <div>
-          <h2 id="home-blog-title">From the croc blog</h2>
-          <p>
-            How croc works, common questions, and the latest updates.
-          </p>
-        </div>
-        <a href="/blog">Read all {blogPosts.length} posts <ArrowRight /></a>
-      </div>
+      <a className="home-blog-heading" href="/blog">
+        <h2 id="home-blog-title">croc docs</h2>
+        <span>Read all {blogPosts.length} posts</span>
+        <ArrowRight aria-hidden="true" />
+      </a>
       <div className="home-blog-list">
         {getHomeBlogPosts().map((post) => (
           <a href={`/blog/${post.slug}`} key={post.slug}>

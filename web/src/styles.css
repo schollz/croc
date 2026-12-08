@@ -298,9 +298,11 @@ h1 {
   cursor: pointer;
 }
 
-.task-switcher button:hover:not(:disabled) {
-  border-color: var(--foreground);
-  background: var(--panel-tint);
+@media (hover: hover) and (pointer: fine) {
+  .task-switcher button:hover:not(:disabled):not([aria-pressed="true"]) {
+    border-color: var(--foreground);
+    background: var(--panel-tint);
+  }
 }
 
 .task-switcher button[aria-pressed="true"] {
@@ -2082,9 +2084,10 @@ body:has(.relay-settings-modal[open]) {
 
 .home-blog-heading {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 44px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px 16px;
-  align-items: start;
+  align-items: center;
   padding: 14px 16px;
   border-bottom: 1px solid var(--soft-border);
 }
@@ -2096,24 +2099,12 @@ body:has(.relay-settings-modal[open]) {
   line-height: 1.4;
 }
 
-.home-blog-heading > div > p:not(.eyebrow) {
-  max-width: 720px;
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.home-blog-heading > a,
+.home-blog-heading,
 .home-blog-list a {
   text-decoration: none;
 }
 
-.home-blog-heading > a {
-  display: inline-flex;
-  min-height: 32px;
-  gap: 6px;
-  align-items: center;
+.home-blog-heading > span {
   font-size: 11px;
   white-space: nowrap;
 }
@@ -2142,6 +2133,8 @@ body:has(.relay-settings-modal[open]) {
   border-top: 1px solid var(--soft-border);
 }
 
+.home-blog-heading:hover,
+.home-blog-heading:focus-visible,
 .home-blog-list a:hover,
 .home-blog-list a:focus-visible {
   color: var(--background);
@@ -4222,10 +4215,6 @@ body:has(.relay-settings-modal[open]) {
 }
 
 @media (max-width: 760px) {
-  .home-blog-heading > a {
-    min-height: 44px;
-  }
-
   .blog-site-header-inner,
   .blog-main,
   .article-main,

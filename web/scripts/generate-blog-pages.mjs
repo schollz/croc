@@ -95,7 +95,7 @@ function indexJSONLD(entry, canonicalURL) {
         "@type": "Blog",
         "@id": blogID,
         url: canonicalURL,
-        name: "croc field notes",
+        name: "croc docs",
         description: entry.description,
         inLanguage: metadata.site.language,
         author: { "@id": `${metadata.site.authorUrl}#person` },
@@ -125,7 +125,7 @@ function indexJSONLD(entry, canonicalURL) {
           {
             "@type": "ListItem",
             position: 2,
-            name: "Field notes",
+            name: "croc docs",
             item: canonicalURL,
           },
         ],
@@ -193,7 +193,7 @@ function postJSONLD(entry, canonicalURL) {
           {
             "@type": "ListItem",
             position: 2,
-            name: "Field notes",
+            name: "croc docs",
             item: `${metadata.site.url}/blog`,
           },
           {
@@ -213,7 +213,7 @@ function routeSEO(entry, pathname, isPost) {
   const canonicalURL = `${metadata.site.url}${pathname}`;
   const imageURL = absoluteURL(entry.socialImage);
   const pageTitle = isPost
-    ? entry.seoTitle ?? `${entry.title} | croc field notes`
+    ? entry.seoTitle ?? `${entry.title} | croc docs`
     : entry.title;
   const keywords = entry.keywords.join(", ");
   const jsonLD = isPost
@@ -245,7 +245,7 @@ function routeSEO(entry, pathname, isPost) {
     <link rel="canonical" href="${escapeHTML(canonicalURL)}" />
     <link rel="author" href="${escapeHTML(metadata.site.authorUrl)}" />
     <link rel="image_src" href="${escapeHTML(imageURL)}" />
-    <link rel="alternate" type="application/rss+xml" title="croc field notes" href="${metadata.site.url}/blog/feed.xml" />${imagePreload}
+    <link rel="alternate" type="application/rss+xml" title="croc docs" href="${metadata.site.url}/blog/feed.xml" />${imagePreload}
     <meta itemprop="image" content="${escapeHTML(imageURL)}" />
 
     <meta property="og:type" content="${isPost ? "article" : "website"}" />
@@ -323,7 +323,7 @@ await mkdir(feedDirectory, { recursive: true });
 const feed = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>croc field notes</title>
+    <title>croc docs</title>
     <link>${metadata.site.url}/blog</link>
     <description>${escapeHTML(metadata.index.description)}</description>
     <language>${metadata.site.language}</language>

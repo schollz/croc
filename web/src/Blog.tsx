@@ -150,7 +150,7 @@ function blogStructuredData(post?: BlogPost) {
           "@id": breadcrumbID,
           itemListElement: [
             { "@type": "ListItem", position: 1, name: "croc", item: `${siteURL}/` },
-            { "@type": "ListItem", position: 2, name: "Field notes", item: `${siteURL}/blog` },
+            { "@type": "ListItem", position: 2, name: "croc docs", item: `${siteURL}/blog` },
             { "@type": "ListItem", position: 3, name: post.title, item: canonicalURL },
           ],
         },
@@ -178,7 +178,7 @@ function blogStructuredData(post?: BlogPost) {
         "@type": "Blog",
         "@id": `${siteURL}/blog#blog`,
         url: canonicalURL,
-        name: "croc field notes",
+        name: "croc docs",
         description: indexSEO.description,
         inLanguage: site.language,
         author: { "@id": `${site.authorUrl}#person` },
@@ -200,7 +200,7 @@ function blogStructuredData(post?: BlogPost) {
         "@id": `${canonicalURL}#breadcrumb`,
         itemListElement: [
           { "@type": "ListItem", position: 1, name: "croc", item: `${siteURL}/` },
-          { "@type": "ListItem", position: 2, name: "Field notes", item: canonicalURL },
+          { "@type": "ListItem", position: 2, name: "croc docs", item: canonicalURL },
         ],
       },
       ...common,
@@ -211,10 +211,10 @@ function blogStructuredData(post?: BlogPost) {
 function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string) {
   useEffect(() => {
     const pageTitle = missing
-      ? "Article not found | croc field notes"
+      ? "Article not found | croc docs"
       : post
         ? post.seoTitle === post.title
-          ? `${post.title} | croc field notes`
+          ? `${post.title} | croc docs`
           : post.seoTitle
         : indexSEO.title;
     const shareTitle = missing ? pageTitle : post?.seoTitle ?? indexSEO.title;
@@ -324,7 +324,7 @@ function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string)
       feedLink = document.createElement("link");
       feedLink.rel = "alternate";
       feedLink.type = "application/rss+xml";
-      feedLink.title = "croc field notes";
+      feedLink.title = "croc docs";
       document.head.append(feedLink);
     }
     feedLink.href = `${siteURL}/blog/feed.xml`;
@@ -387,7 +387,7 @@ function BlogHeader() {
   return (
     <header className="blog-site-header">
       <div className="blog-site-header-inner">
-        <a className="blog-brand" href="/blog" aria-label="croc field notes home">
+        <a className="blog-brand" href="/blog" aria-label="croc docs home">
           <img
             src={crocIllustration}
             width="408"
@@ -396,8 +396,7 @@ function BlogHeader() {
             aria-hidden="true"
           />
           <span>
-            <small>Notes and release updates</small>
-            <strong>croc field notes</strong>
+            <strong>croc docs</strong>
           </span>
         </a>
         <nav aria-label="Blog navigation">
@@ -426,7 +425,7 @@ function BlogHeader() {
 function BlogFooter() {
   return (
     <footer className="blog-footer">
-      <span>croc field notes · written in the open</span>
+      <span>croc docs · written in the open</span>
       <nav aria-label="Blog footer navigation">
         <a href="/">transfer files</a>
         <a href={site.repositoryUrl}>source code</a>

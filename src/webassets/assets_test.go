@@ -40,7 +40,7 @@ func TestEmbeddedClientContainsNativeWorkersAndSSHWasm(t *testing.T) {
 		t.Fatalf("read embedded PAKE article: %v", err)
 	}
 	for _, fragment := range [][]byte{
-		[]byte(`<title>PAKE, step by step | croc field notes</title>`),
+		[]byte(`<title>PAKE, step by step | croc docs</title>`),
 		[]byte(`rel="canonical" href="https://getcroc.com/blog/pake-step-by-step"`),
 		[]byte(`property="og:image" content="https://getcroc.com/blog/images/pake-step-by-step.jpg"`),
 		[]byte(`name="twitter:card" content="summary_large_image"`),
