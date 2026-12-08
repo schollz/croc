@@ -29,6 +29,36 @@
   },
   "posts": [
     {
+      "slug": "croc-v11-7-release-update",
+      "title": "croc v11.7 adds experimental post-quantum key exchange",
+      "seoTitle": "croc v11.7: Experimental Post-Quantum Key Exchange",
+      "kind": "update",
+      "description": "Experimental post-quantum key exchange, browser receive links in the CLI, and a relay directory that can change without a new release.",
+      "category": "Release notes",
+      "publishedAt": "2026-12-08",
+      "modifiedAt": "2026-12-08",
+      "wordCount": 463,
+      "readingMinutes": 3,
+      "relatedSlugs": [
+        "pake-step-by-step",
+        "browser-meets-terminal"
+      ],
+      "keywords": [
+        "croc v11.7",
+        "post-quantum key exchange",
+        "ML-KEM-1024",
+        "P-384",
+        "CPaceOQUAKE",
+        "encrypted file transfer",
+        "browser receive links",
+        "croc relay directory"
+      ],
+      "image": "/blog/images/croc-v11-7-release-update.webp",
+      "socialImage": "/blog/images/croc-v11-7-release-update.jpg",
+      "imageAlt": "Two interlocking teal and gold keys on an ivory background represent croc v11.7’s experimental hybrid key exchange.",
+      "thumbnailImage": "/blog/images/square/croc-v11-7-release-update.webp"
+    },
+    {
       "slug": "what-it-costs-to-run-croc",
       "title": "What it costs to keep croc running",
       "seoTitle": "What It Costs to Keep croc Running: Donations and Server Bills",

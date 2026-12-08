@@ -14,11 +14,11 @@ describe("Blog", () => {
     ).toBeVisible();
     const posts = within(screen.getByRole("region", { name: "All posts" }));
     const articles = posts.getAllByRole("article");
-    expect(articles).toHaveLength(19);
+    expect(articles).toHaveLength(20);
     expect(posts.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
-      "What it costs to keep croc running",
+      "croc v11.7 adds experimental post-quantum key exchange",
     );
-    expect(posts.getAllByRole("heading", { level: 2 })[8]).toHaveTextContent(
+    expect(posts.getAllByRole("heading", { level: 2 })[9]).toHaveTextContent(
       "How fast is croc?",
     );
     for (const article of articles) {
@@ -57,6 +57,30 @@ describe("Blog", () => {
     expect(document.querySelector('meta[name="twitter:card"]')).toHaveAttribute(
       "content",
       "summary_large_image",
+    );
+  });
+
+  it("renders the v11.7 update with PQ requirements, limitations, and release metadata", () => {
+    render(<Blog slug="croc-v11-7-release-update" />);
+
+    expect(screen.getByRole("heading", {
+      name: "croc v11.7 adds experimental post-quantum key exchange", level: 1,
+    })).toBeVisible();
+    const article = document.querySelector<HTMLElement>(".blog-article-body")!;
+    expect(article.querySelector("pre")).toHaveTextContent("croc --pake pq send file.txt");
+    expect(article).toHaveTextContent("unaudited draft protocol");
+    expect(article).toHaveTextContent("SSH sharing and stored transfers keep their existing protocols");
+    expect(within(article).getByRole("link", { name: "handshake documentation" })).toHaveAttribute(
+      "href", "https://github.com/schollz/croc/blob/v11.7.0/src/pakekey/PQ.md",
+    );
+    expect(document.querySelector(".blog-article-cover img")).toHaveAttribute(
+      "src", "/blog/images/croc-v11-7-release-update.webp",
+    );
+    expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute(
+      "href", "https://getcroc.com/blog/croc-v11-7-release-update",
+    );
+    expect(document.querySelector('meta[property="og:image"]')).toHaveAttribute(
+      "content", "https://getcroc.com/blog/images/croc-v11-7-release-update.jpg",
     );
   });
 
