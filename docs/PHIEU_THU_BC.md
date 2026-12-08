@@ -1,5 +1,7 @@
 # Phiếu thử bước B + C trên Windows + 2 VM (khoảng 25 phút)
 
+Đã chạy ngày 08/12: mọi bài đạt, kết luận ở [PHASE4.md](PHASE4.md) mục 5. Bài 5b đã sửa luật `iptables` sau lần chạy đó.
+
 Một buổi, chạy lần lượt từ trên xuống. Mỗi bài ghi rõ **lệnh** và **kết quả mong đợi**; điền kết quả vào phiếu ở cuối.
 
 **Máy:**
@@ -146,30 +148,37 @@ Lúc này VM2 vẫn nối ra được W và VM1, đi qua NAT của VMware. Chi�
 
 ### 5b. VM2 bị chặn TCP: cùng dải /24 nhưng là cụm khác
 
-Trên **VM2**, chặn mọi kết nối TCP đi tới mạng Wi-Fi, chỉ chừa relay trên W (cổng 9009–9013). Kết quả là VM2 như đang ở một mạng khác, chỉ tới được relay. Thay `192.168.1.47` và `192.168.1.0/24` bằng IP và dải Wi-Fi thật:
+Trên **VM2**, chặn mọi kết nối TCP **mới** giữa VM2 và mạng Wi-Fi theo cả hai chiều, chỉ chừa relay trên W (cổng 9009–9013) và SSH (cổng 22). Kết quả là VM2 như đang ở một mạng khác, chỉ tới được relay. Thay `192.168.1.47` và `192.168.1.0/24` bằng IP và dải Wi-Fi thật:
 ```bash
-W=192.168.1.47
-sudo iptables -I OUTPUT 1 -p tcp -d $W --dport 9009:9013 -j ACCEPT
-sudo iptables -I OUTPUT 2 -p tcp -d 192.168.1.0/24 -j REJECT --reject-with tcp-reset
+sudo iptables -I OUTPUT 1 -p tcp -d 192.168.1.47 --dport 9009:9013 -j ACCEPT
+sudo iptables -I OUTPUT 2 -p tcp -d 192.168.1.0/24 -m conntrack --ctstate NEW -j REJECT --reject-with tcp-reset
+sudo iptables -I INPUT 1 -p tcp -s 192.168.1.0/24 -m conntrack --ctstate NEW ! --dport 22 -j REJECT --reject-with tcp-reset
 ```
+- `--ctstate NEW`: chỉ chặn gói **mở** kết nối mới. Gói của các kết nối đang có, ví dụ phiên SSH đang mở từ W, vẫn đi được. Bản trước (08/12) thiếu điều kiện này nên SSH bị ngắt ngay.
+- Luật `INPUT`: chặn VM1 nối **vào** VM2. Thiếu luật này thì probe VM1 → VM2 thành công, mà nối được một chiều cũng tính là cùng cụm, nên VM2 sẽ hiện ở cụm A.
+- Nếu SSH vẫn bị ngắt thì chạy bài này trong cửa sổ console của VMware.
 
 **ORIGIN:** `.\croc-nvl.exe group send --expect 2 --mode p2p .\test-10MB.bin`
 
 **VM1 join trước**, rồi VM2, như 5a.
 
 **Mong đợi ở 5b:**
-- `[≈] Probe của #2 may-vm2: KHÔNG nối được origin (bị từ chối kết nối), #1 may-vm1 (bị từ chối kết nối)`.
-- `Cụm LAN (theo probe): A = origin, #1 may-vm1 | B = #2 may-vm2`.
-- `[→] Lượt #2: #1 may-vm1 → #2 may-vm2 (lần 1, qua relay chung, vì probe cho thấy không nối thẳng được)`. Cả origin lẫn VM1 đều không tới được VM2, nên bộ lập lịch ưu tiên thành viên (VM1) thay cho origin.
+- `[≈] Probe của #2 may-vm2: KHÔNG nối được origin (…), #1 may-vm1 (…)`. Lý do có thể là `hết thời gian` hoặc `bị từ chối kết nối`; lần thử 08/12 ra `hết thời gian`.
+- `[≈] Probe của #1 may-vm1: KHÔNG nối được #2 may-vm2 (…)`.
+- `Cụm LAN (theo probe): A = origin, #1 may-vm1 | B = #2 may-vm2`. Dòng này có thể được in lại sau vài giây, khi kết quả probe của VM1 về.
+- `[→] Lượt #2: #1 may-vm1 → #2 may-vm2 (lần 1, qua relay chung, vì probe cho thấy không nối thẳng được)`. VM2 không nối được tới origin lẫn VM1, nên không có nguồn nào "cùng cụm". Bộ lập lịch khi đó ưu tiên thành viên (VM1) hơn origin.
 - `[✓] #2 may-vm2 nhận xong từ #1 may-vm1, …, đường relay, lần 1`.
 - Bảng cuối: cột **Cụm** có may-vm1 = A, may-vm2 = B. may-vm2 có **Số lần thử = 1**.
 - Ý nghĩa: hai máy cùng dải 192.168.1.x. GĐ2 sẽ thử đi thẳng trước, hỏng ở lần 1, rồi lần 2 mới đi relay.
 
-**Gỡ luật chặn trên VM2** (bắt buộc trước bài 6):
+**Gỡ luật chặn trên VM2** (bắt buộc trước bài 6). Xóa theo số thứ tự nên không cần nhớ biến hay gõ lại luật:
 ```bash
-sudo iptables -D OUTPUT -p tcp -d 192.168.1.0/24 -j REJECT --reject-with tcp-reset
-sudo iptables -D OUTPUT -p tcp -d $W --dport 9009:9013 -j ACCEPT
-sudo iptables -L OUTPUT -n      # không còn 2 dòng trên
+sudo iptables -L INPUT -n --line-numbers | head -3     # dòng 1 phải là luật REJECT ... ctstate NEW ... dpt:!22
+sudo iptables -L OUTPUT -n --line-numbers | head -4    # dòng 1 = ACCEPT ... dpts:9009:9013, dòng 2 = REJECT ... ctstate NEW
+sudo iptables -D INPUT 1
+sudo iptables -D OUTPUT 1
+sudo iptables -D OUTPUT 1
+sudo iptables -L INPUT -n; sudo iptables -L OUTPUT -n  # không còn các luật trên
 ```
 
 ## Bài 6. Nguồn rớt mạng giữa lúc gửi tiếp (bước C, 2 phút)

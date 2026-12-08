@@ -1,4 +1,4 @@
-# GĐ4: log, report và hai sửa đổi sau bước C (07/12)
+# GĐ4: log, report, hai sửa đổi sau bước C (07/12) và chuẩn bị demo (08/12)
 
 ## 1. Đã làm gì
 
@@ -47,7 +47,7 @@ Mỗi dòng là một sự kiện; `t` là giờ UTC đến mili giây. Các tr�
 | `group_created` | origin bắt đầu chạy | `groupId`, `mode`, `slots`, `expect`, `file`, `bytes`, `sha256`, `throttleBps`, `throttleScope`, `relay` (chỉ địa chỉ) |
 | `member_joined` | có member vào | `member`, `name`, `requestedName`, `routeIp`, `lanIps`, `observedIp` |
 | `cluster_formed` | lúc bắt đầu, và mỗi lần cụm thay đổi | `clusters`: `[{label, members, names}]` (0 = origin) |
-| `group_started` | đủ người và probe xong | `reason`, `memberCount` |
+| `group_started` | đủ người và mỗi member đã báo probe của chính nó | `reason`, `memberCount` |
 | `assign` | giao một lượt | `assignment`, `source`, `target`, `attempt`, `route` (dự kiến), `sameCluster`, `deadlineMs` |
 | `sender_ready` | bên gửi đã vào relay | `assignment`, `route` (chốt), `senderAddr` (khi `lan`), `relayReason` (`other_network` = khác IP công cộng nên không probe / `probe` = probe thất bại / `lan_failed` = lần trước đi thẳng hỏng / `no_local_relay`) |
 | `transfer_done` | bên nhận xong, SHA-256 khớp | như `assign` + `bytes`, `durationMs`, `waitMs` (chờ byte đầu tiên), `elapsedMs` (tính từ lúc bắt đầu) |
@@ -113,3 +113,18 @@ p2p     3  20.0 MiB  2.0 MiB/s  2       21.0         20.0 - 22.0                
 | `TestReportAveragesRuns` | Gộp trung bình, bỏ lần chạy dở, bỏ dòng hỏng, mẫu `*`, Markdown |
 | `TestProbePlanUsesObservedIP` | Sửa 1 (relay trong LAN, relay công cộng, hotspot khác nhau, IPv6) |
 | `TestProbeListenerUsesFixedPorts` | Sửa 2 (dải 9040–9049, bận hết thì lấy cổng khác) |
+
+## 5. Sau phiếu thử B+C (08/12)
+
+Phiếu [PHIEU_THU_BC.md](PHIEU_THU_BC.md) chạy trên Windows + 2 VM sáng 08/12, bản build từ commit `50a39e5b`: mọi bài đạt. Từ đây **đóng băng tính năng**, chỉ sửa lỗi và tài liệu cho demo.
+
+**Lỗi 3.1 (seq chậm ở lượt 2): đã đóng.** Hôm 07/12, `seq` 50 MiB với giới hạn 2M mất khoảng 100 s vì lượt 2 chậm gấp đôi lượt 1. Hôm 08/12, cùng lệnh: 24.9 s + 24.9 s = 50.0 s, không có dòng "chờ … mới có byte đầu tiên". Khác biệt giữa hai buổi: hôm 08/12 đã **tắt Cloudflare WARP** và **dừng mọi tiến trình croc cũ** trước khi chạy. Chưa chứng minh được việc nào là nguyên nhân, nên cả hai thành bước bắt buộc trong [DEMO.md](DEMO.md) mục 3 và [THU_NHOM.md](THU_NHOM.md) phần 0.
+
+| Ghi chú của phiếu | Kết luận | Đã sửa |
+|---|---|---|
+| 1. Bài 5b làm rớt SSH | Luật `REJECT` không xét trạng thái kết nối, nên chặn cả gói trả lời của phiên SSH đang mở | Thêm `-m conntrack --ctstate NEW` (chỉ chặn kết nối **mới**); thêm luật `INPUT` (trừ cổng 22) để VM1 cũng không nối vào VM2 được, nếu không VM2 sẽ về cụm A; gỡ luật theo số thứ tự (`-D INPUT 1`, `-D OUTPUT 1` hai lần), không cần biến `$W` |
+| 2. Bài 5a bắt đầu trước khi probe xong | **Chủ ý.** Origin chỉ chờ probe **của chính member mới** (các chiều member đó nối ra), vì đó là các chiều cần để member đó **nhận** file: bên nhận nối tới bên gửi. Chiều ngược lại (máy cũ nối tới member mới) chỉ cần khi member mới **gửi tiếp**, tức sớm nhất là sau khi nó nhận xong. Kết quả đó về muộn thì tệ nhất là một lượt đi relay thay vì LAN, không sai kết quả; dòng `Cụm LAN` được in lại khi cụm đổi | Không đổi code. Sửa chú thích trong [origin.go](../src/group/origin.go), [PHASE3.md](PHASE3.md) và dòng `group_started` ở bảng mục 2 |
+| 3. In "chờ 1.1 s mới có byte đầu tiên" | 1.1 s là thời gian lập kết nối bình thường (relay, PAKE, mở các kênh dữ liệu) | Chỉ in khi chờ từ **3 s** trở lên (trước là 1 s): `slowStartThreshold` trong [member.go](../src/group/member.go); `TestDescribeTiming` thêm trường hợp 1.1 s |
+| 4. Log thử lẫn vào bảng trung bình | `group report logs` đọc mọi file `.jsonl` ngay trong `logs` | [THU_NHOM.md](THU_NHOM.md): mỗi phần một thư mục log, cất `logs\thu-nhom` cũ trước lần đo đầu, cờ `--md` đặt **trước** thư mục |
+
+Thêm cho buổi demo: [DEMO.md](DEMO.md) viết lại theo góc nhìn "chỉ có demo" (thời lượng, kiểm tra 5 phút, dự phòng cho từng kịch bản, câu nói cho từng bước); [BUILD_GUI_NHOM.md](BUILD_GUI_NHOM.md) hướng dẫn build và gửi `croc-nvl.exe` cho các bạn không cài Go.

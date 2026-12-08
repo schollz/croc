@@ -11,7 +11,7 @@ Nhánh `nvl-group`. Mục tiêu GĐ3: origin **tự biết** máy nào nối th�
 | Probe có kiểm tra memberID | Mỗi máy mở một cổng TCP probe. Bên trả lời phải gửi đúng memberID kèm HMAC tính bằng khóa probe của nhóm (mục 2) |
 | Gom sơ bộ theo IP công cộng | Hai máy có IP công cộng **khác nhau** (relay ở Internet thấy) thì chắc chắn khác mạng: không probe, coi là khác cụm. Còn lại đều probe (relay ở LAN thấy IP LAN nên không gom được) |
 | Bản đồ mạng có hướng | `probeTopology`: lượt nguồn → đích dùng kết quả "**đích** nối được tới **nguồn**", vì bên nhận là bên nối tới local relay của bên gửi. Ví dụ máy ảo NAT nối ra được máy trong LAN nhưng không ai nối vào được nó |
-| Chờ probe rồi mới bắt đầu | Đủ người hoặc nhấn Enter thì origin chờ các member probe xong (tối đa 5 s), in "Cụm LAN (theo probe)", rồi mới bắt đầu. Member vào muộn chưa probe xong thì chưa được giao lượt |
+| Chờ probe rồi mới bắt đầu | Đủ người hoặc nhấn Enter thì origin chờ **mỗi member báo kết quả probe của chính nó** (member → origin và các máy khác, tối đa 5 s), in "Cụm LAN (theo probe)", rồi mới bắt đầu. Đó là các chiều cần để member đó **nhận** file. Probe ngược (máy cũ → member mới) **không** được chờ: nó chỉ cần khi member mới đã có file và gửi tiếp, tức là ít nhất một lượt sau; khi kết quả về, dòng "Cụm LAN" được in lại nếu thay đổi. Phiếu B+C bài 5a (08/12) thấy đúng điều này: "Bắt đầu" lúc 09:57:07, kết quả probe ngược lúc 09:57:09. Member vào muộn chưa probe xong thì chưa được giao lượt |
 | Chọn đường | Probe hỏng hoặc không probe → `relay` ngay lần 1, dòng `[→]` ghi `vì probe cho thấy không nối thẳng được`. D8 (đi thẳng hỏng thì lần sau đi relay) vẫn giữ |
 | Giới hạn của relay | Đọc code relay (mục 3). Member dò origin 5 s một lần (trước là 2 s). Bị relay từ chối vì vượt giới hạn thì origin, member và lượt truyền đều **chờ 15 s** rồi mới thử lại, không đốt hết 5 lần thử trong vài giây |
 | Lập lịch mục 7, deadline, giao lại, 5 lần thì FAILED, member rớt thì hủy lượt liên quan | Đã có từ GĐ2; GĐ3 thêm test tích hợp "nguồn rớt mạng giữa lúc gửi tiếp" |
@@ -103,7 +103,7 @@ Ngoài `src/group`: `src/cli/group.go` đọc cờ dòng lệnh; `src/croc/croc.
    Origin: `readHello` → sự kiện `evMemberJoined` → `onMemberJoined` → `uniqueName` → gửi `group-welcome` (có khóa probe).
 3. Origin: `startProbes` (origin_probe.go): `mayShareLAN` (netinfo.go) → `sendProbe` cho member mới (thử origin + các member khác) và cho các member cũ (thử member mới).
 4. Member: `loop` nhận `group-probe` → `answerProbe` → `runProbes` → `probeTarget` → `probeAddress` (probe.go) → gửi `group-probe-result`.
-5. Origin: `onProbeResult` ghi `o.reach` → `maybeStart` (origin.go): đủ người và probe xong thì in "=== Bắt đầu" và `printClusters`.
+5. Origin: `onProbeResult` ghi `o.reach` → `maybeStart` (origin.go): đủ người và mỗi member đã báo probe của chính nó thì in "=== Bắt đầu" và `printClusters` (probe ngược về sau thì in lại cụm nếu đổi).
 
 **B. Một lượt gửi tiếp member X → member Y (p2p)**
 
@@ -162,4 +162,4 @@ Cụm LAN (theo probe): A = origin, #3 may-a1, #4 may-a2 | B = #1 may-b2, #2 may
 
 ## 7. Thử trên Windows + 2 VM
 
-Xem [PHIEU_THU_BC.md](PHIEU_THU_BC.md): một phiếu thử gộp cho bước B, bước C và lỗi 3.1.
+Xem [PHIEU_THU_BC.md](PHIEU_THU_BC.md): một phiếu thử gộp cho bước B, bước C và lỗi 3.1. Kết quả ngày 08/12 (mọi bài đạt, lỗi 3.1 đã đóng): [PHASE4.md](PHASE4.md) mục 5.

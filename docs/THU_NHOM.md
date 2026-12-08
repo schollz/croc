@@ -24,17 +24,25 @@ Mã nhóm của từng lần chạy gửi qua nhóm chat. Origin chép **khối 
 
 ## Phần 0. Chuẩn bị (10 phút)
 
-**L** (trong thư mục repo, nhánh `nvl-group`):
+**Mọi máy, trước khi chạy bất kỳ lệnh nào (bắt buộc):** tắt VPN (Cloudflare WARP, VPN trường/công ty…) và dừng mọi tiến trình croc cũ, kể cả relay của lần thử trước. Lỗi "seq chậm ở lượt 2" hôm 07/12 không còn khi đã làm hai việc này ([PHASE4.md](PHASE4.md) mục 5).
 ```powershell
-go build -o croc-nvl.exe .
-$env:GOOS = "linux"; $env:GOARCH = "amd64"; go build -o croc-nvl-linux .; Remove-Item Env:GOOS, Env:GOARCH
-.\scripts\group\make-testfile.ps1 -SizeMB 5  -Path .\thu-5MB.bin
-.\scripts\group\make-testfile.ps1 -SizeMB 10 -Path .\thu-10MB.bin
-.\scripts\group\make-testfile.ps1 -SizeMB 20 -Path .\thu-20MB.bin
-Remove-Item Env:CROC_RELAY -ErrorAction SilentlyContinue      # dùng relay công khai mặc định
+Get-Process croc-nvl -ErrorAction SilentlyContinue | Stop-Process -Force    # Windows
 ```
-- Chép `croc-nvl-linux` vào 2 VM với tên `croc-nvl` (`chmod +x croc-nvl`).
-- Gửi `croc-nvl.exe` cho các bạn (USB, Drive…).
+```bash
+pkill -f croc-nvl                                                           # VM
+```
+
+**L** (trong thư mục repo, nhánh `nvl-group`):
+- Build `croc-nvl.exe` và `croc-nvl-linux`, gửi cho các bạn: làm theo [BUILD_GUI_NHOM.md](BUILD_GUI_NHOM.md). Chép `croc-nvl-linux` vào 2 VM với tên `croc-nvl` (`chmod +x croc-nvl`).
+- Tạo file thử và cất log cũ:
+  ```powershell
+  .\scripts\group\make-testfile.ps1 -SizeMB 5  -Path .\thu-5MB.bin
+  .\scripts\group\make-testfile.ps1 -SizeMB 10 -Path .\thu-10MB.bin
+  .\scripts\group\make-testfile.ps1 -SizeMB 20 -Path .\thu-20MB.bin
+  Remove-Item Env:CROC_RELAY -ErrorAction SilentlyContinue      # dùng relay công khai mặc định
+  # logs\thu-nhom phải TRỐNG trước lần đo đầu tiên. Có log cũ (lần tập, phiếu thử) thì cất sang tên khác:
+  if (Test-Path logs\thu-nhom) { Move-Item logs\thu-nhom "logs\thu-nhom-cu-$(Get-Date -Format MMdd-HHmm)" }
+  ```
 - PowerShell **admin**: `.\scripts\group\firewall.ps1 -ExePath .\croc-nvl.exe`. Đặt mạng H0 là **Private** (hotspot thường bị Windows xếp vào Public).
 
 **VM1, VM2:**
@@ -44,13 +52,29 @@ sudo ufw allow 9009:9049/tcp     # hoặc: sudo ufw disable (bật lại sau bu�
 ip -4 addr | grep inet           # phải có IP cùng dải với L
 ```
 
-**B1, B2, B3** (PowerShell, trong thư mục có `croc-nvl.exe`):
+**B1, B2, B3:** làm phần "Phía các bạn" trong [BUILD_GUI_NHOM.md](BUILD_GUI_NHOM.md) (giải nén, `Unblock-File`, so SHA-256 với L, `firewall.ps1`). Rồi trong PowerShell, ở thư mục có `croc-nvl.exe`:
 ```powershell
-Unblock-File .\croc-nvl.exe                                   # file tải về: để SmartScreen không chặn
 Remove-Item Env:CROC_RELAY -ErrorAction SilentlyContinue
-.\croc-nvl.exe group report -h                                # in ra trợ giúp = đúng bản mới
 ```
 Firewall trên B1–B3 không bắt buộc ở phần 1–3, vì mỗi máy ở một mạng riêng và chỉ nối ra relay. Phần 4 thì **bắt buộc**: chạy `firewall.ps1` (admin) và đặt mạng Private. Nếu Windows hỏi "Allow access" khi chạy lần đầu, bấm **Allow**. Nếu lỡ bấm Cancel thì chạy `firewall.ps1`: script sẽ gỡ rule chặn.
+
+### Log của buổi thử
+
+Mỗi phần ghi log vào **một thư mục riêng**, để số liệu đo không lẫn với các lần thử lỗi:
+
+| Phần | Thư mục (`--log-dir`) |
+|---|---|
+| 1. Khởi động | `logs\khoi-dong` |
+| 2. Đo 3 chế độ | `logs\thu-nhom` (chỉ có 9 lần đo, cộng lần hỏng nếu có) |
+| 3. Tình huống lỗi | `logs\loi` |
+| 4. Cùng mạng, 100 MB | `logs\lan-100` |
+
+- `group report <thư mục>` chỉ đọc các file `.jsonl` nằm **ngay trong** thư mục đó, không đọc thư mục con. Vì vậy `group report logs` **không** gộp các phần trên, và `group report logs\thu-nhom` chỉ có số liệu đo.
+- Các cờ (`--md`, `--detail`) phải đứng **trước** thư mục: `group report --md logs\thu-nhom`. Viết `group report logs\thu-nhom --md` sẽ báo lỗi không tìm thấy file `--md`.
+- Lỡ ghi một lần chạy sai vào `logs\thu-nhom` (sai file, sai cờ, có người vào nhầm) mà lần đó vẫn chạy xong: cất file của lần đó ra chỗ khác. Tên file là dòng `Log:` ở phần đầu màn hình origin:
+  ```powershell
+  New-Item -ItemType Directory -Force logs\bo | Out-Null; Move-Item logs\thu-nhom\<groupID>.jsonl logs\bo\
+  ```
 
 ## Phần 1. Khởi động (5 phút)
 
