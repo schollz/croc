@@ -2166,6 +2166,7 @@ body:has(.relay-settings-modal[open]) {
 }
 
 .site-shell.docs-transfer-header {
+  border-bottom: 1px solid var(--soft-border);
   padding-bottom: 0;
 }
 
@@ -2174,13 +2175,11 @@ body:has(.relay-settings-modal[open]) {
   flex-wrap: wrap;
   gap: 4px 20px;
   align-items: center;
-  border-bottom: 1px solid var(--soft-border);
   padding: 8px 0;
   color: var(--muted);
   font-size: 11px;
 }
 
-.docs-header-actions a,
 .docs-header-actions button {
   display: inline-flex;
   min-height: 44px;
@@ -2199,7 +2198,6 @@ body:has(.relay-settings-modal[open]) {
   cursor: default;
 }
 
-.docs-header-actions a:focus-visible,
 .docs-header-actions button:focus-visible {
   color: var(--foreground);
 }
@@ -2207,10 +2205,6 @@ body:has(.relay-settings-modal[open]) {
 .docs-header-actions svg {
   width: 14px;
   height: 14px;
-}
-
-.docs-header-actions .docs-theme-toggle {
-  margin-left: auto;
 }
 
 .blog-site-header-inner,
@@ -3014,8 +3008,8 @@ body:has(.relay-settings-modal[open]) {
   gap: 8px;
   align-items: center;
   color: var(--muted);
-  font-size: 10px;
-  text-transform: uppercase;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .back-to-blog:hover {
@@ -3024,21 +3018,22 @@ body:has(.relay-settings-modal[open]) {
 
 .blog-article-header {
   position: relative;
-  max-width: 980px;
-  padding: 58px 0 46px;
+  max-width: 860px;
+  padding: 12px 0 32px;
 }
 
 .blog-article-header h1 {
-  max-width: 940px;
+  max-width: 28ch;
   margin: 0;
-  font-size: clamp(48px, 8vw, 92px);
-  letter-spacing: -0.08em;
-  line-height: 0.92;
+  font-size: clamp(30px, 4vw, 46px);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+  text-wrap: balance;
 }
 
 .article-dek {
   max-width: 760px;
-  margin: 25px 0 20px;
+  margin: 16px 0 12px;
   color: var(--muted);
   font-size: 15px;
   line-height: 1.7;
@@ -3049,9 +3044,8 @@ body:has(.relay-settings-modal[open]) {
   flex-wrap: wrap;
   gap: 7px;
   color: var(--subtle);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .blog-article > .blog-visual {
@@ -4346,16 +4340,7 @@ body:has(.relay-settings-modal[open]) {
   }
 
   .blog-article-header {
-    padding: 36px 0 32px;
-  }
-
-  .blog-article-header h1 {
-    font-size: clamp(43px, 12vw, 68px);
-    line-height: 0.94;
-  }
-
-  .article-dek {
-    font-size: 13px;
+    padding: 12px 0 24px;
   }
 
   .blog-article-layout {
@@ -4489,10 +4474,6 @@ body:has(.relay-settings-modal[open]) {
   .blog-footer nav {
     gap: 12px;
     flex-wrap: wrap;
-  }
-
-  .blog-article-header h1 {
-    font-size: clamp(39px, 12.5vw, 56px);
   }
 
   .blog-article-body > p:first-child::first-letter {

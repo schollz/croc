@@ -168,6 +168,126 @@ export function readingMinutes(blocks: BlogBlock[]) {
 
 const drafts: DraftBlogPost[] = [
   {
+    "slug": "croc-v11-7-release-update",
+    "number": "06",
+    "title": "croc v11.7 gets ready for post-quantum crypto",
+    "category": "Release notes",
+    "publishedAt": "2026-12-08",
+    "publishedLabel": "December 8, 2026",
+    "author": "schollz",
+    "visual": "handshake",
+    "kind": "update",
+    "description": "Experimental post-quantum key exchange, browser receive links in the CLI, and a relay directory that can change without a new release.",
+    "takeaway": "v11.7 prefers an experimental P-384/ML-KEM-1024 handshake for compatible live transfers; either peer can require it with --pake pq.",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "text": "The command is still `croc send file.txt`. You share the code, the other person enters it, and the file moves. In v11.7, two updated clients can use a new experimental post-quantum handshake to establish the encryption key."
+      },
+      {
+        "type": "paragraph",
+        "text": "There are also a few practical changes: the CLI accepts browser receive links, the public relay list can change without shipping a new binary, and the browser remembers your transfer preferences."
+      },
+      {
+        "type": "heading",
+        "text": "A new handshake",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "The new exchange combines P-384 with ML-KEM-1024 using a construction called CPaceOQUAKE. It uses the shared code to establish a fresh key for encrypting the transfer. The source implementation is available in pqpake and is currently based on the IETF Internet-Draft draft-vos-cfrg-pqpake-04.",
+        "links": [
+          {
+            "label": "pqpake",
+            "href": "https://github.com/schollz/pqpake"
+          },
+          {
+            "label": "draft-vos-cfrg-pqpake-04",
+            "href": "https://www.ietf.org/archive/id/draft-vos-cfrg-pqpake-04.txt"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "Live transfers now default to `--pake auto`. When both clients advertise support, they select the new exchange. Auto mode also allows the existing SPAKE2 exchange for compatibility."
+      },
+      {
+        "type": "paragraph",
+        "text": "To require the post-quantum exchange when sending:"
+      },
+      {
+        "type": "code",
+        "label": "Require post-quantum key exchange",
+        "lines": [
+          "croc --pake pq send file.txt"
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "A receiver can require it with `croc --pake pq`. Either person can set the requirement; the other can leave their client on auto. If the peer does not support it, the transfer stops. Once a PQ exchange is selected, a failure does not trigger a retry with SPAKE2."
+      },
+      {
+        "type": "paragraph",
+        "text": "The browser has the same option: **Require post-quantum key exchange (experimental)**. Receive links and QR codes preserve that requirement. You can also use `--pake spake2` to explicitly select the classical exchange."
+      },
+      {
+        "type": "paragraph",
+        "text": "The “experimental” label matters. This implements an unaudited draft protocol, and the browser implementation does not claim constant-time execution. It applies to live file and text transfers; SSH sharing and stored transfers keep their existing protocols. The handshake documentation explains the construction and its limitations.",
+        "links": [
+          {
+            "label": "handshake documentation",
+            "href": "https://github.com/schollz/croc/blob/v11.7.0/src/pakekey/PQ.md"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "text": "Browser links work in the terminal",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "You can now paste a browser receive link directly after `croc`. There is no need to extract the code from the URL first."
+      },
+      {
+        "type": "paragraph",
+        "text": "The CLI reads the code and any key-exchange requirement from the link. It also handles relay information, including loading the configuration from a self-hosted croc website. Someone can send you a browser link, and you can receive the file from your terminal."
+      },
+      {
+        "type": "heading",
+        "text": "A relay list that can change",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "The public relay directory now comes from DNS at `relays.getcroc.com`. That lets the published relay pool change without requiring everyone to install another croc release."
+      },
+      {
+        "type": "paragraph",
+        "text": "Clients use an ordered directory so the same code can lead both people to the same relay. If the directory lookup fails, croc uses its built-in fallback pool. Explicit relay settings still take precedence."
+      },
+      {
+        "type": "heading",
+        "text": "Fewer settings to repeat",
+        "size": "small"
+      },
+      {
+        "type": "paragraph",
+        "text": "The browser remembers your verification-word, required-PQ, and scrambled-code preferences. CLI sends again honor remembered `--ask`, `--confirm`, and `--quiet` settings. Bracketed IPv6 relay addresses also work without an explicit port."
+      },
+      {
+        "type": "paragraph",
+        "text": "The current patch release, v11.7.2, includes follow-up fixes for relay information in transfer output and updater messaging. Package-manager installations should use their usual upgrade command; standalone installations can use `croc update`, followed by `croc-update`.",
+        "links": [
+          {
+            "label": "v11.7.2",
+            "href": "https://github.com/schollz/croc/releases/tag/v11.7.2"
+          }
+        ]
+      }
+    ]
+  },
+  {
     slug: "what-it-costs-to-run-croc",
     number: "14",
     title: "What it costs to keep croc running",

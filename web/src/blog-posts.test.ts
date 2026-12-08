@@ -9,10 +9,11 @@ import {
 } from "./blog-posts";
 
 describe("blog posts", () => {
-  it("ships fourteen notes and five substantial, addressable release updates", () => {
-    expect(blogPosts).toHaveLength(19);
-    expect(new Set(blogPosts.map((post) => post.slug)).size).toBe(19);
+  it("ships fourteen notes and six substantial, addressable release updates", () => {
+    expect(blogPosts).toHaveLength(20);
+    expect(new Set(blogPosts.map((post) => post.slug)).size).toBe(20);
     expect(blogPosts.map((post) => post.slug)).toEqual([
+      "croc-v11-7-release-update",
       "what-it-costs-to-run-croc",
       "croc-defaults-to-p384",
       "why-croc-is-secure",
@@ -34,7 +35,7 @@ describe("blog posts", () => {
       "why-croc-works-this-way",
     ]);
     expect(blogPosts.filter((post) => post.kind === "note")).toHaveLength(14);
-    expect(blogPosts.filter((post) => post.kind === "update")).toHaveLength(5);
+    expect(blogPosts.filter((post) => post.kind === "update")).toHaveLength(6);
 
     for (const post of blogPosts) {
       expect(post.slug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);

@@ -623,13 +623,7 @@ function BlogVisualCard({ visual, large = false }: { visual: BlogVisual; large?:
 }
 
 function BlogCoverImage({ post }: { post: BlogPost }) {
-  if (
-    post.visual === "release" ||
-    post.visual === "derp" ||
-    post.visual === "ssh" ||
-    post.visual === "ssh-release" ||
-    post.visual === "update-release"
-  ) {
+  if (!post.image) {
     return (
       <figure
         className="blog-article-cover blog-article-visual-cover"
