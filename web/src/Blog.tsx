@@ -1,9 +1,8 @@
 import { type ReactNode, useEffect, useState } from "react";
-import crocIllustration from "./assets/croc.jpg?inline";
+import { App } from "./App";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpenText,
   Check,
   Circle,
   Eye,
@@ -14,8 +13,6 @@ import {
   RadioTower,
   ShieldCheck,
   Smartphone,
-  Moon,
-  Sun,
   Terminal,
   Timer,
   Upload,
@@ -36,7 +33,6 @@ import { SecurityDiagram } from "./SecurityDiagram";
 
 const { site, index: indexSEO } = blogSEO;
 const siteURL = site.url;
-type BlogTheme = "dark" | "light";
 
 function postSection(post: BlogPost) {
   return post.kind === "update" ? "Updates" : "Notes";
@@ -46,18 +42,6 @@ function postNumberLabel(post: BlogPost) {
   return post.kind === "update"
     ? `UPDATE ${post.number}`
     : `FIELD NOTE ${post.number}`;
-}
-
-function initialBlogTheme(): BlogTheme {
-  try {
-    const stored = localStorage.getItem("croc-web-theme");
-    if (stored === "light" || stored === "dark") return stored;
-  } catch {
-    // Use the system preference.
-  }
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches
-    ? "light"
-    : "dark";
 }
 
 function absoluteURL(path: string) {
@@ -369,57 +353,7 @@ function useBlogMetadata(post?: BlogPost, missing = false, missingSlug?: string)
 }
 
 function BlogHeader() {
-  const [theme, setTheme] = useState<BlogTheme>(initialBlogTheme);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#121411" : "#f2f1ec");
-    try {
-      localStorage.setItem("croc-web-theme", theme);
-    } catch {
-      // Theme persistence is optional.
-    }
-  }, [theme]);
-
-  return (
-    <header className="blog-site-header">
-      <div className="blog-site-header-inner">
-        <a className="blog-brand" href="/blog" aria-label="croc docs home">
-          <img
-            src={crocIllustration}
-            width="408"
-            height="196"
-            alt=""
-            aria-hidden="true"
-          />
-          <span>
-            <strong>croc docs</strong>
-          </span>
-        </a>
-        <nav aria-label="Blog navigation">
-          <a href="/blog">
-            <BookOpenText aria-hidden="true" />
-            All posts
-          </a>
-          <a href="/">
-            <ArrowLeft aria-hidden="true" />
-            Transfer files
-          </a>
-          <button
-            type="button"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
-          >
-            {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
-          </button>
-        </nav>
-      </div>
-    </header>
-  );
+  return <App embedded />;
 }
 
 function BlogFooter() {
@@ -729,25 +663,25 @@ function BlogIndex() {
       <BlogHeader />
       <main className="blog-main">
         <header className="blog-index-header">
-          <h1>The croc blog</h1>
+          <h1>croc docs</h1>
           <p>Release notes, experiments, and guides to sending files with croc.</p>
         </header>
         <section className="blog-post-list" aria-label="All posts">
           {blogPosts.map((post) => (
             <article className="blog-entry" key={post.slug}>
-              <div className="blog-entry-meta">
+              <a className="blog-entry-link" href={`/blog/${post.slug}`}>
+                <img
+                  src={post.thumbnailImage}
+                  alt=""
+                  width="640"
+                  height="640"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <h2>{post.title}</h2>
+                <p>{post.description}</p>
                 <time dateTime={post.publishedAt}>{post.publishedLabel}</time>
-                <span aria-hidden="true">·</span>
-                <span>{post.category}</span>
-                <span aria-hidden="true">·</span>
-                <span>{post.readingMinutes} min read</span>
-              </div>
-              <h2>
-                <a href={`/blog/${post.slug}`}>
-                  {post.title}<ArrowRight aria-hidden="true" />
-                </a>
-              </h2>
-              <p>{post.description}</p>
+              </a>
             </article>
           ))}
         </section>

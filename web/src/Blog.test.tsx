@@ -10,7 +10,7 @@ describe("Blog", () => {
     render(<Blog />);
 
     expect(
-      screen.getByRole("heading", { name: "The croc blog" }),
+      screen.getByRole("heading", { name: "croc docs", level: 1 }),
     ).toBeVisible();
     const posts = within(screen.getByRole("region", { name: "All posts" }));
     const articles = posts.getAllByRole("article");
@@ -24,6 +24,11 @@ describe("Blog", () => {
     for (const article of articles) {
       expect(within(article).getAllByRole("link")).toHaveLength(1);
       expect(article.querySelector("time")).toBeVisible();
+      const link = within(article).getByRole("link");
+      const slug = link.getAttribute("href")!.split("/").at(-1);
+      expect(link.querySelector("img")).toHaveAttribute("src", `/blog/images/square/${slug}.webp`);
+      expect(link.querySelector("img")).toHaveAttribute("width", "640");
+      expect(link.querySelector("img")).toHaveAttribute("height", "640");
     }
     expect(screen.queryByRole("navigation", {
       name: "Blog post categories",
@@ -181,8 +186,8 @@ describe("Blog", () => {
     expect(screen.getByRole("link", { name: "benchmark record" })).toHaveAttribute(
       "href", "https://github.com/schollz/croc/blob/main/src/docs/CLI_FOLDER_BENCHMARK.md",
     );
-    const article = document.querySelector(".blog-article-body");
-    expect(screen.getAllByRole("heading", { level: 2 }).map(h => h.textContent)).toEqual([
+    const article = document.querySelector<HTMLElement>(".blog-article-body")!;
+    expect(within(article).getAllByRole("heading", { level: 2 }).map(h => h.textContent)).toEqual([
       "Sending multiple files", "Sending one large file",
     ]);
     expect(screen.queryByRole("navigation", { name: "In this field note" })).not.toBeInTheDocument();

@@ -659,7 +659,7 @@ function HomeReviews() {
   );
 }
 
-export function App() {
+export function App({ embedded = false }: { embedded?: boolean } = {}) {
   const [fileHashes] = useState(() => new FileHashCache());
   const [relayPreloader] = useState(() => new RelayPreloader());
   const restoredStoredUpload = useMemo(restoreStoredUpload, []);
@@ -753,8 +753,8 @@ export function App() {
 
   const navigationLocked = sendActivity === "working" || receiveActivity === "working" || sshActive;
   const [task, navigateTask, sshInvitation] = useTaskNavigation({
-    defaultTask: "send",
-    initialTask: receiveOnly ? "receive" : restoredStoredUpload ? "store" : "send",
+    defaultTask: embedded ? "home" : "send",
+    initialTask: receiveOnly ? "receive" : embedded ? "home" : restoredStoredUpload ? "store" : "send",
     storeEnabled,
     locked: navigationLocked,
   });
@@ -1346,10 +1346,12 @@ export function App() {
   const receiveBusy = receiveActivity === "working";
   const storedShareReady =
     sendMode === "stored" && sendActivity === "done" && storedUpload !== undefined;
+  const Shell = embedded ? "div" : "main";
+  const BrandHeading = embedded ? "h2" : "h1";
 
   return (
     <>
-      <main className="site-shell">
+      <Shell className={`site-shell${embedded ? " docs-transfer-header" : ""}`}>
       <aside className="donation-banner" aria-label="Support croc">
         <div className="donation-copy">
           <Heart aria-hidden="true" />
@@ -1380,13 +1382,15 @@ export function App() {
           />
         </a>
         <div>
-          <h1>
-            {receiveTask
+          <BrandHeading className="site-title">
+            {embedded
+              ? "croc: end-to-end encrypted transfers."
+              : receiveTask
               ? "Receive files, secured end-to-end."
               : task === "ssh"
                 ? "Join a terminal, secured end-to-end."
                 : "croc: end-to-end encrypted transfers."}
-          </h1>
+          </BrandHeading>
         </div>
       </header>
 
@@ -1395,7 +1399,7 @@ export function App() {
           task={task}
           storeEnabled={storeEnabled}
           disabled={navigationLocked}
-          onSelect={navigateTask}
+          onSelect={(next) => navigateTask(embedded && task === next ? "home" : next)}
         />
       )}
 
@@ -2095,6 +2099,38 @@ export function App() {
         </div>
       </dialog>
 
+      {embedded && (
+        <nav className="docs-header-actions" aria-label="Docs navigation">
+          <a href="/blog" aria-label="croc docs home">croc docs</a>
+          {task !== "home" && (
+            <button
+              type="button"
+              disabled={navigationLocked}
+              onClick={() => navigateTask("home")}
+            >
+              <X aria-hidden="true" /> Hide controls
+            </button>
+          )}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="relay-settings"
+            onClick={() => relaySettingsDialog.current?.showModal()}
+          >
+            Relay settings
+          </button>
+          <button
+            className="docs-theme-toggle"
+            type="button"
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? "Light mode" : "Dark mode"}
+          </button>
+        </nav>
+      )}
+
+      {!embedded && <>
       <div className="home-resources">
         <CliDownload />
         <BlogTeaser />
@@ -2174,7 +2210,8 @@ export function App() {
           </ul>
         </details>
       </footer>
-      </main>
+      </>}
+      </Shell>
     </>
   );
 }

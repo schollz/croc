@@ -70,6 +70,7 @@ export type BlogPost = {
   author: string;
   keywords: string[];
   image: string;
+  thumbnailImage: string;
   socialImage: string;
   imageAlt: string;
   visual: BlogVisual;
@@ -82,7 +83,7 @@ export type BlogPost = {
 
 type DraftBlogPost = Omit<
   BlogPost,
-  "seoTitle" | "modifiedAt" | "keywords" | "image" | "socialImage" | "imageAlt" | "wordCount" | "readingMinutes" | "relatedSlugs" | "kind"
+  "seoTitle" | "modifiedAt" | "keywords" | "image" | "thumbnailImage" | "socialImage" | "imageAlt" | "wordCount" | "readingMinutes" | "relatedSlugs" | "kind"
 > & { kind?: BlogKind };
 
 const wordsPerMinute = 210;
@@ -1901,6 +1902,7 @@ export const blogPosts: BlogPost[] = drafts
       modifiedAt: seo.modifiedAt,
       keywords: [...seo.keywords],
       image: seo.image,
+      thumbnailImage: seo.thumbnailImage,
       socialImage: seo.socialImage,
       imageAlt: seo.imageAlt,
       wordCount: blogWordCount(post.blocks),
