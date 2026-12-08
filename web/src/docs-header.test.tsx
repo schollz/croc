@@ -77,11 +77,11 @@ describe("docs transfer header", () => {
     ["Receive files", "Receive", "#receive"],
   ])("opens and closes %s above the docs without leaving the page", (label, action, hash) => {
     render(<Blog />);
-    const task = screen.getByRole("button", { name: label, exact: true });
+    const task = screen.getByRole("button", { name: label });
 
     fireEvent.click(task);
     const controls = screen.getByRole("region", { name: "File transfer controls" });
-    expect(within(controls).getByRole("button", { name: action, exact: true })).toBeVisible();
+    expect(within(controls).getByRole("button", { name: action })).toBeVisible();
     expect(task).toHaveAttribute("aria-pressed", "true");
     expect(window.location.pathname).toBe("/blog");
     expect(window.location.hash).toBe(hash);
@@ -114,9 +114,9 @@ describe("docs transfer header", () => {
     render(<Blog slug="pake-step-by-step" />);
     expect(screen.queryByRole("region", { name: "File transfer controls" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Send files", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Send files" }));
     fireEvent.click(screen.getByRole("button", { name: "Receive files" }));
-    expect(screen.queryByRole("button", { name: "Send file", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send file" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Croc code or stored link")).toBeVisible();
     expect(window.location.pathname).toBe(path);
 
