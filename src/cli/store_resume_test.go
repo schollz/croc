@@ -16,6 +16,15 @@ import (
 )
 
 func TestStoredReceiveResumesAfterInterruption(t *testing.T) {
+	testStoredResume(t, false)
+}
+
+func TestStoredResumeRequiresConsentForPendingDestination(t *testing.T) {
+	testStoredResume(t, true)
+}
+
+func testStoredResume(t *testing.T, existingDestination bool) {
+	t.Helper()
 	configDir := t.TempDir()
 	t.Setenv("CROC_CONFIG_DIR", configDir)
 	t.Setenv("CROC_DO_CHECK", "0")
@@ -59,6 +68,16 @@ func TestStoredReceiveResumesAfterInterruption(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(output, names[1]))
 
 	interrupt.Store(false)
+	if existingDestination {
+		destination := filepath.Join(output, names[1])
+		require.NoError(t, os.WriteFile(destination, []byte("keep"), 0600))
+		require.EqualError(t, newApp().RunContext(t.Context(), args),
+			"destination already exists (use --overwrite): "+destination)
+		data, err := os.ReadFile(destination)
+		require.NoError(t, err)
+		require.Equal(t, "keep", string(data))
+		args = append(args, "--overwrite")
+	}
 	require.NoError(t, newApp().RunContext(t.Context(), args))
 	for _, name := range names {
 		got, err := os.ReadFile(filepath.Join(output, name))

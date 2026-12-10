@@ -145,6 +145,34 @@ func TestUploadInspectReceiveAndConsume(t *testing.T) {
 	assert.Equal(t, http.StatusGone, httpErr.StatusCode)
 }
 
+func TestStoredReceivePreservesDestinationCreatedAfterApproval(t *testing.T) {
+	client, origin := testStack(t)
+	ctx := t.Context()
+	source := filepath.Join(t.TempDir(), "payload.txt")
+	require.NoError(t, os.WriteFile(source, []byte("incoming"), 0600))
+	result, err := client.Upload(ctx, origin, []string{source}, Callbacks{})
+	require.NoError(t, err)
+	manifest, _, err := client.Inspect(ctx, result.Share)
+	require.NoError(t, err)
+
+	output := t.TempDir()
+	destination := filepath.Join(output, "payload.txt")
+	options := ReceiveOptions{Confirm: func(existing []string) error {
+		require.Empty(t, existing)
+		return os.WriteFile(destination, []byte("keep"), 0600)
+	}}
+	err = client.ReceiveWithOptions(ctx, result.Share, manifest, output, options, Callbacks{})
+	require.ErrorIs(t, err, os.ErrExist)
+	require.Equal(t, []byte("keep"), mustReadFile(t, destination))
+
+	options.Confirm = func(existing []string) error {
+		require.Equal(t, []string{"payload.txt"}, existing)
+		return nil
+	}
+	require.NoError(t, client.ReceiveWithOptions(ctx, result.Share, manifest, output, options, Callbacks{}))
+	require.Equal(t, []byte("incoming"), mustReadFile(t, destination))
+}
+
 func TestSenderRevocation(t *testing.T) {
 	client, origin := testStack(t)
 	file := filepath.Join(t.TempDir(), "secret.txt")
@@ -397,6 +425,7 @@ func TestStoredFinalRenameReplacesSymlinkWithoutFollowingIt(t *testing.T) {
 		},
 		"payload.part",
 		root,
+		true,
 		Callbacks{},
 	))
 	assert.Equal(t, []byte("keep"), mustReadFile(t, outside))

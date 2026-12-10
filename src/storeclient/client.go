@@ -116,6 +116,7 @@ type downloadSession struct {
 	root            *receivefs.Root
 	statePath       string
 	state           downloadState
+	replace         map[string]bool
 	refs            []storecrypto.ChunkRef
 	fileCount       int
 	transferred     int64
@@ -832,14 +833,8 @@ func InstalledFiles(
 		return nil
 	}
 	defer root.Close()
-	manifestBytes, err := json.Marshal(manifest)
+	state, err := loadDownloadState(root, share.ID, manifest)
 	if err != nil {
-		return nil
-	}
-	state, err := readDownloadStateRoot(root, downloadStatePath(share.ID))
-	if err != nil ||
-		state.ID != share.ID ||
-		state.ManifestHash != storecrypto.EncodedSHA256(manifestBytes) {
 		return nil
 	}
 	return state.Renamed
@@ -849,12 +844,82 @@ func downloadStatePath(id string) string {
 	return ".croc-store-" + id + ".json"
 }
 
-// Receive claims, downloads, verifies, and atomically installs all files.
+func loadDownloadState(root *receivefs.Root, id string, manifest storecrypto.Manifest) (downloadState, error) {
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return downloadState{}, err
+	}
+	state := downloadState{
+		Version:      storecrypto.Version,
+		ID:           id,
+		ManifestHash: storecrypto.EncodedSHA256(manifestBytes),
+	}
+	if existing, readErr := readDownloadStateRoot(root, downloadStatePath(id)); readErr == nil &&
+		existing.ID == state.ID &&
+		existing.ManifestHash == state.ManifestHash {
+		state = existing
+	}
+	return state, nil
+}
+
+// ReceiveOptions controls replacement of pending download destinations.
+type ReceiveOptions struct {
+	Overwrite bool
+	// Confirm runs before claiming the transfer. Returning nil approves every
+	// listed replacement. With Overwrite set, no individual approvals are needed.
+	Confirm func(existing []string) error
+}
+
+func (o ReceiveOptions) approveDestinations(root *receivefs.Root, manifest storecrypto.Manifest, state downloadState) (map[string]bool, error) {
+	replace := make(map[string]bool)
+	var existing []string
+	for _, file := range manifest.Files {
+		if state.Renamed[file.Name] {
+			continue
+		}
+		if o.Overwrite {
+			replace[file.Name] = true
+			continue
+		}
+		_, err := root.Lstat(file.Name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if o.Confirm == nil {
+			return nil, fmt.Errorf("%s: %w", file.Name, os.ErrExist)
+		}
+		existing = append(existing, file.Name)
+		replace[file.Name] = true
+	}
+	if o.Confirm != nil {
+		if err := o.Confirm(existing); err != nil {
+			return nil, err
+		}
+	}
+	return replace, nil
+}
+
+// Receive resumes installed files and publishes pending files without replacement.
 func (c *Client) Receive(
 	ctx context.Context,
 	share storecrypto.Share,
 	manifest storecrypto.Manifest,
 	outputDirectory string,
+	callbacks Callbacks,
+) error {
+	return c.ReceiveWithOptions(ctx, share, manifest, outputDirectory, ReceiveOptions{}, callbacks)
+}
+
+// ReceiveWithOptions claims the transfer after approving its pending destinations.
+func (c *Client) ReceiveWithOptions(
+	ctx context.Context,
+	share storecrypto.Share,
+	manifest storecrypto.Manifest,
+	outputDirectory string,
+	options ReceiveOptions,
 	callbacks Callbacks,
 ) error {
 	if _, err := share.BrowserURL(); err != nil {
@@ -868,6 +933,7 @@ func (c *Client) Receive(
 		share,
 		manifest,
 		outputDirectory,
+		options,
 		callbacks,
 	)
 	if err != nil {
@@ -907,6 +973,7 @@ func (c *Client) startDownload(
 	share storecrypto.Share,
 	manifest storecrypto.Manifest,
 	outputDirectory string,
+	options ReceiveOptions,
 	callbacks Callbacks,
 ) (*downloadSession, error) {
 	if outputDirectory == "" {
@@ -930,21 +997,17 @@ func (c *Client) startDownload(
 		}
 	}()
 	statePath := downloadStatePath(share.ID)
-	manifestBytes, err := json.Marshal(manifest)
+	state, err := loadDownloadState(root, share.ID, manifest)
 	if err != nil {
 		return nil, err
 	}
-	state := downloadState{
-		Version:      storecrypto.Version,
-		ID:           share.ID,
-		ManifestHash: storecrypto.EncodedSHA256(manifestBytes),
-		Completed:    make(map[int64]bool),
-		Renamed:      make(map[string]bool),
+	if state.Renamed == nil {
+		state.Renamed = make(map[string]bool)
+		state.Completed = make(map[int64]bool)
 	}
-	if existing, readErr := readDownloadStateRoot(root, statePath); readErr == nil &&
-		existing.ID == state.ID &&
-		existing.ManifestHash == state.ManifestHash {
-		state = existing
+	replace, err := options.approveDestinations(root, manifest, state)
+	if err != nil {
+		return nil, err
 	}
 	if state.ClaimToken == "" {
 		token, claimErr := c.claim(ctx, share)
@@ -962,6 +1025,7 @@ func (c *Client) startDownload(
 		root:      root,
 		statePath: statePath,
 		state:     state,
+		replace:   replace,
 		refs:      storecrypto.ChunkRefs(manifest),
 		fileCount: len(manifest.Files),
 		total:     manifestSize(manifest),
@@ -1012,6 +1076,7 @@ func (c *Client) receiveFile(
 		file,
 		partPath,
 		session.root,
+		session.replace[file.Name],
 		session.callbacks,
 	); err != nil {
 		return err
@@ -1129,6 +1194,7 @@ func installVerifiedFile(
 	file storecrypto.ManifestFile,
 	partPath string,
 	root *receivefs.Root,
+	replace bool,
 	callbacks Callbacks,
 ) error {
 	status(callbacks, "Verifying "+file.Name)
@@ -1165,7 +1231,10 @@ func installVerifiedFile(
 	if err = root.Chtimes(partPath, time.Now(), file.Modified); err != nil {
 		return err
 	}
-	return root.Rename(partPath, file.Name)
+	if replace {
+		return root.Rename(partPath, file.Name)
+	}
+	return root.PublishNew(partPath, file.Name)
 }
 
 func expiredClaim(err error) bool {

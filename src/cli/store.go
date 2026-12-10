@@ -377,25 +377,38 @@ func receiveStored(c *cli.Context, value string) error {
 	if output == "" {
 		output = "."
 	}
-	// Files installed by an interrupted attempt are skipped by Receive, so
-	// they do not need permission to be replaced.
-	installed := storeclient.InstalledFiles(share, manifest, output)
-	for _, file := range manifest.Files {
-		if installed[file.Name] {
-			continue
+	options := storeclient.ReceiveOptions{
+		Overwrite: c.Bool("overwrite"),
+		Confirm: func(existing []string) error {
+			return confirmStoredReceive(c, output, existing, colorEnabled)
+		},
+	}
+	err = client.ReceiveWithOptions(
+		c.Context,
+		share,
+		manifest,
+		output,
+		options,
+		storedCallbacks(c.Bool("quiet"), "Downloading"),
+	)
+	if !c.Bool("quiet") {
+		fmt.Fprintln(os.Stderr)
+	}
+	return err
+}
+
+func confirmStoredReceive(c *cli.Context, output string, existing []string, colorEnabled bool) error {
+	for _, name := range existing {
+		destination := filepath.Join(output, name)
+		if c.Bool("yes") {
+			return fmt.Errorf("destination already exists (use --overwrite): %s", destination)
 		}
-		destination := filepath.Join(output, file.Name)
-		if _, statErr := os.Stat(destination); statErr == nil && !c.Bool("overwrite") {
-			if c.Bool("yes") {
-				return fmt.Errorf("destination already exists (use --overwrite): %s", destination)
-			}
-			choice, inputErr := utils.GetInputContext(c.Context, fmt.Sprintf(
-				"Replace %s? (y/N) ",
-				termui.Filename(destination, colorEnabled),
-			))
-			if inputErr != nil || !strings.EqualFold(strings.TrimSpace(choice), "y") {
-				return errors.New("stored transfer refused")
-			}
+		choice, inputErr := utils.GetInputContext(c.Context, fmt.Sprintf(
+			"Replace %s? (y/N) ",
+			termui.Filename(destination, colorEnabled),
+		))
+		if inputErr != nil || !strings.EqualFold(strings.TrimSpace(choice), "y") {
+			return errors.New("stored transfer refused")
 		}
 	}
 	if !c.Bool("yes") {
@@ -408,17 +421,7 @@ func receiveStored(c *cli.Context, value string) error {
 			return errors.New("stored transfer refused")
 		}
 	}
-	err = client.Receive(
-		c.Context,
-		share,
-		manifest,
-		output,
-		storedCallbacks(c.Bool("quiet"), "Downloading"),
-	)
-	if !c.Bool("quiet") {
-		fmt.Fprintln(os.Stderr)
-	}
-	return err
+	return nil
 }
 
 func revokeStored(c *cli.Context, transferID string) error {
