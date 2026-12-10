@@ -817,6 +817,38 @@ func (c *Client) Inspect(ctx context.Context, share storecrypto.Share) (storecry
 	return manifest, expires, nil
 }
 
+// InstalledFiles returns the names of the files that an interrupted download of
+// this transfer already installed in outputDirectory. Receive skips them.
+func InstalledFiles(
+	share storecrypto.Share,
+	manifest storecrypto.Manifest,
+	outputDirectory string,
+) map[string]bool {
+	if outputDirectory == "" {
+		outputDirectory = "."
+	}
+	root, err := receivefs.OpenRoot(outputDirectory)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return nil
+	}
+	state, err := readDownloadStateRoot(root, downloadStatePath(share.ID))
+	if err != nil ||
+		state.ID != share.ID ||
+		state.ManifestHash != storecrypto.EncodedSHA256(manifestBytes) {
+		return nil
+	}
+	return state.Renamed
+}
+
+func downloadStatePath(id string) string {
+	return ".croc-store-" + id + ".json"
+}
+
 // Receive claims, downloads, verifies, and atomically installs all files.
 func (c *Client) Receive(
 	ctx context.Context,
@@ -897,7 +929,7 @@ func (c *Client) startDownload(
 			root.Close()
 		}
 	}()
-	statePath := ".croc-store-" + share.ID + ".json"
+	statePath := downloadStatePath(share.ID)
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err

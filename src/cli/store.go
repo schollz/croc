@@ -377,7 +377,13 @@ func receiveStored(c *cli.Context, value string) error {
 	if output == "" {
 		output = "."
 	}
+	// Files installed by an interrupted attempt are skipped by Receive, so
+	// they do not need permission to be replaced.
+	installed := storeclient.InstalledFiles(share, manifest, output)
 	for _, file := range manifest.Files {
+		if installed[file.Name] {
+			continue
+		}
 		destination := filepath.Join(output, file.Name)
 		if _, statErr := os.Stat(destination); statErr == nil && !c.Bool("overwrite") {
 			if c.Bool("yes") {
