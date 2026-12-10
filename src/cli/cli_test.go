@@ -1516,3 +1516,145 @@ func TestApplyRememberedSendOptionsThrottleUpload(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyRememberedSendOptionsNoMultiplexing(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		args       []string
+		remembered croc.Options
+		want       bool
+	}{
+		{"inherits remembered no-multi", []string{"croc", "send"}, croc.Options{NoMultiplexing: true}, true},
+		{"explicit false overrides remembered true", []string{"croc", "send", "--no-multi=false"}, croc.Options{NoMultiplexing: true}, false},
+		{"explicit true overrides remembered false", []string{"croc", "send", "--no-multi"}, croc.Options{}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{NoMultiplexing: ctx.Bool("no-multi")}
+					applyRememberedSendOptions(ctx, &options, test.remembered)
+					if options.NoMultiplexing != test.want {
+						t.Errorf("NoMultiplexing=%v, want %v", options.NoMultiplexing, test.want)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}
+
+func TestApplyRememberedSendOptionsRemainingOptions(t *testing.T) {
+	remembered := croc.Options{
+		NoPrompt:          true,
+		Stdout:            true,
+		IgnoreStdin:       true,
+		ShowQrCode:        true,
+		ExtendedClipboard: true,
+		NoUpdateCheck:     true,
+		MulticastAddress:  "239.1.2.3",
+		Exclude:           []string{"node_modules"},
+		ExcludeFile:       []string{"a/b.txt"},
+		RelayPorts:        []string{"9100", "9101"},
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		want croc.Options
+	}{
+		{"inherits remembered", []string{"croc", "send"}, remembered},
+		{
+			"explicit values override",
+			[]string{"croc", "--yes=false", "--stdout=false", "--ignore-stdin=false", "--extended-clipboard=false", "--no-update-check=false", "--multicast", "239.9.9.9", "send", "--qrcode=false", "--exclude", "x", "--exclude-file", "y", "--port", "9200"},
+			croc.Options{MulticastAddress: "239.9.9.9", Exclude: []string{"x"}, ExcludeFile: []string{"y"}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			for _, command := range app.Commands {
+				if command.Name != "send" {
+					continue
+				}
+				command.Action = func(ctx *cli.Context) error {
+					options := croc.Options{
+						NoPrompt:          ctx.Bool("yes"),
+						Stdout:            ctx.Bool("stdout"),
+						IgnoreStdin:       ctx.Bool("ignore-stdin"),
+						ShowQrCode:        ctx.Bool("qrcode"),
+						ExtendedClipboard: ctx.Bool("extended-clipboard"),
+						NoUpdateCheck:     ctx.Bool("no-update-check"),
+						MulticastAddress:  ctx.String("multicast"),
+					}
+					if ctx.IsSet("exclude") {
+						options.Exclude = []string{ctx.String("exclude")}
+					}
+					if ctx.IsSet("exclude-file") {
+						options.ExcludeFile = []string{ctx.String("exclude-file")}
+					}
+					applyRememberedSendOptions(ctx, &options, remembered)
+					if options.NoPrompt != test.want.NoPrompt || options.Stdout != test.want.Stdout ||
+						options.IgnoreStdin != test.want.IgnoreStdin || options.ShowQrCode != test.want.ShowQrCode ||
+						options.ExtendedClipboard != test.want.ExtendedClipboard || options.NoUpdateCheck != test.want.NoUpdateCheck ||
+						options.MulticastAddress != test.want.MulticastAddress ||
+						strings.Join(options.Exclude, ",") != strings.Join(test.want.Exclude, ",") ||
+						strings.Join(options.ExcludeFile, ",") != strings.Join(test.want.ExcludeFile, ",") {
+						t.Errorf("got %+v, want %+v", options, test.want)
+					}
+					wantPorts := "9100,9101"
+					if ctx.IsSet("port") {
+						wantPorts = ""
+					}
+					if got := strings.Join(options.RelayPorts, ","); got != wantPorts {
+						t.Errorf("RelayPorts=%q, want %q", got, wantPorts)
+					}
+					return nil
+				}
+				if err := app.Run(test.args); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			t.Fatal("send command not found")
+		})
+	}
+}
+
+func TestApplyRememberedReceiveOptionsClipboardAndUpdateCheck(t *testing.T) {
+	remembered := croc.Options{DisableClipboard: true, ExtendedClipboard: true, NoUpdateCheck: true, MulticastAddress: "239.1.2.3"}
+	for _, test := range []struct {
+		name string
+		args []string
+		want croc.Options
+	}{
+		{"inherits remembered", []string{"croc"}, remembered},
+		{"explicit false overrides", []string{"croc", "--disable-clipboard=false", "--extended-clipboard=false", "--no-update-check=false", "--multicast", "239.9.9.9"}, croc.Options{MulticastAddress: "239.9.9.9"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := newApp()
+			app.Action = func(ctx *cli.Context) error {
+				options := croc.Options{
+					DisableClipboard:  ctx.Bool("disable-clipboard"),
+					ExtendedClipboard: ctx.Bool("extended-clipboard"),
+					NoUpdateCheck:     ctx.Bool("no-update-check"),
+					MulticastAddress:  ctx.String("multicast"),
+				}
+				applyRememberedReceiveOptions(ctx, &options, remembered)
+				if !reflect.DeepEqual(options, test.want) {
+					t.Errorf("got %+v, want %+v", options, test.want)
+				}
+				return nil
+			}
+			if err := app.Run(test.args); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
