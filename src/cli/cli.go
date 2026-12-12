@@ -590,25 +590,64 @@ func shouldExitForUnixSendCode(goos string, codeFlagSet, classicInsecureMode boo
 	return goos != "windows" && codeFlagSet && !classicInsecureMode && envSecret == ""
 }
 
-func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
-	// Update anything that isn't explicitly set.
-	if !c.IsSet("no-local") {
-		options.DisableLocal = remembered.DisableLocal
+// rememberedBoolFlag ties a boolean CLI flag to the Options field that
+// --remember saves for it.
+type rememberedBoolFlag struct {
+	flag  string
+	field func(*croc.Options) *bool
+}
+
+var rememberedSendBoolFlags = []rememberedBoolFlag{
+	{"no-local", func(o *croc.Options) *bool { return &o.DisableLocal }},
+	{"no-multi", func(o *croc.Options) *bool { return &o.NoMultiplexing }},
+	{"overwrite", func(o *croc.Options) *bool { return &o.Overwrite }},
+	{"rename", func(o *croc.Options) *bool { return &o.Rename }},
+	{"local", func(o *croc.Options) *bool { return &o.OnlyLocal }},
+	{"no-compress", func(o *croc.Options) *bool { return &o.NoCompress }},
+	{"zip", func(o *croc.Options) *bool { return &o.ZipFolder }},
+	{"git", func(o *croc.Options) *bool { return &o.GitIgnore }},
+	{"disable-clipboard", func(o *croc.Options) *bool { return &o.DisableClipboard }},
+	{"extended-clipboard", func(o *croc.Options) *bool { return &o.ExtendedClipboard }},
+	{"no-update-check", func(o *croc.Options) *bool { return &o.NoUpdateCheck }},
+	{"ask", func(o *croc.Options) *bool { return &o.Ask }},
+	{"confirm", func(o *croc.Options) *bool { return &o.Confirm }},
+	{"quiet", func(o *croc.Options) *bool { return &o.Quiet }},
+	{"yes", func(o *croc.Options) *bool { return &o.NoPrompt }},
+	{"stdout", func(o *croc.Options) *bool { return &o.Stdout }},
+	{"ignore-stdin", func(o *croc.Options) *bool { return &o.IgnoreStdin }},
+	{"qrcode", func(o *croc.Options) *bool { return &o.ShowQrCode }},
+}
+
+var rememberedReceiveBoolFlags = []rememberedBoolFlag{
+	{"yes", func(o *croc.Options) *bool { return &o.NoPrompt }},
+	{"overwrite", func(o *croc.Options) *bool { return &o.Overwrite }},
+	{"rename", func(o *croc.Options) *bool { return &o.Rename }},
+	{"local", func(o *croc.Options) *bool { return &o.OnlyLocal }},
+	{"stdout", func(o *croc.Options) *bool { return &o.Stdout }},
+	{"ask", func(o *croc.Options) *bool { return &o.Ask }},
+	{"confirm", func(o *croc.Options) *bool { return &o.Confirm }},
+	{"quiet", func(o *croc.Options) *bool { return &o.Quiet }},
+	{"disable-clipboard", func(o *croc.Options) *bool { return &o.DisableClipboard }},
+	{"extended-clipboard", func(o *croc.Options) *bool { return &o.ExtendedClipboard }},
+	{"no-update-check", func(o *croc.Options) *bool { return &o.NoUpdateCheck }},
+}
+
+// applyRememberedBoolFlags restores every remembered boolean the user did not
+// set on this command line, so an explicit --flag=false still wins.
+func applyRememberedBoolFlags(c *cli.Context, options *croc.Options, remembered croc.Options, flags []rememberedBoolFlag) {
+	for _, f := range flags {
+		if !c.IsSet(f.flag) {
+			*f.field(options) = *f.field(&remembered)
+		}
 	}
-	if !c.IsSet("ports") && len(remembered.RelayPorts) > 0 {
-		options.RelayPorts = remembered.RelayPorts
-	}
-	if !c.IsSet("code") {
-		options.SharedSecret = remembered.SharedSecret
-	}
+}
+
+// applyRememberedStringOptions restores the remembered string settings shared
+// by send and receive. Empty remembered values (configs written before the
+// option existed) never clobber the defaults.
+func applyRememberedStringOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
 	if !c.IsSet("pass") && remembered.RelayPassword != "" {
 		options.RelayPassword = remembered.RelayPassword
-	}
-	if !c.IsSet("overwrite") {
-		options.Overwrite = remembered.Overwrite
-	}
-	if !c.IsSet("rename") {
-		options.Rename = remembered.Rename
 	}
 	if !c.IsSet("pake") && remembered.PAKE != "" {
 		options.PAKE = remembered.PAKE
@@ -616,38 +655,8 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("curve") && remembered.Curve != "" {
 		options.Curve = remembered.Curve
 	}
-	if !c.IsSet("local") {
-		options.OnlyLocal = remembered.OnlyLocal
-	}
-	if !c.IsSet("hash") {
-		options.HashAlgorithm = remembered.HashAlgorithm
-	}
-	if !c.IsSet("no-compress") {
-		options.NoCompress = remembered.NoCompress
-	}
-	if !c.IsSet("zip") {
-		options.ZipFolder = remembered.ZipFolder
-	}
-	if !c.IsSet("git") {
-		options.GitIgnore = remembered.GitIgnore
-	}
-	if !c.IsSet("disable-clipboard") {
-		options.DisableClipboard = remembered.DisableClipboard
-	}
-	if !c.IsSet("throttleUpload") {
-		options.ThrottleUpload = remembered.ThrottleUpload
-	}
-	if !c.IsSet("transport") && remembered.Transport != "" {
-		options.Transport = remembered.Transport
-	}
-	if !c.IsSet("ask") {
-		options.Ask = remembered.Ask
-	}
-	if !c.IsSet("confirm") {
-		options.Confirm = remembered.Confirm
-	}
-	if !c.IsSet("quiet") {
-		options.Quiet = remembered.Quiet
+	if !c.IsSet("multicast") && remembered.MulticastAddress != "" {
+		options.MulticastAddress = remembered.MulticastAddress
 	}
 	if !c.IsSet("relay") && strings.HasPrefix(remembered.RelayAddress, "non-default:") {
 		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress, "non-default:")
@@ -656,6 +665,34 @@ func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembere
 	if !c.IsSet("relay6") && strings.HasPrefix(remembered.RelayAddress6, "non-default:") {
 		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress6, "non-default:")
 		options.RelayAddress6 = strings.TrimSpace(rememberedAddr)
+	}
+}
+
+func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
+	// Update anything that isn't explicitly set.
+	applyRememberedBoolFlags(c, options, remembered, rememberedSendBoolFlags)
+	applyRememberedStringOptions(c, options, remembered)
+	// The relay ports are derived from --port and --transfers.
+	if !c.IsSet("port") && !c.IsSet("transfers") && len(remembered.RelayPorts) > 0 {
+		options.RelayPorts = remembered.RelayPorts
+	}
+	if !c.IsSet("code") {
+		options.SharedSecret = remembered.SharedSecret
+	}
+	if !c.IsSet("hash") {
+		options.HashAlgorithm = remembered.HashAlgorithm
+	}
+	if !c.IsSet("throttleUpload") {
+		options.ThrottleUpload = remembered.ThrottleUpload
+	}
+	if !c.IsSet("exclude") {
+		options.Exclude = remembered.Exclude
+	}
+	if !c.IsSet("exclude-file") {
+		options.ExcludeFile = remembered.ExcludeFile
+	}
+	if !c.IsSet("transport") && remembered.Transport != "" {
+		options.Transport = remembered.Transport
 	}
 }
 
@@ -841,7 +878,7 @@ func send(c *cli.Context) (err error) {
 
 	var fnames []string
 	stdinIsPipe := false
-	if !c.Bool("ignore-stdin") && os.Stdin != nil {
+	if !crocOptions.IgnoreStdin && os.Stdin != nil {
 		stat, statErr := os.Stdin.Stat()
 		stdinIsPipe = statErr == nil && stat != nil && (stat.Mode()&os.ModeCharDevice) == 0
 	}
@@ -1103,49 +1140,10 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 
 func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
 	// update anything that isn't explicitly Globally set
-	if !c.IsSet("yes") {
-		options.NoPrompt = remembered.NoPrompt
-	}
+	applyRememberedBoolFlags(c, options, remembered, rememberedReceiveBoolFlags)
+	applyRememberedStringOptions(c, options, remembered)
 	if options.SharedSecret == "" {
 		options.SharedSecret = remembered.SharedSecret
-	}
-	if !c.IsSet("pass") && remembered.RelayPassword != "" {
-		options.RelayPassword = remembered.RelayPassword
-	}
-	if !c.IsSet("overwrite") {
-		options.Overwrite = remembered.Overwrite
-	}
-	if !c.IsSet("rename") {
-		options.Rename = remembered.Rename
-	}
-	if !c.IsSet("pake") && remembered.PAKE != "" {
-		options.PAKE = remembered.PAKE
-	}
-	if !c.IsSet("curve") && remembered.Curve != "" {
-		options.Curve = remembered.Curve
-	}
-	if !c.IsSet("local") {
-		options.OnlyLocal = remembered.OnlyLocal
-	}
-	if !c.IsSet("relay") && strings.HasPrefix(remembered.RelayAddress, "non-default:") {
-		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress, "non-default:")
-		options.RelayAddress = strings.TrimSpace(rememberedAddr)
-	}
-	if !c.IsSet("relay6") && strings.HasPrefix(remembered.RelayAddress6, "non-default:") {
-		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress6, "non-default:")
-		options.RelayAddress6 = strings.TrimSpace(rememberedAddr)
-	}
-	if !c.IsSet("stdout") {
-		options.Stdout = remembered.Stdout
-	}
-	if !c.IsSet("ask") {
-		options.Ask = remembered.Ask
-	}
-	if !c.IsSet("confirm") {
-		options.Confirm = remembered.Confirm
-	}
-	if !c.IsSet("quiet") {
-		options.Quiet = remembered.Quiet
 	}
 }
 
