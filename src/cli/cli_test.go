@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -629,22 +630,21 @@ func TestTransportRejectsInvalidValuesAndIncompatibleCLIOptions(t *testing.T) {
 	}
 }
 
-func TestSendHashDefaultsToXXHash(t *testing.T) {
-	app := newApp()
-	var algorithm string
-	for _, command := range app.Commands {
-		if command.Name == "send" {
-			command.Action = func(ctx *cli.Context) error {
-				algorithm = ctx.String("hash")
-				return nil
-			}
-		}
-	}
-	if err := app.Run([]string{"croc", "send"}); err != nil {
-		t.Fatal(err)
-	}
-	if algorithm != "xxhash" {
-		t.Fatalf("default hash = %q", algorithm)
+func TestSendHashWithRememberedOptions(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		saved *croc.Options
+		want  string
+	}{
+		{"default", nil, "xxhash"},
+		{"older config without hash", &croc.Options{}, "xxhash"},
+		{"saved hash", &croc.Options{HashAlgorithm: "imohash"}, "imohash"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options, err := loadTestSendOptions(t, tt.saved, "send")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, options.HashAlgorithm)
+		})
 	}
 }
 
@@ -1517,117 +1517,108 @@ func TestApplyRememberedSendOptionsThrottleUpload(t *testing.T) {
 	}
 }
 
-func TestApplyRememberedSendOptionsNoMultiplexing(t *testing.T) {
+// Run the same option loading path as a live send against an isolated send.json.
+func loadTestSendOptions(t *testing.T, remembered *croc.Options, args ...string) (croc.Options, error) {
+	t.Helper()
+	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	if remembered != nil {
+		data, err := json.Marshal(remembered)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(getSendConfigFile(false), data, 0o600))
+	}
+	app := newApp()
+	var options croc.Options
+	app.Command("send").Action = func(ctx *cli.Context) (err error) {
+		options, err = loadSendOptions(ctx, croc.TransportAuto)
+		return err
+	}
+	err := app.Run(append([]string{"croc"}, args...))
+	return options, err
+}
+
+func TestRememberedSendPorts(t *testing.T) {
+	saved := &croc.Options{RelayPorts: []string{"19100", "19101"}}
+	defaults := []string{"9009", "9010", "9011", "9012", "9013"}
 	for _, test := range []struct {
-		name       string
-		args       []string
-		remembered croc.Options
-		want       bool
+		name  string
+		saved *croc.Options
+		args  []string
+		want  []string
 	}{
-		{"inherits remembered no-multi", []string{"croc", "send"}, croc.Options{NoMultiplexing: true}, true},
-		{"explicit false overrides remembered true", []string{"croc", "send", "--no-multi=false"}, croc.Options{NoMultiplexing: true}, false},
-		{"explicit true overrides remembered false", []string{"croc", "send", "--no-multi"}, croc.Options{}, true},
+		{"defaults", nil, []string{"send"}, defaults},
+		{"older config without ports", &croc.Options{}, []string{"send"}, defaults},
+		{"inherit both", saved, []string{"send"}, saved.RelayPorts},
+		{"override base", saved, []string{"send", "--port=19200"}, []string{"19200", "19201"}},
+		{"override count", saved, []string{"send", "--transfers=2"}, []string{"19100", "19101", "19102"}},
+		{"override both", saved, []string{"send", "--port=65533", "--transfers=2"}, []string{"65533", "65534", "65535"}},
+		{"explicit zeros use defaults", saved, []string{"send", "--port=0", "--transfers=0"}, defaults},
+		{"replace saved settings", saved, []string{"--remember", "send"}, defaults},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			app := newApp()
-			for _, command := range app.Commands {
-				if command.Name != "send" {
-					continue
-				}
-				command.Action = func(ctx *cli.Context) error {
-					options := croc.Options{NoMultiplexing: ctx.Bool("no-multi")}
-					applyRememberedSendOptions(ctx, &options, test.remembered)
-					if options.NoMultiplexing != test.want {
-						t.Errorf("NoMultiplexing=%v, want %v", options.NoMultiplexing, test.want)
-					}
-					return nil
-				}
-				if err := app.Run(test.args); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			t.Fatal("send command not found")
+			options, err := loadTestSendOptions(t, test.saved, test.args...)
+			require.NoError(t, err)
+			require.Equal(t, test.want, options.RelayPorts)
 		})
 	}
 }
 
-func TestApplyRememberedSendOptionsRemainingOptions(t *testing.T) {
-	remembered := croc.Options{
-		NoPrompt:          true,
-		Stdout:            true,
-		IgnoreStdin:       true,
-		ShowQrCode:        true,
-		ExtendedClipboard: true,
-		NoUpdateCheck:     true,
-		MulticastAddress:  "239.1.2.3",
-		Exclude:           []string{"node_modules"},
-		ExcludeFile:       []string{"a/b.txt"},
-		RelayPorts:        []string{"9100", "9101"},
+func TestInvalidSendPorts(t *testing.T) {
+	for _, args := range [][]string{
+		{"send", "--transfers=-2"}, {"send", "--port=-1"},
+		{"send", "--port=65535", "--transfers=1"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			_, err := loadTestSendOptions(t, nil, args...)
+			require.ErrorContains(t, err, "must fit within ports")
+		})
+	}
+	_, err := loadTestSendOptions(t, &croc.Options{RelayPorts: []string{"bad"}}, "send")
+	require.ErrorContains(t, err, "invalid remembered base port")
+}
+
+func TestRememberedSendOptions(t *testing.T) {
+	t.Setenv("CROC_NO_UPDATE_CHECK", "")
+	saved := &croc.Options{
+		NoMultiplexing: true, NoPrompt: true, Stdout: true, IgnoreStdin: true,
+		ShowQrCode: true, ExtendedClipboard: true, NoUpdateCheck: true,
+		MulticastAddress: "239.1.2.3", Exclude: []string{"node_modules"}, ExcludeFile: []string{"a/b.txt"},
 	}
 	for _, test := range []struct {
 		name string
 		args []string
 		want croc.Options
 	}{
-		{"inherits remembered", []string{"croc", "send"}, remembered},
-		{
-			"explicit values override",
-			[]string{"croc", "--yes=false", "--stdout=false", "--ignore-stdin=false", "--extended-clipboard=false", "--no-update-check=false", "--multicast", "239.9.9.9", "send", "--qrcode=false", "--exclude", "x", "--exclude-file", "y", "--port", "9200"},
-			croc.Options{MulticastAddress: "239.9.9.9", Exclude: []string{"x"}, ExcludeFile: []string{"y"}},
-		},
+		{"inherit", []string{"send"}, *saved},
+		{"override", []string{
+			"--yes=false", "--stdout=false", "--ignore-stdin=false", "--extended-clipboard=false",
+			"--no-update-check=false", "--multicast", "239.9.9.9", "send", "--no-multi=false",
+			"--qrcode=false", "--exclude", " X, Y ", "--exclude-file", "./a.txt,b.txt",
+		}, croc.Options{MulticastAddress: "239.9.9.9", Exclude: []string{"x", "y"}, ExcludeFile: []string{"a.txt", "b.txt"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			app := newApp()
-			for _, command := range app.Commands {
-				if command.Name != "send" {
-					continue
-				}
-				command.Action = func(ctx *cli.Context) error {
-					options := croc.Options{
-						NoPrompt:          ctx.Bool("yes"),
-						Stdout:            ctx.Bool("stdout"),
-						IgnoreStdin:       ctx.Bool("ignore-stdin"),
-						ShowQrCode:        ctx.Bool("qrcode"),
-						ExtendedClipboard: ctx.Bool("extended-clipboard"),
-						NoUpdateCheck:     ctx.Bool("no-update-check"),
-						MulticastAddress:  ctx.String("multicast"),
-					}
-					if ctx.IsSet("exclude") {
-						options.Exclude = []string{ctx.String("exclude")}
-					}
-					if ctx.IsSet("exclude-file") {
-						options.ExcludeFile = []string{ctx.String("exclude-file")}
-					}
-					applyRememberedSendOptions(ctx, &options, remembered)
-					if options.NoPrompt != test.want.NoPrompt || options.Stdout != test.want.Stdout ||
-						options.IgnoreStdin != test.want.IgnoreStdin || options.ShowQrCode != test.want.ShowQrCode ||
-						options.ExtendedClipboard != test.want.ExtendedClipboard || options.NoUpdateCheck != test.want.NoUpdateCheck ||
-						options.MulticastAddress != test.want.MulticastAddress ||
-						strings.Join(options.Exclude, ",") != strings.Join(test.want.Exclude, ",") ||
-						strings.Join(options.ExcludeFile, ",") != strings.Join(test.want.ExcludeFile, ",") {
-						t.Errorf("got %+v, want %+v", options, test.want)
-					}
-					wantPorts := "9100,9101"
-					if ctx.IsSet("port") {
-						wantPorts = ""
-					}
-					if got := strings.Join(options.RelayPorts, ","); got != wantPorts {
-						t.Errorf("RelayPorts=%q, want %q", got, wantPorts)
-					}
-					return nil
-				}
-				if err := app.Run(test.args); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			t.Fatal("send command not found")
+			got, err := loadTestSendOptions(t, saved, test.args...)
+			require.NoError(t, err)
+			require.Equal(t, test.want.NoMultiplexing, got.NoMultiplexing)
+			require.Equal(t, test.want.NoPrompt, got.NoPrompt)
+			require.Equal(t, test.want.Stdout, got.Stdout)
+			require.Equal(t, test.want.IgnoreStdin, got.IgnoreStdin)
+			require.Equal(t, test.want.ShowQrCode, got.ShowQrCode)
+			require.Equal(t, test.want.ExtendedClipboard, got.ExtendedClipboard)
+			require.Equal(t, test.want.NoUpdateCheck, got.NoUpdateCheck)
+			require.Equal(t, test.want.MulticastAddress, got.MulticastAddress)
+			require.Equal(t, test.want.Exclude, got.Exclude)
+			require.Equal(t, test.want.ExcludeFile, got.ExcludeFile)
 		})
 	}
+	t.Run("explicit no-multi overrides saved false", func(t *testing.T) {
+		options, err := loadTestSendOptions(t, &croc.Options{}, "send", "--no-multi")
+		require.NoError(t, err)
+		require.True(t, options.NoMultiplexing)
+	})
 }
 
 func TestApplyRememberedReceiveOptionsClipboardAndUpdateCheck(t *testing.T) {
+	t.Setenv("CROC_NO_UPDATE_CHECK", "")
 	remembered := croc.Options{DisableClipboard: true, ExtendedClipboard: true, NoUpdateCheck: true, MulticastAddress: "239.1.2.3"}
 	for _, test := range []struct {
 		name string

@@ -119,7 +119,7 @@ type Options struct {
 	Confirm           bool
 	SendingText       bool
 	NoCompress        bool
-	IP                string
+	IP                string `json:"-"` // Sender address for this receive only.
 	Overwrite         bool
 	Rename            bool
 	Curve             string

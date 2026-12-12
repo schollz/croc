@@ -1,5 +1,10 @@
 # Repository instructions
 
+## Go checks
+
+Always run `go fix ./...` from the repository root and review any edits it makes.
+Verify a second run produces no further changes, then run `go test ./...`.
+
 ## Version control with Git
 
 Use Git for all version-control operations.

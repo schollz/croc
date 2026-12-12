@@ -89,6 +89,11 @@ func writeDonationMessage(output io.Writer, colorEnabled bool) {
 	fmt.Fprintln(output, border)
 }
 
+const (
+	defaultSendPort      = 9009
+	defaultSendTransfers = 4
+)
+
 func newApp() *cli.App {
 	app := cli.NewApp()
 	app.Name = "croc"
@@ -146,8 +151,8 @@ func newApp() *cli.App {
 				&cli.BoolFlag{Name: "no-local", Usage: "disable local relay when sending"},
 				&cli.BoolFlag{Name: "no-multi", Usage: "disable multiplexing"},
 				&cli.BoolFlag{Name: "git", Usage: "enable .gitignore respect / don't send ignored files"},
-				&cli.IntFlag{Name: "port", Value: 9009, Usage: "base port for the relay"},
-				&cli.IntFlag{Name: "transfers", Value: 4, Usage: "number of ports to use for transfers"},
+				&cli.IntFlag{Name: "port", Value: defaultSendPort, Usage: "base port for the relay"},
+				&cli.IntFlag{Name: "transfers", Value: defaultSendTransfers, Usage: "number of ports to use for transfers"},
 				&cli.BoolFlag{Name: "qrcode", Aliases: []string{"qr"}, Usage: "show the web receive URL as a qrcode"},
 				&cli.StringFlag{Name: "exclude", Value: "", Usage: "exclude files if they contain any of the comma separated strings"},
 				&cli.StringFlag{Name: "exclude-file", Value: "", Usage: "exclude files matching any of the comma separated relative paths exactly"},
@@ -597,55 +602,42 @@ type rememberedBoolFlag struct {
 	field func(*croc.Options) *bool
 }
 
-var rememberedSendBoolFlags = []rememberedBoolFlag{
-	{"no-local", func(o *croc.Options) *bool { return &o.DisableLocal }},
-	{"no-multi", func(o *croc.Options) *bool { return &o.NoMultiplexing }},
+var rememberedCommonBoolFlags = []rememberedBoolFlag{
+	{"yes", func(o *croc.Options) *bool { return &o.NoPrompt }},
 	{"overwrite", func(o *croc.Options) *bool { return &o.Overwrite }},
 	{"rename", func(o *croc.Options) *bool { return &o.Rename }},
 	{"local", func(o *croc.Options) *bool { return &o.OnlyLocal }},
-	{"no-compress", func(o *croc.Options) *bool { return &o.NoCompress }},
-	{"zip", func(o *croc.Options) *bool { return &o.ZipFolder }},
-	{"git", func(o *croc.Options) *bool { return &o.GitIgnore }},
-	{"disable-clipboard", func(o *croc.Options) *bool { return &o.DisableClipboard }},
-	{"extended-clipboard", func(o *croc.Options) *bool { return &o.ExtendedClipboard }},
-	{"no-update-check", func(o *croc.Options) *bool { return &o.NoUpdateCheck }},
+	{"stdout", func(o *croc.Options) *bool { return &o.Stdout }},
 	{"ask", func(o *croc.Options) *bool { return &o.Ask }},
 	{"confirm", func(o *croc.Options) *bool { return &o.Confirm }},
 	{"quiet", func(o *croc.Options) *bool { return &o.Quiet }},
-	{"yes", func(o *croc.Options) *bool { return &o.NoPrompt }},
-	{"stdout", func(o *croc.Options) *bool { return &o.Stdout }},
+	{"disable-clipboard", func(o *croc.Options) *bool { return &o.DisableClipboard }},
+	{"extended-clipboard", func(o *croc.Options) *bool { return &o.ExtendedClipboard }},
+	{"no-update-check", func(o *croc.Options) *bool { return &o.NoUpdateCheck }},
+}
+
+var rememberedSendBoolFlags = []rememberedBoolFlag{
+	{"no-local", func(o *croc.Options) *bool { return &o.DisableLocal }},
+	{"no-multi", func(o *croc.Options) *bool { return &o.NoMultiplexing }},
+	{"no-compress", func(o *croc.Options) *bool { return &o.NoCompress }},
+	{"zip", func(o *croc.Options) *bool { return &o.ZipFolder }},
+	{"git", func(o *croc.Options) *bool { return &o.GitIgnore }},
 	{"ignore-stdin", func(o *croc.Options) *bool { return &o.IgnoreStdin }},
 	{"qrcode", func(o *croc.Options) *bool { return &o.ShowQrCode }},
 }
 
-var rememberedReceiveBoolFlags = []rememberedBoolFlag{
-	{"yes", func(o *croc.Options) *bool { return &o.NoPrompt }},
-	{"overwrite", func(o *croc.Options) *bool { return &o.Overwrite }},
-	{"rename", func(o *croc.Options) *bool { return &o.Rename }},
-	{"local", func(o *croc.Options) *bool { return &o.OnlyLocal }},
-	{"stdout", func(o *croc.Options) *bool { return &o.Stdout }},
-	{"ask", func(o *croc.Options) *bool { return &o.Ask }},
-	{"confirm", func(o *croc.Options) *bool { return &o.Confirm }},
-	{"quiet", func(o *croc.Options) *bool { return &o.Quiet }},
-	{"disable-clipboard", func(o *croc.Options) *bool { return &o.DisableClipboard }},
-	{"extended-clipboard", func(o *croc.Options) *bool { return &o.ExtendedClipboard }},
-	{"no-update-check", func(o *croc.Options) *bool { return &o.NoUpdateCheck }},
-}
-
 // applyRememberedBoolFlags restores every remembered boolean the user did not
 // set on this command line, so an explicit --flag=false still wins.
-func applyRememberedBoolFlags(c *cli.Context, options *croc.Options, remembered croc.Options, flags []rememberedBoolFlag) {
+func applyRememberedBoolFlags(c *cli.Context, options, remembered *croc.Options, flags []rememberedBoolFlag) {
 	for _, f := range flags {
 		if !c.IsSet(f.flag) {
-			*f.field(options) = *f.field(&remembered)
+			*f.field(options) = *f.field(remembered)
 		}
 	}
 }
 
-// applyRememberedStringOptions restores the remembered string settings shared
-// by send and receive. Empty remembered values (configs written before the
-// option existed) never clobber the defaults.
-func applyRememberedStringOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
+func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Options) {
+	applyRememberedBoolFlags(c, options, remembered, rememberedCommonBoolFlags)
 	if !c.IsSet("pass") && remembered.RelayPassword != "" {
 		options.RelayPassword = remembered.RelayPassword
 	}
@@ -669,17 +661,12 @@ func applyRememberedStringOptions(c *cli.Context, options *croc.Options, remembe
 }
 
 func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
-	// Update anything that isn't explicitly set.
-	applyRememberedBoolFlags(c, options, remembered, rememberedSendBoolFlags)
-	applyRememberedStringOptions(c, options, remembered)
-	// The relay ports are derived from --port and --transfers.
-	if !c.IsSet("port") && !c.IsSet("transfers") && len(remembered.RelayPorts) > 0 {
-		options.RelayPorts = remembered.RelayPorts
-	}
+	applyRememberedCommonOptions(c, options, &remembered)
+	applyRememberedBoolFlags(c, options, &remembered, rememberedSendBoolFlags)
 	if !c.IsSet("code") {
 		options.SharedSecret = remembered.SharedSecret
 	}
-	if !c.IsSet("hash") {
+	if !c.IsSet("hash") && remembered.HashAlgorithm != "" {
 		options.HashAlgorithm = remembered.HashAlgorithm
 	}
 	if !c.IsSet("throttleUpload") {
@@ -723,6 +710,39 @@ func parseRelayPorts(portsFlag string) []string {
 	return ports
 }
 
+// sendRelayPorts merges the two send flags independently. Existing configs
+// store the base port as the first entry, followed by one entry per transfer.
+func sendRelayPorts(c *cli.Context, remembered []string) ([]string, error) {
+	base, transfers := c.Int("port"), c.Int("transfers")
+	if base == 0 {
+		base = defaultSendPort
+	}
+	if transfers == 0 {
+		transfers = defaultSendTransfers
+	}
+	if len(remembered) > 0 {
+		if !c.IsSet("port") {
+			var err error
+			base, err = strconv.Atoi(remembered[0])
+			if err != nil {
+				return nil, fmt.Errorf("invalid remembered base port %q: %w", remembered[0], err)
+			}
+		}
+		if !c.IsSet("transfers") {
+			transfers = len(remembered) - 1
+		}
+	}
+	const maxPort = 65535
+	if base < 1 || base > maxPort || transfers < 0 || transfers > maxPort-base {
+		return nil, fmt.Errorf("base port %d and %d transfers must fit within ports 1–65535", base, transfers)
+	}
+	ports := make([]string, transfers+1)
+	for i := range ports {
+		ports[i] = strconv.Itoa(base + i)
+	}
+	return ports, nil
+}
+
 func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
 	mode, err := pakekey.ParseMode(string(options.PAKE))
 	if err != nil {
@@ -738,6 +758,85 @@ func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
 	}
 	options.PAKE = mode
 	return nil
+}
+
+func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options, error) {
+	excludeStrings := []string{}
+	for v := range strings.SplitSeq(c.String("exclude"), ",") {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v != "" {
+			excludeStrings = append(excludeStrings, v)
+		}
+	}
+	excludeFiles := []string{}
+	for v := range strings.SplitSeq(c.String("exclude-file"), ",") {
+		v = utils.NormalizeRelativePath(strings.TrimSpace(v))
+		if v != "" && v != "." {
+			excludeFiles = append(excludeFiles, v)
+		}
+	}
+
+	crocOptions := croc.Options{
+		SharedSecret:      c.String("code"),
+		IsSender:          true,
+		Debug:             c.Bool("debug"),
+		NoPrompt:          c.Bool("yes"),
+		RelayAddress:      c.String("relay"),
+		RelayAddress6:     c.String("relay6"),
+		Stdout:            c.Bool("stdout"),
+		DisableLocal:      c.Bool("no-local"),
+		OnlyLocal:         c.Bool("local"),
+		IgnoreStdin:       c.Bool("ignore-stdin"),
+		Ask:               c.Bool("ask"),
+		Confirm:           c.Bool("confirm"),
+		VerifySAS:         newSASTerminalVerifier(os.Stderr),
+		NoMultiplexing:    c.Bool("no-multi"),
+		RelayPassword:     determinePass(c),
+		WebOrigin:         c.String("web-url"),
+		SendingText:       c.String("text") != "",
+		NoCompress:        c.Bool("no-compress"),
+		Overwrite:         c.Bool("overwrite"),
+		Rename:            c.Bool("rename"),
+		Curve:             c.String("curve"),
+		PAKE:              pakekey.Mode(c.String("pake")),
+		HashAlgorithm:     c.String("hash"),
+		ThrottleUpload:    c.String("throttleUpload"),
+		ZipFolder:         c.Bool("zip"),
+		GitIgnore:         c.Bool("git"),
+		ShowQrCode:        c.Bool("qrcode"),
+		MulticastAddress:  c.String("multicast"),
+		Exclude:           excludeStrings,
+		ExcludeFile:       excludeFiles,
+		Quiet:             c.Bool("quiet"),
+		DisableClipboard:  c.Bool("disable-clipboard"),
+		ExtendedClipboard: c.Bool("extended-clipboard"),
+		NoUpdateCheck:     c.Bool("no-update-check"),
+		Transport:         transport,
+	}
+	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
+		crocOptions.RelayAddress6 = ""
+	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
+		crocOptions.RelayAddress = ""
+	}
+	var rememberedOptions croc.Options
+	if !c.Bool("remember") {
+		data, err := os.ReadFile(getSendConfigFile(false))
+		switch {
+		case err == nil:
+			if err := json.Unmarshal(data, &rememberedOptions); err != nil {
+				return croc.Options{}, fmt.Errorf("read remembered send options: %w", err)
+			}
+			applyRememberedSendOptions(c, &crocOptions, rememberedOptions)
+		case !errors.Is(err, os.ErrNotExist):
+			return croc.Options{}, fmt.Errorf("read remembered send options: %w", err)
+		}
+	}
+	ports, err := sendRelayPorts(c, rememberedOptions.RelayPorts)
+	if err != nil {
+		return croc.Options{}, err
+	}
+	crocOptions.RelayPorts = ports
+	return crocOptions, nil
 }
 
 func send(c *cli.Context) (err error) {
@@ -772,86 +871,9 @@ func send(c *cli.Context) (err error) {
 		return sendStored(c)
 	}
 
-	portParam := c.Int("port")
-	if portParam == 0 {
-		portParam = 9009
-	}
-	transfersParam := c.Int("transfers")
-	if transfersParam == 0 {
-		transfersParam = 4
-	}
-	excludeStrings := []string{}
-	for v := range strings.SplitSeq(c.String("exclude"), ",") {
-		v = strings.ToLower(strings.TrimSpace(v))
-		if v != "" {
-			excludeStrings = append(excludeStrings, v)
-		}
-	}
-	excludeFiles := []string{}
-	for v := range strings.SplitSeq(c.String("exclude-file"), ",") {
-		v = utils.NormalizeRelativePath(strings.TrimSpace(v))
-		if v != "" && v != "." {
-			excludeFiles = append(excludeFiles, v)
-		}
-	}
-
-	ports := make([]string, transfersParam+1)
-	for i := 0; i <= transfersParam; i++ {
-		ports[i] = strconv.Itoa(portParam + i)
-	}
-
-	crocOptions := croc.Options{
-		SharedSecret:      c.String("code"),
-		IsSender:          true,
-		Debug:             c.Bool("debug"),
-		NoPrompt:          c.Bool("yes"),
-		RelayAddress:      c.String("relay"),
-		RelayAddress6:     c.String("relay6"),
-		Stdout:            c.Bool("stdout"),
-		DisableLocal:      c.Bool("no-local"),
-		OnlyLocal:         c.Bool("local"),
-		IgnoreStdin:       c.Bool("ignore-stdin"),
-		RelayPorts:        ports,
-		Ask:               c.Bool("ask"),
-		Confirm:           c.Bool("confirm"),
-		VerifySAS:         newSASTerminalVerifier(os.Stderr),
-		NoMultiplexing:    c.Bool("no-multi"),
-		RelayPassword:     determinePass(c),
-		WebOrigin:         c.String("web-url"),
-		SendingText:       c.String("text") != "",
-		NoCompress:        c.Bool("no-compress"),
-		Overwrite:         c.Bool("overwrite"),
-		Rename:            c.Bool("rename"),
-		Curve:             c.String("curve"),
-		PAKE:              pakekey.Mode(c.String("pake")),
-		HashAlgorithm:     c.String("hash"),
-		ThrottleUpload:    c.String("throttleUpload"),
-		ZipFolder:         c.Bool("zip"),
-		GitIgnore:         c.Bool("git"),
-		ShowQrCode:        c.Bool("qrcode"),
-		MulticastAddress:  c.String("multicast"),
-		Exclude:           excludeStrings,
-		ExcludeFile:       excludeFiles,
-		Quiet:             c.Bool("quiet"),
-		DisableClipboard:  c.Bool("disable-clipboard"),
-		ExtendedClipboard: c.Bool("extended-clipboard"),
-		NoUpdateCheck:     c.Bool("no-update-check"),
-		Transport:         transport,
-	}
-	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
-		crocOptions.RelayAddress6 = ""
-	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
-		crocOptions.RelayAddress = ""
-	}
-	b, errOpen := os.ReadFile(getSendConfigFile(false))
-	if errOpen == nil && !c.Bool("remember") {
-		var rememberedOptions croc.Options
-		err = json.Unmarshal(b, &rememberedOptions)
-		if err != nil {
-			log.Error(err)
-			return
-		}
-		applyRememberedSendOptions(c, &crocOptions, rememberedOptions)
+	crocOptions, err := loadSendOptions(c, transport)
+	if err != nil {
+		return err
 	}
 	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
 		return err
@@ -1139,9 +1161,7 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 }
 
 func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
-	// update anything that isn't explicitly Globally set
-	applyRememberedBoolFlags(c, options, remembered, rememberedReceiveBoolFlags)
-	applyRememberedStringOptions(c, options, remembered)
+	applyRememberedCommonOptions(c, options, &remembered)
 	if options.SharedSecret == "" {
 		options.SharedSecret = remembered.SharedSecret
 	}
