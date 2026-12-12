@@ -17,7 +17,6 @@ import (
 	"time"
 
 	internalcli "github.com/schollz/croc/v11/internal/cli"
-	"github.com/schollz/croc/v11/src/croc"
 )
 
 func TestParseReleaseVersion(t *testing.T) {
@@ -627,7 +626,7 @@ func TestNoUpdateCheck(t *testing.T) {
 	}
 }
 
-func TestRememberSavesNoUpdateCheck(t *testing.T) {
+func TestRememberedConfigFields(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file.txt")
 	if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
@@ -660,9 +659,15 @@ func TestRememberSavesNoUpdateCheck(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var remembered croc.Options
+			var remembered struct {
+				NoUpdateCheck bool
+				IP            *string
+			}
 			if err := json.Unmarshal(b, &remembered); err != nil {
 				t.Fatal(err)
+			}
+			if remembered.IP != nil {
+				t.Errorf("%s saved the per-transfer sender IP", test.config)
 			}
 			if !remembered.NoUpdateCheck {
 				t.Fatalf("%s did not save NoUpdateCheck: %s", test.config, b)

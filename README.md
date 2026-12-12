@@ -82,9 +82,10 @@ background checks are ignored; `--quiet` suppresses the notice. Set
 `CROC_DO_CHECK=0` or `CROC_NO_UPDATE_CHECK=1` (`CROC_NO_UPDATE_CHECK` takes `1`, `0`,
 `true` or `false`), or run `croc --no-update-check send [filename]`, to skip the
 check. To keep skipping it, export `CROC_NO_UPDATE_CHECK=1`, or add `--remember` to a
-regular send or receive that uses `--no-update-check`. `--remember` saves all of that
-run's settings, including a receive code, and replaces earlier ones. Each side
-remembers them separately.
+regular send or receive that uses `--no-update-check`. `--remember` saves that
+run's reusable settings, including a receive code, and replaces earlier ones. Each side
+remembers them separately. The sender address passed with `--ip` applies only to the
+current receive.
 
 ### On macOS
 
