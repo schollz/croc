@@ -477,7 +477,10 @@ func TestIsLocalIP(t *testing.T) {
 	// Link-local addresses from local discovery carry a zone.
 	assert.True(t, IsLocalIP("[fe80::1%eth0]:9009"))
 	assert.True(t, IsLocalIP("fe80::1%eth0"))
+	assert.True(t, IsLocalIP("[fe80::1%en%0]:9009"))
 	assert.False(t, IsLocalIP("[2001:db8::1%eth0]:9009"))
+	assert.False(t, IsLocalIP("[fe80::1%]:9009"))
+	assert.False(t, IsLocalIP("127.0.0.1%eth0:9009"))
 	// A hostname that merely contains "127.0.0.1" is not a local address,
 	// so the connection must still go through the configured proxy.
 	assert.False(t, IsLocalIP("127.0.0.1.nip.io:9009"))

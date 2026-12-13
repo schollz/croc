@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -675,50 +676,18 @@ func FindOpenPorts(host string, portNumStart, numPorts int) (openPorts []int) {
 	return
 }
 
-// local ip determination
-// https://stackoverflow.com/questions/41240761/check-if-ip-address-is-in-private-network-space
-var privateIPBlocks []*net.IPNet
-
-func init() {
-	for _, cidr := range []string{
-		"127.0.0.0/8",    // IPv4 loopback
-		"10.0.0.0/8",     // RFC1918
-		"172.16.0.0/12",  // RFC1918
-		"192.168.0.0/16", // RFC1918
-		"169.254.0.0/16", // RFC3927 link-local
-		"::1/128",        // IPv6 loopback
-		"fe80::/10",      // IPv6 link-local
-		"fc00::/7",       // IPv6 unique local addr
-	} {
-		_, block, err := net.ParseCIDR(cidr)
-		if err != nil {
-			panic(fmt.Errorf("parse error on %q: %v", cidr, err))
-		}
-		privateIPBlocks = append(privateIPBlocks, block)
-	}
-}
-
+// IsLocalIP reports whether the host is a loopback, private, or link-local IP literal.
 func IsLocalIP(ipaddress string) bool {
 	host, _, err := net.SplitHostPort(ipaddress)
 	if err != nil {
 		// No port, e.g. a bare "127.0.0.1" or "10.0.0.5".
 		host = ipaddress
 	}
-	// net.ParseIP rejects an IPv6 zone, but a link-local address such as
-	// one found by local discovery ("fe80::1%eth0") carries one.
-	if i := strings.LastIndexByte(host, '%'); i >= 0 {
-		host = host[:i]
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
 	}
-	ip := net.ParseIP(host)
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-		return true
-	}
-	for _, block := range privateIPBlocks {
-		if block.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
 // ZipDirectory writes the contents of source into a zip at destination.
