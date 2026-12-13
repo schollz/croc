@@ -704,6 +704,11 @@ func IsLocalIP(ipaddress string) bool {
 		// No port, e.g. a bare "127.0.0.1" or "10.0.0.5".
 		host = ipaddress
 	}
+	// net.ParseIP rejects an IPv6 zone, but a link-local address such as
+	// one found by local discovery ("fe80::1%eth0") carries one.
+	if i := strings.LastIndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
 	ip := net.ParseIP(host)
 	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
