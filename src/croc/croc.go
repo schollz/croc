@@ -1965,7 +1965,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	if c.Options.Ask {
 		machid, _ := machineid.ID()
-		fmt.Fprintf(os.Stderr, "\rYour machine ID is '%s'\n", machid)
+		fmt.Fprintf(os.Stderr, "\rYour machine ID is '%s'\n", displayMachineID(machid))
 	}
 	// c.spinner.Suffix = " waiting for recipient..."
 	// c.spinner.Start()
@@ -2730,6 +2730,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 		displayName = ""
 	}
 	required := !c.Options.NoPrompt || c.Options.Ask || senderInfo.Ask
+	senderID := displayMachineID(senderInfo.MachineID)
 	if required {
 		output, colorEnabled := termui.Output(os.Stderr)
 		if displayName != "" {
@@ -2738,7 +2739,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 		choicePrompt := termui.PromptChoices("(Y/n)", colorEnabled)
 		if c.Options.Ask || senderInfo.Ask {
 			machID, _ := machineid.ID()
-			fmt.Fprintf(output, "\rYour machine id is '%s'.\n%s %s (%s) from '%s'? %s ", machID, action, fname, utils.ByteCountDecimal(totalSize), senderInfo.MachineID, choicePrompt)
+			fmt.Fprintf(output, "\rYour machine id is '%s'.\n%s %s (%s) from '%s'? %s ", displayMachineID(machID), action, fname, utils.ByteCountDecimal(totalSize), senderID, choicePrompt)
 		} else {
 			if c.TotalNumberFolders > 0 {
 				fmt.Fprintf(output, "\r%s %s and %s (%s)? %s ", action, fname, folderName, utils.ByteCountDecimal(totalSize), choicePrompt)
@@ -2755,7 +2756,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	}
 	if required || c.Options.Prompt != nil {
 		choice, errInput := c.answer(c.clientContext(), Question{
-			Kind: QuestionAccept, Name: senderInfo.MachineID, Required: required,
+			Kind: QuestionAccept, Name: senderID, Required: required,
 			Files: slices.Clone(c.FilesToTransfer), EmptyFolders: len(c.EmptyFoldersToTransfer),
 		})
 		choice = strings.ToLower(choice)
@@ -3264,11 +3265,12 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 
 		if c.Options.Ask {
 			output, colorEnabled := termui.Output(os.Stderr)
+			receiverID := displayMachineID(remoteFile.MachineID)
 			fmt.Fprintf(output, "Send to machine '%s'? %s ",
-				remoteFile.MachineID,
+				receiverID,
 				termui.PromptChoices("(Y/n)", colorEnabled),
 			)
-			choice, errInput := c.answer(c.clientContext(), Question{Kind: QuestionSend, Name: remoteFile.MachineID, Required: true})
+			choice, errInput := c.answer(c.clientContext(), Question{Kind: QuestionSend, Name: receiverID, Required: true})
 			choice = strings.ToLower(choice)
 			if errors.Is(errInput, context.Canceled) || errors.Is(errInput, context.DeadlineExceeded) {
 				done = true

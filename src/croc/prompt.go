@@ -22,8 +22,9 @@ const (
 // Question is one yes/no question croc would otherwise ask on the terminal.
 type Question struct {
 	Kind QuestionKind
-	// Name is the peer's machine ID (QuestionAccept, QuestionSend) or the
-	// existing path, relative to the receive folder (QuestionOverwrite).
+	// For QuestionAccept and QuestionSend, Name is the peer's self-reported
+	// machine ID or "unknown" if missing or malformed. For QuestionOverwrite,
+	// Name is the existing path relative to the receive folder.
 	Name string
 	// Files and EmptyFolders are the offer (QuestionAccept only). Files is a
 	// shallow copy: the slice is the callback's to keep, FileInfo.Hash is shared.
