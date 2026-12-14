@@ -66,12 +66,14 @@ func writeDonationMessage(output io.Writer, colorEnabled bool) {
 	const headline = "help is needed"
 	const donationPrompt = "Every $1 helps sustain croc:"
 	lines := []string{
-		termui.Color("I personally cover $320/month in server costs to keep croc free.", termui.Bold+termui.Magenta, colorEnabled),
+		termui.Color("Donations have covered 80% of the $320/month server costs.", termui.Bold+termui.Magenta, colorEnabled),
 		termui.Color("Your contribution is needed to sustain this service.", termui.Magenta, colorEnabled),
 		termui.Color(donationPrompt, termui.Magenta, colorEnabled) + " " +
 			termui.Color("https://github.com/sponsors/schollz", termui.BrightMagenta, colorEnabled),
 		fmt.Sprintf("%*s %s", len(donationPrompt), "BTC:",
 			termui.Color("3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y", termui.BrightMagenta, colorEnabled)),
+		fmt.Sprintf("%*s %s", len(donationPrompt), "PayPal:",
+			termui.Color("https://paypal.me/zackscholl", termui.BrightMagenta, colorEnabled)),
 	}
 	width := len(headline)
 	for _, line := range lines {
