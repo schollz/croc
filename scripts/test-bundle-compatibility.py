@@ -205,9 +205,8 @@ def main():
                         source,
                         artifacts / f"{label}-{count}",
                     )
-                    expected_bundles = (
-                        (count + 127) // 128 if label == "new-new" and count >= 4 else 0
-                    )
+                    # The 4- and 256-file fixtures each fit in one native v2 bundle.
+                    expected_bundles = 1 if label == "new-new" and count >= 4 else 0
                     if result["bundle_requests"] != expected_bundles:
                         raise RuntimeError(
                             f"{label}/{count}: unexpected bundle count {result['bundle_requests']}"

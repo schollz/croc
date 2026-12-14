@@ -17,7 +17,7 @@ release operations; closing or crashing a worker rejects pending requests and
 destroys its state. Cancellation during PAKE or hash allocation rejects the
 caller immediately and releases any handle returned later.
 
-PAKE uses exactly pinned `@noble/curves` 2.4.0 and repository adapters for
+PAKE uses exactly pinned `@noble/curves` 2.5.0 and repository adapters for
 P-256, P-384, P-521, SIEC, and Ed25519. `lossless-json` 4.3.3 preserves Go's
 large decimal coordinates. The adapter reproduces fixed points, scalar
 normalization, Ed25519 clamping, public JSON field order, and all public null

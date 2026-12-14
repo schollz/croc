@@ -191,8 +191,8 @@ async function prepareWebSender(
   return panel;
 }
 
-async function readGeneratedSecret(panel: Locator) {
-  const link = panel.getByRole("textbox", { name: "Share link", exact: true });
+async function readGeneratedSecret(panel: Locator, linkLabel = "Share link") {
+  const link = panel.getByRole("textbox", { name: linkLabel, exact: true });
   await expect(link).toHaveValue(/[?&]code=[a-z]+(?:-[a-z]+){2,5}(?:&|$)/);
   return new URL(await link.inputValue()).searchParams.get("code")!;
 }
@@ -1763,7 +1763,7 @@ for (const [label, oldBrowser, oldCLI] of [
         await panel.getByRole("button", { name: "Send 4 files" }).click();
         cli = runCroc(
           [...commonCLIArgs(), "--debug", "--out", destination],
-          await readGeneratedSecret(panel),
+          await readGeneratedSecret(panel, oldBrowser ? "Browser link" : "Share link"),
           config,
           binary,
         );
@@ -1819,7 +1819,7 @@ for (const oldSender of [true, false])
       await send.getByRole("button", { name: "Send 4 files" }).click();
       const receive = await connectWebReceiver(
         receiver,
-        await readGeneratedSecret(send),
+        await readGeneratedSecret(send, oldSender ? "Browser link" : "Share link"),
       );
       const downloads = await acceptAsDownloads(receiver, receive);
       await Promise.all([
