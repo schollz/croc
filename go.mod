@@ -26,11 +26,11 @@ require (
 	github.com/twmb/murmur3 v1.2.2
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
-	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gvisor.dev/gvisor v0.0.0-20261204211046-3ace1091dd8c // Go-compatible branch: go get gvisor.dev/gvisor@go.
 	tailscale.com v1.106.4
