@@ -1234,6 +1234,9 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 			return
 		}
 		if stat.IsDir() && zipfolder {
+			if ignoredPaths[absPath] {
+				continue
+			}
 			if fpath[len(fpath)-1:] != "/" {
 				fpath += "/"
 			}
