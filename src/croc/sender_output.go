@@ -59,5 +59,8 @@ func formatClipboardText(secret, flags string, extended bool) string {
 	if !extended {
 		return secret
 	}
+	if quoted := shellQuote(secret); quoted != secret {
+		return fmt.Sprintf("CROC_SECRET=%s croc %s", quoted, strings.TrimSpace(flags))
+	}
 	return fmt.Sprintf("CROC_SECRET=%q croc %s", secret, strings.TrimSpace(flags))
 }
