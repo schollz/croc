@@ -141,6 +141,50 @@ func TestPromptCanRefuse(t *testing.T) {
 	}
 }
 
+func TestPromptPeerMetadata(t *testing.T) {
+	const invalid = "peer\x1b[0m\r\n"
+	log := questionLog{answer: func(Question) bool { return true }}
+	receiver := manifestTestClient()
+	receiver.Options.Prompt = log.prompt
+	receiver.peerInlineMetadata = true
+	defer receiver.closeReceiveFilesystem()
+	output, err := captureStderr(t, func() error {
+		_, err := receiver.processSenderInfo(SenderInfo{
+			Ask:             true,
+			MachineID:       invalid,
+			ExternalIP:      invalid,
+			FilesToTransfer: []FileInfo{{Name: "report.txt", FolderRemote: ".", Size: 42}},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exclude the local machine ID from test diagnostics.
+	_, prompt, _ := strings.Cut(output, "\n")
+	if strings.Contains(output, "\x1b") || prompt != "Accept 'report.txt' (42 B) from 'unknown'? (Y/n) \nReceiving (<-unknown)\n" {
+		t.Fatalf("unexpected receiver prompt: %q", prompt)
+	}
+
+	sender := recipientReadyTestClient(t, 1)
+	sender.Options.Ask = true
+	sender.Options.Prompt = log.prompt
+	output, err = captureStderr(t, func() error {
+		return processRecipientReadyForTest(t, sender, RemoteFileRequest{MachineID: invalid})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "Send to machine 'unknown'? (Y/n) " {
+		t.Fatalf("unexpected sender output: %q", output)
+	}
+	for _, kind := range []QuestionKind{QuestionAccept, QuestionSend} {
+		if names := log.of(kind); !slices.Equal(names, []string{"unknown"}) {
+			t.Errorf("question %v names = %q, want [unknown]", kind, names)
+		}
+	}
+}
+
 func TestPromptSenderAskForcesReceiverQuestion(t *testing.T) {
 	log := questionLog{answer: func(Question) bool { return true }}
 	_, sendErr, receiveErr := promptTransfer(t, map[string]string{"a.txt": "hello"}, nil,

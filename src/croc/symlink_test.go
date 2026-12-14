@@ -15,7 +15,7 @@ import (
 	"github.com/schollz/croc/v11/src/receivefs"
 )
 
-func captureDirectSymlinkWarnings(t *testing.T, run func() error) (string, error) {
+func captureStderr(t *testing.T, run func() error) (string, error) {
 	t.Helper()
 	file, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
@@ -51,7 +51,7 @@ func TestSymlinkSendFiltering(t *testing.T) {
 	}
 	files = append(files, progressiveTestFile(t, directory, "regular", []byte("data")))
 	var selected []FileInfo
-	output, err := captureDirectSymlinkWarnings(t, func() error {
+	output, err := captureStderr(t, func() error {
 		var skipped int
 		var err error
 		selected, skipped, err = prepareSendSymlinks(context.Background(), files)
@@ -97,7 +97,7 @@ func TestSymlinkSendAllSkipped(t *testing.T) {
 	}
 	client := progressiveTestClient(defaultHashAlgorithm)
 	client.Options.Quiet = true
-	output, err := captureDirectSymlinkWarnings(t, func() error {
+	output, err := captureStderr(t, func() error {
 		return client.Send([]FileInfo{{Name: "link", FolderRemote: ".", FolderSource: directory, Mode: info.Mode()}}, nil, 0)
 	})
 	if err != nil {
@@ -140,7 +140,7 @@ func TestSymlinkReceiveSkipScheduling(t *testing.T) {
 					client.bundles.manifest = true
 					client.bundles.peerLimits = bundle.NativeLimits()
 				}
-				output, err := captureDirectSymlinkWarnings(t, func() error {
+				output, err := captureStderr(t, func() error {
 					client.warnSkippedSymlinks()
 					// A repeated/reconnected manifest must not warn again.
 					client.FilesToTransfer, _, err = validateReceiveMetadata(offered, nil)
@@ -277,7 +277,7 @@ func TestMarkedArchiveSymlinkCreationFailureRetainsArchive(t *testing.T) {
 }
 
 func TestSymlinkQuietClientKeepsWarnings(t *testing.T) {
-	output, err := captureDirectSymlinkWarnings(t, func() error {
+	output, err := captureStderr(t, func() error {
 		before := os.Stderr
 		client, err := New(Options{IsSender: true, Quiet: true, SharedSecret: "1234-quiet-link-test"})
 		defer func() {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -82,6 +84,16 @@ func quotedFilename(name string, colorEnabled bool) string {
 	return "'" + termui.Filename(name, colorEnabled) + "'"
 }
 
+// Native clients use 32 hex digits or a UUID. Browser clients prefix a UUID with "web-".
+var machineIDPattern = regexp.MustCompile(`^([[:xdigit:]]{32}|(web-)?[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12})$`)
+
+func displayMachineID(id string) string {
+	if !machineIDPattern.MatchString(id) {
+		return "unknown"
+	}
+	return id
+}
+
 func peerIP(address string) string {
 	address = strings.TrimSpace(address)
 	if host, _, err := net.SplitHostPort(address); err == nil {
@@ -90,9 +102,29 @@ func peerIP(address string) string {
 	return strings.Trim(address, "[]")
 }
 
+// displayIP returns an empty string for unusable addresses so a valid fallback
+// can take precedence. IPv6 zones are arbitrary text and must never be printed.
+func displayIP(address string) string {
+	address = strings.TrimSpace(address)
+	if endpoint, err := netip.ParseAddrPort(address); err == nil {
+		return endpoint.Addr().WithZone("").String()
+	}
+	if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
+		address = address[1 : len(address)-1]
+	}
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
+		return ""
+	}
+	return ip.WithZone("").String()
+}
+
 func formatTransferDirection(isSender, peerToPeer bool, localAddress, peerAddress string) string {
-	local := peerIP(localAddress)
-	peer := peerIP(peerAddress)
+	local := displayIP(localAddress)
+	peer := displayIP(peerAddress)
+	if peer == "" {
+		peer = "unknown"
+	}
 	if !peerToPeer || local == "" {
 		if isSender {
 			return "->" + peer
@@ -130,8 +162,8 @@ func (c *Client) transferDirection() string {
 }
 
 func preferredPeerIP(fallback, relayObserved string) string {
-	fallback = peerIP(fallback)
-	observed := peerIP(relayObserved)
+	fallback = displayIP(fallback)
+	observed := displayIP(relayObserved)
 	if isPublicIP(observed) {
 		return observed
 	}
