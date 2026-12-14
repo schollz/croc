@@ -1680,6 +1680,45 @@ func TestGetFilesInfoGitIgnoreDirectoryPatterns(t *testing.T) {
 	assert.Contains(t, got, "lib/dist/keep.js")
 }
 
+// TestGetFilesInfoGitIgnoredTopLevelFolder checks that `croc send --git --zip *`
+// leaves out an ignored folder, as without --zip, instead of zipping it.
+func TestGetFilesInfoGitIgnoredTopLevelFolder(t *testing.T) {
+	for _, zipfolder := range []bool{false, true} {
+		t.Run(fmt.Sprintf("zip=%v", zipfolder), func(t *testing.T) {
+			src := t.TempDir()
+			for _, rel := range []string{"main.go", "node_modules/pkg/index.js", "web/app.js"} {
+				p := filepath.Join(src, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+					t.Fatalf("write %s: %v", rel, err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(src, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
+				t.Fatalf("write .gitignore: %v", err)
+			}
+			t.Chdir(src)
+
+			filesInfo, _, _, err := GetFilesInfo([]string{"*"}, zipfolder, true, nil)
+			if err != nil {
+				t.Fatalf("GetFilesInfo: %v", err)
+			}
+			var got []string
+			for _, fi := range filesInfo {
+				got = append(got, fi.Name)
+			}
+			slices.Sort(got)
+			want := []string{".gitignore", "app.js", "main.go"}
+			if zipfolder {
+				want = []string{".gitignore", "main.go", "web.zip"}
+			}
+			assert.Equal(t, want, got)
+			assert.NoFileExists(t, filepath.Join(src, "node_modules.zip"))
+		})
+	}
+}
+
 // TestIsChild guards the gitignore walk helper. A directory or file whose
 // base name merely starts with ".." (e.g. "..cache") is still a legitimate
 // child of its parent and must be reported as such, otherwise it escapes the
