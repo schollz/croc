@@ -129,6 +129,22 @@ func TestFormatExtendedClipboardOmitsSenderTransport(t *testing.T) {
 	}
 }
 
+func TestFormatExtendedClipboardShellQuotesSecret(t *testing.T) {
+	tests := []struct {
+		secret string
+		want   string
+	}{
+		{secret: "my$code-123", want: `CROC_SECRET='my$code-123' croc --pass 'foo&bar'`},
+		{secret: "my-code-`id`", want: "CROC_SECRET='my-code-`id`' croc --pass 'foo&bar'"},
+		{secret: "it's-my-code", want: `CROC_SECRET='it'\''s-my-code' croc --pass 'foo&bar'`},
+	}
+	for _, test := range tests {
+		if got := formatClipboardText(test.secret, "--pass 'foo&bar' ", true); got != test.want {
+			t.Errorf("formatClipboardText(%q) = %q; want %q", test.secret, got, test.want)
+		}
+	}
+}
+
 func TestShellQuote(t *testing.T) {
 	tests := []struct {
 		in   string
