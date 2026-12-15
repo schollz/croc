@@ -822,8 +822,8 @@ func send(c *cli.Context) (err error) {
 	defer finishVersionCheck()
 
 	setDebugLevel(c)
-	comm.Socks5Proxy = c.String("socks5")
-	comm.HttpProxy = c.String("connect")
+	comm.Socks5Proxy = proxyFlag(c, "socks5")
+	comm.HttpProxy = proxyFlag(c, "connect")
 	transport, err := croc.ParseTransportMode(c.String("transport"))
 	if err != nil {
 		return err
