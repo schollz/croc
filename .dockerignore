@@ -1,4 +1,14 @@
 .git
+.env
+.env.*
+message.txt
+message.seed
+.*.sw?
+*~
+message.txt.bak
+message.seed.bak
+sign-message
+bin/
 .github
 .playwright-mcp
 croc

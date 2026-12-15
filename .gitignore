@@ -21,8 +21,18 @@
 go.work
 go.work.sum
 
-# Environment variables file
+# Local credentials and startup banner inputs
 .env
+/.env.*
+!/.env.example
+/message.txt
+/message.seed
+
+# Editor swap, undo and backup files can contain local credentials or drafts.
+.*.sw?
+*~
+/message.txt.bak
+/message.seed.bak
 
 # Browser automation debug artifacts
 /.playwright-mcp/
@@ -31,11 +41,12 @@ go.work.sum
 /croc
 /croc-web
 /croc-update
+/sign-message
 croc_v*
 bin/
 src/croc/test-*
 tmp/
-.DS_STORE
+.DS_Store
 
 # Generated only when building the standalone croc-web binary.
 /src/webassets/dist/*
