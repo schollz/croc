@@ -12,9 +12,11 @@ import (
 
 	"github.com/schollz/croc/v11/internal/cli"
 	"github.com/schollz/croc/v11/src/codephrase"
+	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/publicrelay"
+	"github.com/schollz/croc/v11/src/utils"
 )
 
 // parseReceiveLink leaves bare codes alone and extracts the exact decoded code
@@ -94,7 +96,11 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 	if err != nil {
 		return errors.New("could not request receive link relay configuration")
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if proxy := receiveLinkProxy(); proxy != nil {
+		transport.Proxy = proxy
+	}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("could not load receive link relay configuration: %w", err)
@@ -144,4 +150,29 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 		options.RelayPassword = config.RelayPassword
 	}
 	return nil
+}
+
+// receiveLinkProxy applies --socks5 or --connect like relay connections do:
+// SOCKS5 first, and never for a local website.
+func receiveLinkProxy() func(*http.Request) (*url.URL, error) {
+	address, scheme := comm.Socks5Proxy, "socks5://"
+	if address == "" {
+		address, scheme = comm.HttpProxy, "http://"
+	}
+	if address == "" {
+		return nil
+	}
+	if !strings.Contains(address, "://") {
+		address = scheme + address
+	}
+	proxyURL, err := url.Parse(address)
+	return func(request *http.Request) (*url.URL, error) {
+		if err != nil {
+			return nil, errors.New("invalid proxy address")
+		}
+		if host := request.URL.Hostname(); strings.EqualFold(host, "localhost") || utils.IsLocalIP(host) {
+			return nil, nil
+		}
+		return proxyURL, nil
+	}
 }
