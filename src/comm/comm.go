@@ -42,6 +42,27 @@ type Comm struct {
 	writeMu    sync.Mutex
 }
 
+// ProxyURL selects SOCKS5 before HTTP and supplies a scheme for bare addresses.
+// It returns nil when neither proxy is configured.
+func ProxyURL(socks5, httpProxy string) (*url.URL, error) {
+	address, scheme := socks5, "socks5://"
+	if address == "" {
+		address, scheme = httpProxy, "http://"
+	}
+	if address == "" {
+		return nil, nil
+	}
+	if !strings.Contains(address, "://") {
+		address = scheme + address
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		// Parse errors can contain the proxy credentials.
+		return nil, errors.New("invalid proxy address")
+	}
+	return u, nil
+}
+
 // NewConnection gets a new comm to a tcp address
 func NewConnection(address string, timelimit ...time.Duration) (c *Comm, err error) {
 	return NewConnectionContext(context.Background(), address, timelimit...)
@@ -68,20 +89,17 @@ func newConnectionContext(ctx context.Context, address, socks5, httpProxy string
 	}
 	defer cancel()
 	var connection net.Conn
-	if socks5 != "" && !utils.IsLocalIP(address) {
+	if (socks5 != "" || httpProxy != "") && !utils.IsLocalIP(address) {
+		proxyURL, parseErr := ProxyURL(socks5, httpProxy)
+		if parseErr != nil {
+			return nil, parseErr
+		}
 		var dialer proxy.Dialer
-		proxyAddress := socks5
-		// prepend schema if no schema is given
-		if !strings.Contains(proxyAddress, `://`) {
-			proxyAddress = `socks5://` + proxyAddress
+		if socks5 != "" {
+			dialer, err = proxy.FromURL(proxyURL, proxy.Direct)
+		} else {
+			dialer, err = connectproxy.New(proxyURL, proxy.Direct)
 		}
-		socks5ProxyURL, urlParseError := url.Parse(proxyAddress)
-		if urlParseError != nil {
-			err = fmt.Errorf("unable to parse socks proxy url: %s", urlParseError)
-			log.Debug(err)
-			return
-		}
-		dialer, err = proxy.FromURL(socks5ProxyURL, proxy.Direct)
 		if err != nil {
 			err = fmt.Errorf("proxy failed: %w", err)
 			log.Debug(err)
@@ -89,28 +107,6 @@ func newConnectionContext(ctx context.Context, address, socks5, httpProxy string
 		}
 		log.Debug("dialing with dialer.Dial")
 		connection, err = dialProxyContext(dialCtx, dialer, "tcp", address)
-	} else if httpProxy != "" && !utils.IsLocalIP(address) {
-		var dialer proxy.Dialer
-		proxyAddress := httpProxy
-		// prepend schema if no schema is given
-		if !strings.Contains(proxyAddress, `://`) {
-			proxyAddress = `http://` + proxyAddress
-		}
-		HttpProxyURL, urlParseError := url.Parse(proxyAddress)
-		if urlParseError != nil {
-			err = fmt.Errorf("unable to parse http proxy url: %s", urlParseError)
-			log.Debug(err)
-			return
-		}
-		dialer, err = connectproxy.New(HttpProxyURL, proxy.Direct)
-		if err != nil {
-			err = fmt.Errorf("proxy failed: %w", err)
-			log.Debug(err)
-			return
-		}
-		log.Debug("dialing with dialer.Dial")
-		connection, err = dialProxyContext(dialCtx, dialer, "tcp", address)
-
 	} else {
 		log.Debugf("dialing to %s with timelimit %s", address, tlimit)
 		var directAddress string

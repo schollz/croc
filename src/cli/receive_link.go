@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -96,11 +97,10 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 	if err != nil {
 		return errors.New("could not request receive link relay configuration")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if proxy := receiveLinkProxy(); proxy != nil {
-		transport.Proxy = proxy
+	client, err := receiveLinkClient(c)
+	if err != nil {
+		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("could not load receive link relay configuration: %w", err)
@@ -152,27 +152,28 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 	return nil
 }
 
-// receiveLinkProxy applies --socks5 or --connect like relay connections do:
-// SOCKS5 first, and never for a local website.
-func receiveLinkProxy() func(*http.Request) (*url.URL, error) {
-	address, scheme := comm.Socks5Proxy, "socks5://"
-	if address == "" {
-		address, scheme = comm.HttpProxy, "http://"
+func receiveLinkClient(c *cli.Context) (*http.Client, error) {
+	// The CLI also populates connect from HTTP_PROXY. Only an explicit
+	// --connect should override Go's HTTPS_PROXY and NO_PROXY handling.
+	var connect string
+	if slices.Contains(c.LocalFlagNames(), "connect") {
+		connect = c.String("connect")
 	}
-	if address == "" {
-		return nil
+	proxyURL, err := comm.ProxyURL(c.String("socks5"), connect)
+	if err != nil {
+		return nil, err
 	}
-	if !strings.Contains(address, "://") {
-		address = scheme + address
-	}
-	proxyURL, err := url.Parse(address)
-	return func(request *http.Request) (*url.URL, error) {
-		if err != nil {
-			return nil, errors.New("invalid proxy address")
+	client := &http.Client{Timeout: 5 * time.Second}
+	if proxyURL != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = func(request *http.Request) (*url.URL, error) {
+			host := request.URL.Hostname()
+			if strings.EqualFold(host, "localhost") || utils.IsLocalIP(host) {
+				return nil, nil
+			}
+			return proxyURL, nil
 		}
-		if host := request.URL.Hostname(); strings.EqualFold(host, "localhost") || utils.IsLocalIP(host) {
-			return nil, nil
-		}
-		return proxyURL, nil
+		client.Transport = transport
 	}
+	return client, nil
 }

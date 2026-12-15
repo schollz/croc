@@ -14,6 +14,24 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestProxyURL(t *testing.T) {
+	u, err := ProxyURL("", "")
+	assert.NoError(t, err)
+	assert.Nil(t, u)
+
+	u, err = ProxyURL("", "https://proxy.example:3128")
+	if assert.NoError(t, err) && assert.NotNil(t, u) {
+		assert.Equal(t, "https://proxy.example:3128", u.String())
+	}
+
+	const invalid = "user:secret@bad host:1"
+	for _, test := range []struct{ socks5, httpProxy string }{{invalid, "proxy.example:3128"}, {"", invalid}} {
+		u, err := ProxyURL(test.socks5, test.httpProxy)
+		assert.Nil(t, u)
+		assert.EqualError(t, err, "invalid proxy address")
+	}
+}
+
 func TestComm(t *testing.T) {
 	token := make([]byte, 3000)
 	if _, err := rand.Read(token); err != nil {

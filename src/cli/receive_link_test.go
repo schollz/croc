@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/schollz/croc/v11/internal/cli"
 	"github.com/schollz/croc/v11/src/codephrase"
-	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/publicrelay"
@@ -140,56 +140,69 @@ func TestApplyReceiveLinkUsesConfiguredProxy(t *testing.T) {
 		fmt.Fprint(w, `window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["relay.invalid:9009"],"relayPassword":"proxied-password"};`)
 	}))
 	defer proxy.Close()
-	oldSocks5, oldHTTP := comm.Socks5Proxy, comm.HttpProxy
-	t.Cleanup(func() { comm.Socks5Proxy, comm.HttpProxy = oldSocks5, oldHTTP })
-	comm.Socks5Proxy, comm.HttpProxy = "", proxy.URL
+	t.Setenv("SOCKS5_PROXY", "")
 
 	options := croc.Options{SharedSecret: "http://receive.invalid/?code=carroll-fitted-jam"}
 	app := newApp()
 	app.Action = func(c *cli.Context) error { return applyReceiveLink(c, &options) }
-	require.NoError(t, app.Run([]string{"croc"}))
+	require.NoError(t, app.Run([]string{"croc", "--connect", proxy.URL}))
 	require.Equal(t, "relay.invalid:9009", options.RelayAddress)
 	require.Equal(t, "proxied-password", options.RelayPassword)
 }
 
 func TestReceiveLinkProxy(t *testing.T) {
-	oldSocks5, oldHTTP := comm.Socks5Proxy, comm.HttpProxy
-	t.Cleanup(func() { comm.Socks5Proxy, comm.HttpProxy = oldSocks5, oldHTTP })
+	// net/http caches the proxy environment on first use.
+	if os.Getenv("CROC_TEST_LINK_PROXY") == "" {
+		t.Setenv("CROC_TEST_LINK_PROXY", "1")
+		t.Setenv("CROC_DO_CHECK", "0")
+		t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+		t.Setenv("HTTP_PROXY", "http://http-proxy.invalid:3128")
+		t.Setenv("HTTPS_PROXY", "http://https-proxy.invalid:8080")
+		t.Setenv("NO_PROXY", "direct.invalid")
+		for _, key := range []string{"SOCKS5_PROXY", "CROC_RELAY", "CROC_RELAY6", "CROC_STORE_TOKEN", "REQUEST_METHOD"} {
+			unsetEnv(t, key)
+		}
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReceiveLinkProxy$")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return
+	}
+
+	// Stop at the first dial so no DNS lookup or network access is needed.
+	oldTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	transport := oldTransport.(*http.Transport).Clone()
+	transport.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		return nil, fmt.Errorf("dial target %s", addr)
+	}
+	http.DefaultTransport = transport
 	for _, test := range []struct {
-		name, socks5, http, link, want string
+		name, link, want string
+		flags            []string
 	}{
-		{name: "none", link: "https://croc.example.org"},
-		{name: "socks5", socks5: "127.0.0.1:9050", link: "https://croc.example.org", want: "socks5://127.0.0.1:9050"},
-		{name: "http", http: "proxy.example:3128", link: "https://croc.example.org", want: "http://proxy.example:3128"},
-		{name: "both", socks5: "127.0.0.1:9050", http: "proxy.example:3128", link: "https://croc.example.org", want: "socks5://127.0.0.1:9050"},
-		{name: "scheme", http: "https://proxy.example:3128", link: "https://croc.example.org", want: "https://proxy.example:3128"},
-		{name: "localhost", socks5: "127.0.0.1:9050", link: "http://localhost:9014"},
-		{name: "local-ip", socks5: "127.0.0.1:9050", link: "http://192.168.1.10:9014"},
-		{name: "ipv6-local", socks5: "127.0.0.1:9050", link: "http://[::1]:9014"},
-		{name: "invalid", socks5: "user:secret@bad host:1", link: "https://croc.example.org", want: "error"},
+		{"HTTP_PROXY", "http://receive.invalid", "http-proxy.invalid:3128", nil},
+		{"HTTPS_PROXY", "https://receive.invalid", "https-proxy.invalid:8080", nil},
+		{"NO_PROXY HTTP", "http://direct.invalid", "direct.invalid:80", nil},
+		{"NO_PROXY HTTPS", "https://direct.invalid", "direct.invalid:443", nil},
+		{"connect", "https://receive.invalid", "proxy.example:3128", []string{"--connect", "proxy.example:3128"}},
+		{"scheme", "https://receive.invalid", "proxy.example:3128", []string{"--connect", "https://proxy.example:3128"}},
+		{"socks5", "https://receive.invalid", "127.0.0.1:9050", []string{"--socks5", "127.0.0.1:9050"}},
+		{"both", "https://receive.invalid", "127.0.0.1:9050", []string{"--socks5", "127.0.0.1:9050", "--connect", "proxy.example:3128"}},
+		{"localhost", "http://localhost:9014", "localhost:9014", []string{"--socks5", "127.0.0.1:9050"}},
+		{"local-ip", "http://192.168.1.10:9014", "192.168.1.10:9014", []string{"--connect", "proxy.example:3128"}},
+		{"ipv6-local", "http://[::1]:9014", "[::1]:9014", []string{"--socks5", "127.0.0.1:9050"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			comm.Socks5Proxy, comm.HttpProxy = test.socks5, test.http
-			proxy := receiveLinkProxy()
-			if test.socks5 == "" && test.http == "" {
-				require.Nil(t, proxy)
-				return
-			}
-			require.NotNil(t, proxy)
-			proxyURL, err := proxy(httptest.NewRequest(http.MethodGet, test.link+"/config.js", nil))
-			switch test.want {
-			case "error":
-				require.Error(t, err)
-				require.NotContains(t, err.Error(), "secret")
-			case "":
-				require.NoError(t, err)
-				require.Nil(t, proxyURL)
-			default:
-				require.NoError(t, err)
-				require.Equal(t, test.want, proxyURL.String())
-			}
+			args := append([]string{"croc", "--quiet"}, test.flags...)
+			err := newApp().Run(append(args, test.link+"/?code=carroll-fitted-jam"))
+			require.ErrorContains(t, err, "dial target "+test.want)
 		})
 	}
+	t.Run("SOCKS5_PROXY", func(t *testing.T) {
+		t.Setenv("SOCKS5_PROXY", "127.0.0.1:9050")
+		err := newApp().Run([]string{"croc", "--quiet", "https://receive.invalid/?code=carroll-fitted-jam"})
+		require.ErrorContains(t, err, "dial target 127.0.0.1:9050")
+	})
 }
 
 func TestReceiveLinkConnectionOverrides(t *testing.T) {

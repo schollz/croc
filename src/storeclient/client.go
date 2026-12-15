@@ -151,23 +151,8 @@ func (c *Client) httpClient() *http.Client {
 		// across requests, including concurrent chunk transfers.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 
-		// Match the SOCKS5-first precedence used by regular transfers.
-		if comm.Socks5Proxy != "" {
-			proxyStr := comm.Socks5Proxy
-			if !strings.Contains(proxyStr, "://") {
-				proxyStr = "socks5://" + proxyStr
-			}
-			if proxyURL, err := url.Parse(proxyStr); err == nil {
-				transport.Proxy = http.ProxyURL(proxyURL)
-			}
-		} else if comm.HttpProxy != "" {
-			proxyStr := comm.HttpProxy
-			if !strings.Contains(proxyStr, "://") {
-				proxyStr = "http://" + proxyStr
-			}
-			if proxyURL, err := url.Parse(proxyStr); err == nil {
-				transport.Proxy = http.ProxyURL(proxyURL)
-			}
+		if proxyURL, err := comm.ProxyURL(comm.Socks5Proxy, comm.HttpProxy); err == nil && proxyURL != nil {
+			transport.Proxy = http.ProxyURL(proxyURL)
 		}
 
 		c.defaultHTTP = &http.Client{
