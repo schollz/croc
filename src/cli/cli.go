@@ -48,47 +48,16 @@ func RunContext(ctx context.Context) (err error) {
 	// use all of the processors
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
-	// Keep version queries machine-readable, including for older updaters that
-	// combine stdout and stderr when inspecting this executable.
-	versionOnly := len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v")
-	if !versionOnly {
+	app := newApp()
+	app.OnParsed = func(c *cli.Context) {
 		output, colorEnabled := termui.Output(os.Stderr)
-		writeDonationMessage(output, colorEnabled)
+		showStartupMessage(c, output, colorEnabled, comm.LookupTXTWithProxy)
 	}
-	err = newApp().RunContext(ctx, os.Args)
+	err = app.RunContext(ctx, os.Args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	return err
-}
-
-func writeDonationMessage(output io.Writer, colorEnabled bool) {
-	const headline = "help is needed"
-	const donationPrompt = "Every $1 helps sustain croc:"
-	lines := []string{
-		termui.Color("Donations have covered 80% of the $320/month server costs.", termui.Bold+termui.Magenta, colorEnabled),
-		termui.Color("Your contribution is needed to sustain this service.", termui.Magenta, colorEnabled),
-		termui.Color(donationPrompt, termui.Magenta, colorEnabled) + " " +
-			termui.Color("https://github.com/sponsors/schollz", termui.BrightMagenta, colorEnabled),
-		fmt.Sprintf("%*s %s", len(donationPrompt), "BTC:",
-			termui.Color("3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y", termui.BrightMagenta, colorEnabled)),
-		fmt.Sprintf("%*s %s", len(donationPrompt), "PayPal:",
-			termui.Color("https://paypal.me/zackscholl", termui.BrightMagenta, colorEnabled)),
-	}
-	width := len(headline)
-	for _, line := range lines {
-		width = max(width, len(termui.Plain(line)))
-	}
-	heading := strings.Repeat(" ", (width-len(headline))/2) +
-		termui.Color(headline, termui.Bold+termui.BrightMagenta, colorEnabled)
-	lines = append([]string{heading}, lines...)
-	border := termui.Color("+"+strings.Repeat("-", width+2)+"+", termui.Magenta, colorEnabled)
-	side := termui.Color("|", termui.Magenta, colorEnabled)
-	fmt.Fprintln(output, border)
-	for _, line := range lines {
-		fmt.Fprintf(output, "%s %s%s %s\n", side, line, strings.Repeat(" ", width-len(termui.Plain(line))), side)
-	}
-	fmt.Fprintln(output, border)
 }
 
 const (

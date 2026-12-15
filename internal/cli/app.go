@@ -54,6 +54,9 @@ type App struct {
 	categories CommandCategories
 	// An action to execute when the shell completion flag is set
 	BashComplete BashCompleteFunc
+	// OnParsed runs once with the selected command's flags (or the app's
+	// flags for a top-level action), before help or normal command output.
+	OnParsed func(*Context)
 	// An action to execute before any subcommands are run, but after the context is ready
 	// If a non-nil error is returned, no subcommands are run
 	Before BeforeFunc
@@ -261,12 +264,17 @@ func (a *App) RunContext(ctx context.Context, arguments []string) (err error) {
 		return err
 	}
 
-	if !a.HideHelp && checkHelp(context) {
+	showHelp := !a.HideHelp && checkHelp(context)
+	showVersion := !a.HideVersion && checkVersion(context)
+	if a.OnParsed != nil && !showVersion && (showHelp || a.Command(context.Args().First()) == nil) {
+		a.OnParsed(context)
+	}
+	if showHelp {
 		_ = ShowAppHelp(context)
 		return nil
 	}
 
-	if !a.HideVersion && checkVersion(context) {
+	if showVersion {
 		ShowVersion(context)
 		return nil
 	}

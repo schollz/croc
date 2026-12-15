@@ -124,6 +124,9 @@ func (c *Command) Run(ctx *Context) (err error) {
 		return err
 	}
 
+	if ctx.App.OnParsed != nil {
+		ctx.App.OnParsed(context)
+	}
 	if checkCommandHelp(context, c.Name) {
 		return nil
 	}

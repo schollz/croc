@@ -1,0 +1,8 @@
++------------------------------------------------------------------+
+|                          help is needed                          |
+| Donations have covered 80% of the $320/month server costs.       |
+| Your contribution is needed to sustain this service.             |
+| Every $1 helps sustain croc: https://github.com/sponsors/schollz |
+|                         BTC: 3DkN7b4X2qBHA6je6UsnmkcLPJNsrKYN2Y  |
+|                      PayPal: https://paypal.me/zackscholl        |
++------------------------------------------------------------------+

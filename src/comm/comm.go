@@ -50,6 +50,10 @@ func NewConnection(address string, timelimit ...time.Duration) (c *Comm, err err
 // NewConnectionContext gets a new comm to a TCP address and makes direct and
 // proxy dials return promptly when ctx is canceled.
 func NewConnectionContext(ctx context.Context, address string, timelimit ...time.Duration) (c *Comm, err error) {
+	return newConnectionContext(ctx, address, Socks5Proxy, HttpProxy, timelimit...)
+}
+
+func newConnectionContext(ctx context.Context, address, socks5, httpProxy string, timelimit ...time.Duration) (c *Comm, err error) {
 	if ctx == nil {
 		return nil, errors.New("comm connection context is required")
 	}
@@ -64,9 +68,9 @@ func NewConnectionContext(ctx context.Context, address string, timelimit ...time
 	}
 	defer cancel()
 	var connection net.Conn
-	if Socks5Proxy != "" && !utils.IsLocalIP(address) {
+	if socks5 != "" && !utils.IsLocalIP(address) {
 		var dialer proxy.Dialer
-		proxyAddress := Socks5Proxy
+		proxyAddress := socks5
 		// prepend schema if no schema is given
 		if !strings.Contains(proxyAddress, `://`) {
 			proxyAddress = `socks5://` + proxyAddress
@@ -85,9 +89,9 @@ func NewConnectionContext(ctx context.Context, address string, timelimit ...time
 		}
 		log.Debug("dialing with dialer.Dial")
 		connection, err = dialProxyContext(dialCtx, dialer, "tcp", address)
-	} else if HttpProxy != "" && !utils.IsLocalIP(address) {
+	} else if httpProxy != "" && !utils.IsLocalIP(address) {
 		var dialer proxy.Dialer
-		proxyAddress := HttpProxy
+		proxyAddress := httpProxy
 		// prepend schema if no schema is given
 		if !strings.Contains(proxyAddress, `://`) {
 			proxyAddress = `http://` + proxyAddress
