@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>croc - sign in</title>
+<style nonce="{{.Nonce}}">
+:root { color-scheme: dark light; --canvas:#121411; --panel:#050605; --ink:#fff; --muted:#a4a4a4; --line:#4b4b4b; --bad:#ff9b8f; }
+@media (prefers-color-scheme: light) { :root { --canvas:#f2f1ec; --panel:#fff; --ink:#000; --muted:#555; --line:#aaa; --bad:#a3160a; } }
+* { box-sizing: border-box; }
+body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:var(--canvas); color:var(--ink); font:15px/1.5 "JetBrains Mono Variable","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+main { width:100%; max-width:400px; padding:32px; background:var(--panel); border:1px solid var(--line); }
+h1 { margin:0 0 4px; font-size:24px; line-height:1.3; }
+p { margin:0 0 24px; color:var(--muted); }
+label { display:block; margin:0 0 6px; }
+input { width:100%; height:44px; margin:0 0 18px; padding:0 12px; font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:0; }
+button { width:100%; height:46px; margin-top:6px; font:inherit; font-weight:700; color:var(--panel); background:var(--ink); border:0; border-radius:0; cursor:pointer; }
+button:hover { opacity:.85; }
+input:focus-visible, button:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.error { margin:0 0 18px; color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+<h1>croc</h1>
+<p>Sign in to transfer files.</p>
+{{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="username">Username</label>
+<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>
+</main>
+</body>
+</html>

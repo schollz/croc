@@ -50,6 +50,9 @@ type Config struct {
 	DialTimeout    time.Duration
 	PublicAddress  string
 	RelayPassword  string
+	// LoginUser and LoginPassword, set together, require signing in.
+	LoginUser      string
+	LoginPassword  string
 	StaticFiles    fs.FS
 	StoreService   *store.Service
 	UmamiURL       string
@@ -154,6 +157,13 @@ func Handler(config Config) (http.Handler, error) {
 	}
 	mux.Handle("/", h.static)
 	h.routes = mux
+	if normalized.LoginUser != "" {
+		gate, err := newLoginGate(normalized.LoginUser, normalized.LoginPassword, mux)
+		if err != nil {
+			return nil, err
+		}
+		h.routes = gate
+	}
 	return h, nil
 }
 
@@ -253,6 +263,9 @@ func normalizeConfig(config Config) (Config, error) {
 			config.RelayHosts = publicrelay.FallbackRelays()
 			config.DiscoverRelays = true
 		}
+	}
+	if (config.LoginUser == "") != (config.LoginPassword == "") {
+		return Config{}, errors.New("a login needs both a username and a password")
 	}
 	if config.RelayPassword == "" {
 		config.RelayPassword = "pass123"
