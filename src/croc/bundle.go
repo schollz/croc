@@ -74,9 +74,7 @@ func bundleVisibleError(err error) error {
 
 type bundlePreflight struct{ requested, eligible bool }
 
-// Negotiated capabilities and retained logical identities outlive a connection.
 type bundleClientState struct {
-	identities     []string
 	peerHandshake  bool
 	peerNative     bool
 	manifestNative bool
@@ -718,13 +716,7 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 			return fmt.Errorf("publish bundle member %q: %w", destination, err)
 		}
 		c.FilesHasFinished[index] = struct{}{}
-		if len(c.bundles.identities) > index {
-			if c.bundleCommitted == nil {
-				c.bundleCommitted = make(map[string]FileInfo)
-			}
-			c.bundleCommitted[c.bundles.identities[index]] = info
-		}
-		c.markFileWrittenByReceiver(index)
+		c.FilesToTransfer[index].written = true
 		c.numberOfTransferredFiles++
 		c.fmtPrintUpdate()
 		log.Debugf("bundle member committed: %s (%s)", destination, hex.EncodeToString(info.Hash))
@@ -833,51 +825,5 @@ func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, i
 			current++
 		}
 		display.advance(c.FilesToTransfer[indices[current]].Name, indices[current]+1, int64(length))
-	}
-}
-
-// A manifest index has no identity across attempts. Retain only accepted
-// destinations whose original logical metadata still matches, then let normal
-// preflight hash the on-disk destination again before skipping it.
-func bundleFileIdentity(info FileInfo) string {
-	data, _ := json.Marshal(struct {
-		Path     string
-		Size     int64
-		Hash     []byte
-		Mode     os.FileMode
-		Modified string
-		Temp     bool
-		Symlink  string
-	}{path.Join(info.FolderRemote, info.Name), info.Size, info.Hash, info.Mode, info.ModTime.UTC().Format("2006-01-02T15:04:05.999999999Z"), info.TempFile, info.Symlink})
-	return string(data)
-}
-
-func (c *Client) restoreBundleDestinations() error {
-	c.bundles.identities = make([]string, len(c.FilesToTransfer))
-	c.FilesHasFinished = make(map[int]struct{})
-	c.FilesToTransferCurrentNum = 0
-	for index, info := range c.FilesToTransfer {
-		identity := bundleFileIdentity(info)
-		c.bundles.identities[index] = identity
-		if accepted, ok := c.bundleCommitted[identity]; ok {
-			c.FilesToTransfer[index].Name = accepted.Name
-			c.FilesToTransfer[index].FolderRemote = accepted.FolderRemote
-		} else if name, ok := c.receiveRenames[identity]; ok {
-			c.FilesToTransfer[index].Name = name
-		}
-	}
-	_, _, err := validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer)
-	return err
-}
-
-func (c *Client) retainCompletedReceiveIdentities() {
-	for index := range c.FilesHasFinished {
-		if index < 0 || index >= len(c.FilesToTransfer) || index >= len(c.bundles.identities) {
-			continue
-		}
-		if c.bundleCommitted == nil {
-			c.bundleCommitted = make(map[string]FileInfo)
-		}
-		c.bundleCommitted[c.bundles.identities[index]] = c.FilesToTransfer[index]
 	}
 }

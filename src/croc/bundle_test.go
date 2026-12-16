@@ -342,25 +342,26 @@ func TestBundleNegotiationAndLifecycleRejectLegacyMessages(t *testing.T) {
 func TestBundleReconnectUsesLogicalIdentity(t *testing.T) {
 	c := bundleTestClient(t)
 	original := c.FilesToTransfer[0]
-	accepted := original
-	accepted.Name = "a (1).bin"
-	c.bundleCommitted = map[string]FileInfo{bundleFileIdentity(original): accepted}
+	c.FilesToTransfer[0].renameDestination("a (1).bin")
+	c.FilesToTransfer[0].written = true
 	c.FilesHasFinished[0] = struct{}{}
+	c.retainReceiveDestinations()
+	c.FilesToTransfer[0] = original
 	// A preceding manifest insertion changes every index; only the validated
 	// identity may recover the accepted rename, and it still needs disk preflight.
 	inserted := c.FilesToTransfer[3]
 	inserted.Name = "inserted.bin"
 	c.FilesToTransfer = append([]FileInfo{inserted}, c.FilesToTransfer...)
-	if err := c.restoreBundleDestinations(); err != nil {
+	if err := c.beginReceiveManifest(); err != nil {
 		t.Fatal(err)
 	}
-	if c.FilesToTransfer[1].Name != accepted.Name || len(c.FilesHasFinished) != 0 {
+	if c.FilesToTransfer[1].Name != "a (1).bin" || !c.FilesToTransfer[1].completedBefore || len(c.FilesHasFinished) != 0 {
 		t.Fatal("trusted stale index or lost accepted name")
 	}
 	changed := original
 	changed.Hash = make([]byte, 8)
 	c.FilesToTransfer = []FileInfo{changed}
-	if err := c.restoreBundleDestinations(); err != nil {
+	if err := c.beginReceiveManifest(); err != nil {
 		t.Fatal(err)
 	}
 	if c.FilesToTransfer[0].Name != original.Name {

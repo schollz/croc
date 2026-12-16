@@ -158,3 +158,20 @@ func TestExactHashDecisionIsConsumed(t *testing.T) {
 		t.Fatal("exact decision was not consumed")
 	}
 }
+
+func TestReconnectClearsExactHashDecisions(t *testing.T) {
+	c := progressiveTestClient(progressiveHashAlgorithm)
+	c.Options.IsSender = false
+	c.Options.Curve = "p256"
+	c.pakePassphrase = "passphrase"
+	c.nextReconnectRoom = "next-room"
+	c.exactHashPending = 1
+	c.exactHashLocal = []byte("partial")
+	c.exactHashResults[0] = true
+	if err := c.resetForReconnectAttempt(1); err != nil {
+		t.Fatal(err)
+	}
+	if c.exactHashPending != -1 || c.exactHashLocal != nil || len(c.exactHashResults) != 0 {
+		t.Fatal("kept an exact hash request or result from an earlier manifest")
+	}
+}

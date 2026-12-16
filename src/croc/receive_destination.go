@@ -1,0 +1,95 @@
+package croc
+
+import (
+	"cmp"
+	"os"
+	"time"
+)
+
+// Manifest positions can change on reconnect. Match the normalized sender
+// metadata, including the digest that may arrive after the initial offer.
+type receiveIdentity struct {
+	folder, name, hash, symlink string
+	size                        int64
+	mode                        os.FileMode
+	modified                    time.Time
+	temp                        bool
+}
+
+func (f FileInfo) receiveIdentity() receiveIdentity {
+	return receiveIdentity{
+		folder:   f.FolderRemote,
+		name:     cmp.Or(f.offeredName, f.Name),
+		hash:     string(f.Hash),
+		symlink:  f.Symlink,
+		size:     f.Size,
+		mode:     f.Mode,
+		modified: f.ModTime.UTC(),
+		temp:     f.TempFile,
+	}
+}
+
+func (f *FileInfo) renameDestination(name string) {
+	f.offeredName = cmp.Or(f.offeredName, f.Name)
+	f.Name = name
+}
+
+// Planning a rename doesn't mean we opened the file. Likewise an unchanged
+// local file can be complete without ever having been written by this client.
+type receiveDestination struct {
+	name               string
+	written, completed bool
+}
+
+func (c *Client) retainReceiveDestinations() {
+	for i, file := range c.FilesToTransfer {
+		_, completed := c.FilesHasFinished[i]
+		if !completed && !file.written && file.offeredName == "" {
+			continue
+		}
+		if c.receiveDestinations == nil {
+			c.receiveDestinations = make(map[receiveIdentity]receiveDestination)
+		}
+		c.receiveDestinations[file.receiveIdentity()] = receiveDestination{
+			name:      file.Name,
+			written:   file.written,
+			completed: completed || file.completedBefore,
+		}
+	}
+}
+
+func (c *Client) beginReceiveManifest() error {
+	// Always run preflight again, even for previously completed files.
+	c.FilesHasFinished = make(map[int]struct{})
+	c.FilesToTransferCurrentNum = 0
+	return c.restoreDestinations(c.FilesToTransfer)
+}
+
+// Apply a whole offer or a single newly prepared file. Any restored name
+// must still be unique across the entire manifest.
+func (c *Client) restoreDestinations(files []FileInfo) error {
+	if len(c.receiveDestinations) == 0 {
+		return nil
+	}
+	renamed := false
+	for i := range files {
+		file := &files[i]
+		if c.progressiveHashActive() && !file.Prepared {
+			continue
+		}
+		dest, ok := c.receiveDestinations[file.receiveIdentity()]
+		if !ok {
+			continue
+		}
+		file.written, file.completedBefore = dest.written, dest.completed
+		if file.Name != dest.name {
+			file.renameDestination(dest.name)
+			renamed = true
+		}
+	}
+	if renamed {
+		_, _, err := validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer)
+		return err
+	}
+	return nil
+}

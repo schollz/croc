@@ -2,6 +2,7 @@ package croc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 func overwriteTestClient(t *testing.T, file FileInfo, options Options) *Client {
@@ -359,9 +362,18 @@ func TestDeclinedArchiveSurvivesReconnect(t *testing.T) {
 	}
 }
 
+func renameTestClient(t *testing.T, algorithm string) *Client {
+	t.Helper()
+	client := overwriteTestClient(t, FileInfo{}, Options{
+		HashAlgorithm: algorithm, NoPrompt: true, Rename: true, Curve: "p256",
+	})
+	client.pakePassphrase = "passphrase"
+	return client
+}
+
 // offerAgain hands the client the file list the way a sender does, first (attempt 0)
 // or after a reconnect.
-func offerAgain(t *testing.T, client *Client, offered FileInfo, attempt int) {
+func offerAgain(t *testing.T, client *Client, attempt int, offered ...FileInfo) {
 	t.Helper()
 	if attempt == 0 {
 		client.resetLifecycle()
@@ -374,7 +386,10 @@ func offerAgain(t *testing.T, client *Client, offered FileInfo, attempt int) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := client.processSenderInfo(SenderInfo{FilesToTransfer: []FileInfo{offered}, NextReconnectRoom: "next-room"}); err != nil {
+	client.peerProgressiveHash = client.Options.HashAlgorithm == progressiveHashAlgorithm
+	if _, err := client.processSenderInfo(SenderInfo{
+		FilesToTransfer: offered, HashAlgorithm: client.Options.HashAlgorithm, NextReconnectRoom: "next-room",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.updateIfRecipientHasFileInfo(); err != nil {
@@ -389,10 +404,9 @@ func TestRenamedFileKeepsItsNameAfterReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	offered := FileInfo{Name: "video.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644}
-	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Curve: "p256"})
-	client.pakePassphrase = "passphrase"
+	client := renameTestClient(t, defaultHashAlgorithm)
 	for attempt := range 3 {
-		offerAgain(t, client, offered, attempt)
+		offerAgain(t, client, attempt, offered)
 		if contents, err := os.ReadFile("video.mkv"); err != nil || string(contents) != original {
 			t.Fatalf("attempt %d: existing video.mkv changed: %d bytes, err %v", attempt, len(contents), err)
 		}
@@ -405,16 +419,121 @@ func TestRenamedFileKeepsItsNameAfterReconnect(t *testing.T) {
 func TestFreshRenameFileResumesAfterReconnect(t *testing.T) {
 	t.Chdir(t.TempDir())
 	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
-	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Curve: "p256"})
-	client.pakePassphrase = "passphrase"
+	client := renameTestClient(t, defaultHashAlgorithm)
 	for attempt := range 2 {
-		offerAgain(t, client, offered, attempt)
+		offerAgain(t, client, attempt, offered)
 	}
 	if got := client.FilesToTransfer[0].Name; got != "big.iso" {
 		t.Fatalf("receiving %q after reconnect, want the partial big.iso", got)
 	}
 	if _, err := os.Stat("big (1).iso"); !os.IsNotExist(err) {
 		t.Fatalf("partial file was renamed away after reconnect: %v", err)
+	}
+}
+
+func TestRenameReconnectReorderedFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	one := FileInfo{Name: "one.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	two := one
+	two.Name = "two.mkv"
+	for _, file := range []FileInfo{one, two} {
+		if err := os.WriteFile(file.Name, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := renameTestClient(t, defaultHashAlgorithm)
+	offerAgain(t, client, 0, one, two)
+	offerAgain(t, client, 1, two, one)
+	for i, file := range []FileInfo{two, one} {
+		if data, err := os.ReadFile(file.Name); err != nil || string(data) != "mine" {
+			t.Fatalf("%s changed after reordering: %d bytes, err %v", file.Name, len(data), err)
+		}
+		if !client.receiverWroteFile(i) {
+			t.Fatalf("lost track of the partial file for %s", file.Name)
+		}
+	}
+	if got := client.FilesToTransfer[0].Name; got != "two (1).mkv" {
+		t.Fatalf("opened %q after reordering", got)
+	}
+	decision, err := client.preflightReceiveFile(1)
+	if err != nil || !decision.requested || decision.fresh || client.FilesToTransfer[1].Name != "one (1).mkv" {
+		t.Fatalf("failed to resume the moved partial file: %+v, %v", decision, err)
+	}
+}
+
+func preparedFileMessage(t *testing.T, hash []byte) message.Message {
+	t.Helper()
+	payload, err := json.Marshal(filePrepared{Index: 0, Hash: hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return message.Message{Type: message.TypeFilePrepared, Bytes: payload}
+}
+
+func TestRenameReconnectProgressiveHash(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "video.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	if err := os.WriteFile(offered.Name, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := renameTestClient(t, progressiveHashAlgorithm)
+	hash := []byte("incoming digest")
+	prepared := preparedFileMessage(t, hash)
+	// The first manifest has no digest. A retry can include it immediately
+	// or deliver it later in another file-prepared message.
+	for attempt := range 3 {
+		file := offered
+		if attempt == 1 {
+			file.Prepared, file.Hash = true, hash
+		}
+		offerAgain(t, client, attempt, file)
+		if !file.Prepared {
+			if client.CurrentFile != nil {
+				t.Fatal("opened a file before receiving its digest")
+			}
+			if err := client.processMessageFilePrepared(prepared); err != nil {
+				t.Fatal(err)
+			}
+			if err := client.updateIfRecipientHasFileInfo(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if data, err := os.ReadFile(offered.Name); err != nil || string(data) != "mine" {
+			t.Fatalf("attempt %d changed original: %d bytes, err %v", attempt, len(data), err)
+		}
+		if got := client.FilesToTransfer[0].Name; got != "video (1).mkv" {
+			t.Fatalf("attempt %d receiving %q", attempt, got)
+		}
+	}
+}
+
+func TestRenameReconnectChangedDigest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	file := FileInfo{Name: "video.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644, Hash: []byte("first")}
+	client := renameTestClient(t, defaultHashAlgorithm)
+	offerAgain(t, client, 0, file)
+	file.Hash = []byte("second")
+	offerAgain(t, client, 1, file)
+	if got := client.FilesToTransfer[0].Name; got != "video (1).mkv" {
+		t.Fatalf("changed file inherited a previous write to %q", got)
+	}
+}
+
+func TestRenameReconnectLateHashRejectsCollision(t *testing.T) {
+	t.Chdir(t.TempDir())
+	file := FileInfo{Name: "video.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644, Prepared: true, Hash: []byte("digest")}
+	if err := os.WriteFile(file.Name, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := renameTestClient(t, progressiveHashAlgorithm)
+	offerAgain(t, client, 0, file)
+	prepared := preparedFileMessage(t, file.Hash)
+	file.Prepared, file.Hash = false, nil
+	other := file
+	other.Name = "VIDEO (1).MKV"
+	offerAgain(t, client, 1, file, other)
+	if err := client.processMessageFilePrepared(prepared); !errors.Is(err, receivefs.ErrPathCollision) {
+		t.Fatalf("restored a conflicting destination: %v", err)
 	}
 }
 

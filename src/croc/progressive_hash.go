@@ -58,7 +58,17 @@ func (c *Client) processMessageFilePrepared(m message.Message) error {
 	file.Hash = append([]byte(nil), prepared.Hash...)
 	file.IsCompressed = prepared.IsCompressed
 	file.Prepared = true
-	return nil
+	// Only now can the receiver match the original offer across retries.
+	return c.restoreDestinations(c.FilesToTransfer[prepared.Index : prepared.Index+1])
+}
+
+// Exact hash requests and answers use indexes in a single manifest.
+func (c *Client) resetExactHashes() {
+	c.exactHashMu.Lock()
+	defer c.exactHashMu.Unlock()
+	c.exactHashPending = -1
+	c.exactHashLocal = nil
+	c.exactHashResults = make(map[int]bool)
 }
 
 func (c *Client) beginExactHash(index int, filename string) error {

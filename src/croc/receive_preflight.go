@@ -37,10 +37,6 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		return receiveDecision{}, err
 	}
 	exists := err == nil
-	retained := false
-	if index < len(c.bundles.identities) {
-		_, retained = c.bundleCommitted[c.bundles.identities[index]]
-	}
 	matches := false
 	if exists && file.Size > 0 && file.Symlink == "" && stat.Mode().IsRegular() && stat.Size() == file.Size {
 		hash, err := c.hashReceiveFile(c.clientContext(), destination, c.Options.HashAlgorithm, receiveFileHash)
@@ -63,10 +59,10 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			}
 		}
 	}
-	if exists && retained && file.Size == 0 && file.Symlink == "" && stat.Mode().IsRegular() && stat.Size() == 0 {
+	if exists && file.completedBefore && file.Size == 0 && file.Symlink == "" && stat.Mode().IsRegular() && stat.Size() == 0 {
 		matches = true
 	}
-	if exists && retained && file.Symlink != "" && stat.Mode()&os.ModeSymlink != 0 {
+	if exists && file.completedBefore && file.Symlink != "" && stat.Mode()&os.ModeSymlink != 0 {
 		target, err := root.Readlink(destination)
 		if err != nil {
 			return receiveDecision{}, err
@@ -79,7 +75,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			c.FilesHasFinished = make(map[int]struct{})
 		}
 		c.FilesHasFinished[index] = struct{}{}
-		if !retained && !c.receiverWroteFile(index) {
+		if !file.completedBefore && !file.written {
 			c.numberOfUnchangedFiles++
 		}
 		if !file.ModTime.IsZero() && file.Symlink == "" {
@@ -90,20 +86,14 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		return receiveDecision{}, nil
 	}
 	textArtifact := c.Options.SendingText && strings.HasPrefix(path.Base(file.Name), "croc-stdin-")
-	if exists && !textArtifact && c.Options.Rename && !c.receiverWroteFile(index) {
+	if exists && !textArtifact && c.Options.Rename && !file.written {
 		name, err := c.unusedReceiveName(root, index)
 		if err != nil {
 			return receiveDecision{}, err
 		}
 		output, color := termui.Output(os.Stderr)
 		fmt.Fprintf(output, "Receiving %s as %s\n", quotedFilename(file.Name, color), quotedFilename(name, color))
-		c.FilesToTransfer[index].Name = name
-		if index < len(c.bundles.identities) {
-			if c.receiveRenames == nil {
-				c.receiveRenames = make(map[string]string)
-			}
-			c.receiveRenames[c.bundles.identities[index]] = name
-		}
+		c.FilesToTransfer[index].renameDestination(name)
 		return receiveDecision{requested: true, fresh: true}, nil
 	}
 	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !c.receiveChoices[index] {

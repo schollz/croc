@@ -214,8 +214,7 @@ type Client struct {
 	receiveChoices                  map[int]bool
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
-	bundleCommitted                 map[string]FileInfo
-	receiveRenames                  map[string]string
+	receiveDestinations             map[receiveIdentity]receiveDestination
 	bundles                         bundleClientState
 	Options                         Options
 	Pake                            *pake.Pake
@@ -319,10 +318,6 @@ type Client struct {
 	finishedNum              int
 	numberOfTransferredFiles int
 	numberOfUnchangedFiles   int
-	// filesWrittenByReceiver tracks destination indexes this session opened
-	// or created. --stdout cleanup must not remove a skipped or unchanged file:
-	// FilesToTransferCurrentNum stays at zero when nothing was written.
-	filesWrittenByReceiver   map[int]struct{}
 	preparedHashAlgorithm    string
 	sourceSnapshots          []os.FileInfo
 	remainingPreparationOnce sync.Once
@@ -377,6 +372,12 @@ type FileInfo struct {
 	declined bool
 	// skipReason is receiver-local; manifest indexes remain unchanged.
 	skipReason error
+
+	// Receiver-local state for the current manifest. Only a matching offer
+	// can inherit a destination from a previous attempt.
+	offeredName     string
+	written         bool
+	completedBefore bool
 }
 
 // RemoteFileRequest requests specific bytes
@@ -444,8 +445,7 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 	c = new(Client)
 	c.warningOutput = os.Stderr
 	c.startup.start()
-	c.exactHashPending = -1
-	c.exactHashResults = make(map[int]bool)
+	c.resetExactHashes()
 	if transport == nil {
 		transport = defaultTailcatDataTransport()
 	}
@@ -829,7 +829,7 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.peerChunkedFileInfo = false
 	c.peerStagedTransport = false
 	c.peerImplicitTailcatReady = false
-	c.retainCompletedReceiveIdentities()
+	c.resetExactHashes()
 	c.bundles = bundleClientState{}
 	c.receiveChoices = nil
 	c.clearIncomingFileManifest()
@@ -2654,7 +2654,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	c.TotalNumberFolders = senderInfo.TotalNumberFolders
 	// a reconnect offers the file list again, keep what the user already declined
 	declined := make(map[string]bool)
-	c.retainCompletedReceiveIdentities()
+	c.retainReceiveDestinations()
 	for _, fi := range c.FilesToTransfer {
 		if fi.declined {
 			declined[path.Join(fi.FolderRemote, fi.Name)] = true
@@ -2668,7 +2668,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	for i, fi := range c.FilesToTransfer {
 		c.FilesToTransfer[i].declined = declined[path.Join(fi.FolderRemote, fi.Name)]
 	}
-	if err = c.restoreBundleDestinations(); err != nil {
+	if err = c.beginReceiveManifest(); err != nil {
 		return true, err
 	}
 	if err = validateSendingTextOffer(senderInfo.SendingText, c.FilesToTransfer, c.EmptyFoldersToTransfer, c.TotalNumberFolders); err != nil {
@@ -3435,7 +3435,7 @@ func (c *Client) recipientInitializeFile() (err error) {
 			return err
 		}
 	}
-	c.markFileWrittenByReceiver(c.FilesToTransferCurrentNum)
+	c.FilesToTransfer[c.FilesToTransferCurrentNum].written = true
 	return
 }
 
@@ -3561,23 +3561,13 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 	}
 	c.setProgressBar(c.newProgressBar(1, formatDescription(description), 0))
 	c.finishProgress()
-	c.markFileWrittenByReceiver(i)
+	c.FilesToTransfer[i].written = true
 	return
 }
 
-func (c *Client) markFileWrittenByReceiver(index int) {
-	if c.filesWrittenByReceiver == nil {
-		c.filesWrittenByReceiver = make(map[int]struct{})
-	}
-	c.filesWrittenByReceiver[index] = struct{}{}
-}
-
+// In particular, --stdout cleanup must never remove a skipped or unchanged file.
 func (c *Client) receiverWroteFile(index int) bool {
-	if index < 0 || index >= len(c.FilesToTransfer) {
-		return false
-	}
-	_, wrote := c.filesWrittenByReceiver[index]
-	return wrote
+	return index >= 0 && index < len(c.FilesToTransfer) && c.FilesToTransfer[index].written
 }
 
 var receiveFileHash = utils.HashOpenFileCtx

@@ -148,7 +148,7 @@ func TestSymlinkReceiveSkipScheduling(t *testing.T) {
 						return err
 					}
 					client.warnSkippedSymlinks()
-					if err = client.restoreBundleDestinations(); err != nil {
+					if err = client.beginReceiveManifest(); err != nil {
 						return err
 					}
 					return client.updateIfRecipientHasFileInfo()
