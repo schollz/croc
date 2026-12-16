@@ -222,7 +222,9 @@ session, including `/ws` and the stored-transfer API.
 Serve the site over HTTPS and have the reverse proxy set `X-Forwarded-Proto`,
 so the session cookie is marked `Secure`. The login covers the website only: it
 does not protect the relay, and command-line transfers do not use it. `croc
-store` cannot upload to or download from a site that requires a login.
+store` cannot upload to or download from a site that requires a login. A stored
+link opened while signed out loses its `#` key during sign-in; open it again
+afterwards.
 
 ## Production topology
 
