@@ -3,6 +3,7 @@ package webrelay
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -38,9 +39,7 @@ func postLogin(t *testing.T, client *http.Client, server, user, password, next s
 	form := url.Values{"username": {user}, "password": {password}, "next": {next}}
 	request, err := http.NewRequest(http.MethodPost, server+"/login", strings.NewReader(form.Encode()))
 	require.NoError(t, err)
-	for key, values := range header {
-		request.Header[key] = values
-	}
+	maps.Copy(request.Header, header)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := client.Do(request)
 	require.NoError(t, err)
