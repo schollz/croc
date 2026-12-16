@@ -13,6 +13,7 @@ import (
 	"github.com/rivo/uniseg"
 	"github.com/schollz/croc/v11/internal/banner"
 	"github.com/schollz/croc/v11/internal/cli"
+	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/termui"
 )
 
@@ -61,10 +62,10 @@ func proxyFlag(c *cli.Context, name string) string {
 }
 
 func skipStartupMessage(c *cli.Context) bool {
-	if c.Bool("local") || c.Bool("quiet") {
+	if c.String("relay") != models.DEFAULT_RELAY || c.String("relay6") != models.DEFAULT_RELAY6 {
 		return true
 	}
-	if c.Bool("remember") || (c.IsSet("local") && c.IsSet("quiet")) {
+	if c.Bool("remember") || (c.IsSet("relay") && c.IsSet("relay6")) {
 		return false
 	}
 	// The banner precedes the normal transfer option loading.
@@ -77,12 +78,13 @@ func skipStartupMessage(c *cli.Context) bool {
 	default:
 		return false
 	}
-	var saved struct{ OnlyLocal, Quiet bool }
+	var saved struct{ RelayAddress, RelayAddress6 string }
 	data, err := os.ReadFile(file)
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		return false
 	}
-	return (!c.IsSet("local") && saved.OnlyLocal) || (!c.IsSet("quiet") && saved.Quiet)
+	return resolveRelayAddress(c, "relay", models.DEFAULT_RELAY, saved.RelayAddress) != models.DEFAULT_RELAY ||
+		resolveRelayAddress(c, "relay6", models.DEFAULT_RELAY6, saved.RelayAddress6) != models.DEFAULT_RELAY6
 }
 
 func writeStartupMessage(out io.Writer, color bool, lines []string) {
