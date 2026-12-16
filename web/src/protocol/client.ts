@@ -344,7 +344,7 @@ function requestedOffset(offset: number, ranges: number[] | null | undefined) {
   return false;
 }
 
-async function sendFileData(
+export async function sendFileData(
   prepared: { file: Blob; size: number },
   ranges: number[] | null,
   sockets: CrocSocket[],
