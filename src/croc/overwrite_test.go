@@ -359,6 +359,65 @@ func TestDeclinedArchiveSurvivesReconnect(t *testing.T) {
 	}
 }
 
+// offerAgain hands the client the file list the way a sender does, first (attempt 0)
+// or after a reconnect.
+func offerAgain(t *testing.T, client *Client, offered FileInfo, attempt int) {
+	t.Helper()
+	if attempt == 0 {
+		client.resetLifecycle()
+	} else {
+		if client.CurrentFile != nil {
+			_ = client.CurrentFile.Close()
+			client.CurrentFile = nil
+		}
+		if err := client.resetForReconnectAttempt(attempt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.processSenderInfo(SenderInfo{FilesToTransfer: []FileInfo{offered}, NextReconnectRoom: "next-room"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.updateIfRecipientHasFileInfo(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenamedFileKeepsItsNameAfterReconnect(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const original = "the user's own video file"
+	if err := os.WriteFile("video.mkv", []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	offered := FileInfo{Name: "video.mkv", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Curve: "p256"})
+	client.pakePassphrase = "passphrase"
+	for attempt := range 3 {
+		offerAgain(t, client, offered, attempt)
+		if contents, err := os.ReadFile("video.mkv"); err != nil || string(contents) != original {
+			t.Fatalf("attempt %d: existing video.mkv changed: %d bytes, err %v", attempt, len(contents), err)
+		}
+		if got := client.FilesToTransfer[0].Name; got != "video (1).mkv" {
+			t.Fatalf("attempt %d: receiving %q, want %q", attempt, got, "video (1).mkv")
+		}
+	}
+}
+
+func TestFreshRenameFileResumesAfterReconnect(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Curve: "p256"})
+	client.pakePassphrase = "passphrase"
+	for attempt := range 2 {
+		offerAgain(t, client, offered, attempt)
+	}
+	if got := client.FilesToTransfer[0].Name; got != "big.iso" {
+		t.Fatalf("receiving %q after reconnect, want the partial big.iso", got)
+	}
+	if _, err := os.Stat("big (1).iso"); !os.IsNotExist(err) {
+		t.Fatalf("partial file was renamed away after reconnect: %v", err)
+	}
+}
+
 func TestDeclinedFileIsNotPromptedAgain(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeTestZip(t, "keep.zip", map[string]string{"mine.txt": "mine"})

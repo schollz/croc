@@ -215,6 +215,7 @@ type Client struct {
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
 	bundleCommitted                 map[string]FileInfo
+	receiveRenames                  map[string]string
 	bundles                         bundleClientState
 	Options                         Options
 	Pake                            *pake.Pake

@@ -98,6 +98,12 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		output, color := termui.Output(os.Stderr)
 		fmt.Fprintf(output, "Receiving %s as %s\n", quotedFilename(file.Name, color), quotedFilename(name, color))
 		c.FilesToTransfer[index].Name = name
+		if index < len(c.bundles.identities) {
+			if c.receiveRenames == nil {
+				c.receiveRenames = make(map[string]string)
+			}
+			c.receiveRenames[c.bundles.identities[index]] = name
+		}
 		return receiveDecision{requested: true, fresh: true}, nil
 	}
 	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !c.receiveChoices[index] {

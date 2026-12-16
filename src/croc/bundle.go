@@ -862,6 +862,8 @@ func (c *Client) restoreBundleDestinations() error {
 		if accepted, ok := c.bundleCommitted[identity]; ok {
 			c.FilesToTransfer[index].Name = accepted.Name
 			c.FilesToTransfer[index].FolderRemote = accepted.FolderRemote
+		} else if name, ok := c.receiveRenames[identity]; ok {
+			c.FilesToTransfer[index].Name = name
 		}
 	}
 	_, _, err := validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer)
