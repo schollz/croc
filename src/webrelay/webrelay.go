@@ -30,6 +30,7 @@ import (
 
 const (
 	defaultDialTimeout     = 10 * time.Second
+	defaultKeepAlive       = 25 * time.Second
 	maxWebSocketMessage    = 65 * 1024 * 1024
 	curlInstallerEvent     = "installer-curl"
 	curlInstallerEventPath = "/"
@@ -48,14 +49,17 @@ type Config struct {
 	AllowedPorts   []string
 	OriginPatterns []string
 	DialTimeout    time.Duration
-	PublicAddress  string
-	RelayPassword  string
-	StaticFiles    fs.FS
-	StoreService   *store.Service
-	UmamiURL       string
-	UmamiWebsiteID string
-	GoogleAdSense  string
-	GoogleAdsTXT   string
+	// KeepAliveInterval is the time between WebSocket pings. They keep quiet
+	// control connections open through proxies that close idle ones.
+	KeepAliveInterval time.Duration
+	PublicAddress     string
+	RelayPassword     string
+	StaticFiles       fs.FS
+	StoreService      *store.Service
+	UmamiURL          string
+	UmamiWebsiteID    string
+	GoogleAdSense     string
+	GoogleAdsTXT      string
 
 	trackCurlInstaller func()
 }
@@ -73,6 +77,7 @@ type handler struct {
 	allowedPorts   map[string]struct{}
 	originPatterns []string
 	dialTimeout    time.Duration
+	keepAlive      time.Duration
 	runtimeConfig  runtimeConfig
 	static         http.Handler
 }
@@ -111,6 +116,7 @@ func Handler(config Config) (http.Handler, error) {
 		allowedPorts:    make(map[string]struct{}, len(normalized.AllowedPorts)),
 		originPatterns:  normalized.OriginPatterns,
 		dialTimeout:     normalized.DialTimeout,
+		keepAlive:       normalized.KeepAliveInterval,
 		runtimeConfig: runtimeConfig{
 			GatewayURL: "/ws",
 			RelayAddresses: func() []string {
@@ -309,6 +315,9 @@ func normalizeConfig(config Config) (Config, error) {
 	if config.DialTimeout <= 0 {
 		config.DialTimeout = defaultDialTimeout
 	}
+	if config.KeepAliveInterval <= 0 {
+		config.KeepAliveInterval = defaultKeepAlive
+	}
 	return config, nil
 }
 
@@ -405,6 +414,8 @@ func (h *handler) websocket(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.Close()
 	}()
 
+	go keepAlive(streamCtx, socket, h.keepAlive)
+
 	errc := make(chan error, 2)
 	var closeOnce sync.Once
 	closeConnections := func() {
@@ -425,6 +436,21 @@ func (h *handler) websocket(w http.ResponseWriter, r *http.Request) {
 	go copyStream(web, upstream)
 	<-errc
 	<-errc
+}
+
+// keepAlive pings until ctx ends. A failed ping is ignored: the copy loops own
+// the connection and report its errors.
+func keepAlive(ctx context.Context, socket *websocket.Conn, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = socket.Ping(ctx)
+		}
+	}
 }
 
 type staticHandler struct {
