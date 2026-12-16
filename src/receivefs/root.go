@@ -143,8 +143,7 @@ func (r *Root) Rename(oldName, newName string) error {
 }
 
 // PublishNew publishes a staged regular file without replacing a destination
-// that appeared after preflight. Link supplies an atomic no-replace operation;
-// both names remain scoped to the receive root.
+// that appeared after preflight. Both names remain scoped to the receive root.
 func (r *Root) PublishNew(staged, destination string) error {
 	oldClean, err := native(staged, false)
 	if err != nil {
@@ -161,7 +160,7 @@ func (r *Root) PublishNew(staged, destination string) error {
 		return err
 	}
 	if err = r.root.Link(oldClean, newClean); err != nil {
-		return err
+		return r.publishAfterLinkError(oldClean, newClean, err)
 	}
 	return r.root.Remove(oldClean)
 }
