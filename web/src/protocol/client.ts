@@ -55,6 +55,10 @@ import { maxTextTransferBytes } from "./types";
 import { protocolEngine } from "./engine";
 
 const CHUNK_SIZE = 32 * 1024;
+// Chunks read from disk at once while sending (8 MiB).
+const READ_BLOCK_CHUNKS = 256;
+// Blocks in flight: one is read while another is sent.
+const READ_AHEAD = 2;
 const MAX_DECOMPRESSED_CHUNK_SIZE = CHUNK_SIZE + 8;
 const PER_FILE_COMPRESSION_FEATURE = "per-file-compression-v1";
 const HANDSHAKE = textEncoder.encode("handshake");
@@ -344,7 +348,7 @@ function requestedOffset(offset: number, ranges: number[] | null | undefined) {
   return false;
 }
 
-async function sendFileData(
+export async function sendFileData(
   prepared: { file: Blob; size: number },
   ranges: number[] | null,
   sockets: CrocSocket[],
@@ -355,34 +359,59 @@ async function sendFileData(
 ) {
   const engine = protocolEngine();
   const chunkCount = Math.ceil(prepared.size / CHUNK_SIZE);
+  let nextBlock = 0;
   let sent = 0;
 
-  await Promise.all(
-    sockets.map(async (socket, socketIndex) => {
+  // Every Blob.slice().arrayBuffer() opens the file again, which can take up to
+  // a second on machines that inspect file access. Reading a block at a time
+  // pays that cost once per 256 chunks instead of once per chunk.
+  const sendBlocks = async () => {
+    while (nextBlock < chunkCount) {
+      checkAbort(signal);
+      const first = nextBlock;
+      nextBlock += READ_BLOCK_CHUNKS;
+      const wanted: number[] = [];
       for (
-        let chunkIndex = socketIndex;
-        chunkIndex < chunkCount;
-        chunkIndex += sockets.length
+        let index = first;
+        index < Math.min(first + READ_BLOCK_CHUNKS, chunkCount);
+        index += 1
       ) {
-        checkAbort(signal);
-        const position = chunkIndex * CHUNK_SIZE;
-        if (!requestedOffset(position, ranges)) continue;
-        const data = new Uint8Array(
-          await prepared.file
-            .slice(position, position + CHUNK_SIZE)
-            .arrayBuffer(),
-        );
-        const plain = new Uint8Array(8 + data.byteLength);
-        new DataView(plain.buffer).setBigUint64(0, BigInt(position), true);
-        plain.set(data, 8);
-        await socket.send(
-          await engine.encodeChunk(cipherHandle, plain, compressed),
-        );
-        sent += data.byteLength;
-        progress(sent, position, data.byteLength);
+        if (requestedOffset(index * CHUNK_SIZE, ranges)) wanted.push(index);
       }
-    }),
-  );
+      if (wanted.length === 0) continue;
+
+      const start = wanted[0] * CHUNK_SIZE;
+      const end = Math.min(
+        (wanted[wanted.length - 1] + 1) * CHUNK_SIZE,
+        prepared.size,
+      );
+      const block = new Uint8Array(
+        await prepared.file.slice(start, end).arrayBuffer(),
+      );
+      await Promise.all(
+        sockets.map(async (socket, socketIndex) => {
+          for (const chunkIndex of wanted) {
+            if (chunkIndex % sockets.length !== socketIndex) continue;
+            checkAbort(signal);
+            const position = chunkIndex * CHUNK_SIZE;
+            const data = block.subarray(
+              position - start,
+              position - start + CHUNK_SIZE,
+            );
+            const plain = new Uint8Array(8 + data.byteLength);
+            new DataView(plain.buffer).setBigUint64(0, BigInt(position), true);
+            plain.set(data, 8);
+            await socket.send(
+              await engine.encodeChunk(cipherHandle, plain, compressed),
+            );
+            sent += data.byteLength;
+            progress(sent, position, data.byteLength);
+          }
+        }),
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: READ_AHEAD }, sendBlocks));
 }
 
 export async function sendFiles(options: {

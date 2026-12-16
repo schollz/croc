@@ -4,6 +4,7 @@ const engineMocks = vi.hoisted(() => ({
   decrypt: vi.fn(),
   decompress: vi.fn(),
   compress: vi.fn(async (input: Uint8Array) => input),
+  encodeChunk: vi.fn(async (_handle: number, input: Uint8Array) => input),
 }));
 
 vi.mock("./compression", () => ({
@@ -20,6 +21,7 @@ import {
   prepareFiles,
   prepareText,
   requirePakeVersion,
+  sendFileData,
 } from "./client";
 import type { CrocSocket } from "./transport";
 import type { OfferedFile, ReceiveSink } from "./types";
@@ -212,6 +214,72 @@ describe("DataReceiver failure handling", () => {
       32 * 1024 + 8,
     );
     receiver.stop();
+  });
+});
+
+describe("sendFileData", () => {
+  const chunk = 32 * 1024;
+  function setup(size: number) {
+    const contents = new Uint8Array(size).map((_, index) => (index * 31) % 251);
+    const blob = new Blob([contents]);
+    const slice = vi.spyOn(blob, "slice");
+    const sent: { socket: number; position: number; data: Uint8Array }[] = [];
+    const sockets = [0, 1, 2, 3].map(
+      (socket) =>
+        ({
+          send: async (bytes: Uint8Array) => {
+            const view = new DataView(bytes.buffer, bytes.byteOffset, 8);
+            sent.push({
+              socket,
+              position: Number(view.getBigUint64(0, true)),
+              data: bytes.slice(8),
+            });
+          },
+        }) as unknown as CrocSocket,
+    );
+    return { contents, blob, slice, sent, sockets };
+  }
+
+  it("reads the file in large blocks and sends every chunk once", async () => {
+    const size = 300 * chunk + 17;
+    const { contents, blob, slice, sent, sockets } = setup(size);
+    const progress = vi.fn();
+    await sendFileData({ file: blob, size }, null, sockets, 1, false, progress);
+
+    expect(slice).toHaveBeenCalledTimes(2);
+    expect(sent).toHaveLength(301);
+    const rebuilt = new Uint8Array(size);
+    for (const { socket, position, data } of sent) {
+      expect((position / chunk) % 4).toBe(socket);
+      rebuilt.set(data, position);
+    }
+    expect(Buffer.compare(rebuilt, contents)).toBe(0);
+    expect(progress.mock.lastCall?.[0]).toBe(size);
+  });
+
+  it("sends only the requested ranges when resuming", async () => {
+    const size = 600 * chunk;
+    const { blob, slice, sent, sockets } = setup(size);
+    const ranges = [chunk, 5 * chunk, 1, 590 * chunk, 10];
+    await sendFileData({ file: blob, size }, ranges, sockets, 1, false, vi.fn());
+
+    expect(sent.map((item) => item.position / chunk).sort((a, b) => a - b)).toEqual([
+      5, 590, 591, 592, 593, 594, 595, 596, 597, 598, 599,
+    ]);
+    expect(slice.mock.calls).toEqual([
+      [5 * chunk, 6 * chunk],
+      [590 * chunk, 600 * chunk],
+    ]);
+  });
+
+  it("stops when the transfer is cancelled", async () => {
+    const { blob, sent, sockets } = setup(4 * chunk);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      sendFileData({ file: blob, size: 4 * chunk }, null, sockets, 1, false, vi.fn(), controller.signal),
+    ).rejects.toThrow();
+    expect(sent).toEqual([]);
   });
 });
 
