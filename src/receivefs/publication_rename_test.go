@@ -1,8 +1,12 @@
+//go:build linux || windows
+
 package receivefs
 
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 )
@@ -13,8 +17,8 @@ func TestPublishAfterLinkDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	const staged = "nested/.file.part"
-	const destination = "nested/file"
+	staged := filepath.Join("nested", ".file.part")
+	destination := filepath.Join("nested", "filé")
 	if err = root.WriteFileAtomic(staged, []byte("verified"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +28,12 @@ func TestPublishAfterLinkDenied(t *testing.T) {
 	}
 
 	denied := &os.LinkError{Op: "linkat", Err: syscall.EPERM}
+	if runtime.GOOS == "windows" {
+		denied.Err = syscall.Errno(1) // ERROR_INVALID_FUNCTION on exFAT
+	}
+	if err = root.publishAfterLinkError(staged, "file", denied); err != denied {
+		t.Fatalf("unexpected cross-directory fallback: %v", err)
+	}
 	if err = root.WriteFileAtomic(destination, []byte("existing"), 0o600); err != nil {
 		t.Fatal(err)
 	}
