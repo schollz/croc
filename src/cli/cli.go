@@ -223,12 +223,12 @@ func newApp() *cli.App {
 		&cli.BoolFlag{Name: "no-compress", Usage: "disable compression"},
 		&cli.BoolFlag{Name: "ask", Usage: "make sure sender and recipient are prompted"},
 		&cli.BoolFlag{Name: "confirm", Usage: "require both users to compare two verification words before transfer"},
-		&cli.BoolFlag{Name: "local", Usage: "force to use only local connections"},
+		&cli.BoolFlag{Name: "local", Usage: "use only local connections for transfers (startup banner lookup still applies)"},
 		&cli.BoolFlag{Name: "ignore-stdin", Usage: "ignore piped stdin"},
 		&cli.BoolFlag{Name: "overwrite", Usage: "do not prompt to overwrite or resume"},
 		&cli.BoolFlag{Name: "rename", Usage: "receive files that already exist under a new name instead of prompting"},
 		&cli.BoolFlag{Name: "testing", Usage: "flag for testing purposes"},
-		&cli.BoolFlag{Name: "quiet", Usage: "disable output except required SAS verification"},
+		&cli.BoolFlag{Name: "quiet", Usage: "disable output except the startup banner and required SAS verification"},
 		&cli.BoolFlag{Name: "disable-clipboard", Usage: "disable copy to clipboard"},
 		&cli.BoolFlag{Name: "extended-clipboard", Usage: "copy full command with secret as env variable to clipboard"},
 		&cli.BoolFlag{Name: "no-update-check", Usage: "skip the update check on send and receive", EnvVars: []string{"CROC_NO_UPDATE_CHECK"}},
@@ -237,8 +237,8 @@ func newApp() *cli.App {
 		&cli.StringFlag{Name: "pake", Value: string(pakekey.ModeAuto), Usage: "peer key exchange (auto prefers PQ with SPAKE2 compatibility; pq requires P-384/ML-KEM-1024; spake2 requires SPAKE2)"},
 		&cli.StringFlag{Name: "curve", Value: pakekey.DefaultCurve, Usage: "choose a peer key-exchange curve and select SPAKE2 (" + strings.Join(pake.AvailableCurves(), ", ") + ")"},
 		&cli.StringFlag{Name: "ip", Value: "", Usage: "set sender ip if known e.g. 10.0.0.1:9009, [::1]:9009"},
-		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "address of the relay", EnvVars: []string{"CROC_RELAY"}},
-		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "ipv6 address of the relay", EnvVars: []string{"CROC_RELAY6"}},
+		&cli.StringFlag{Name: "relay", Value: models.DEFAULT_RELAY, Usage: "relay address (a custom address skips the startup banner lookup)", EnvVars: []string{"CROC_RELAY"}},
+		&cli.StringFlag{Name: "relay6", Value: models.DEFAULT_RELAY6, Usage: "IPv6 relay address (a custom address skips the startup banner lookup)", EnvVars: []string{"CROC_RELAY6"}},
 		&cli.StringFlag{Name: "out", Value: ".", Usage: "specify an output folder to receive the file"},
 		&cli.StringFlag{Name: "pass", Value: models.DEFAULT_PASSPHRASE, Usage: "password for the relay", EnvVars: []string{"CROC_PASS"}},
 		&cli.StringFlag{Name: "web-url", Value: "https://getcroc.com", Usage: "web client origin for the receive link and QR code", EnvVars: []string{"CROC_WEB_URL"}},
@@ -607,6 +607,13 @@ func applyRememberedBoolFlags(c *cli.Context, options, remembered *croc.Options,
 	}
 }
 
+func resolveRelayAddress(c *cli.Context, flag, current, saved string) string {
+	if address, ok := strings.CutPrefix(saved, "non-default:"); ok && !c.IsSet(flag) {
+		return strings.TrimSpace(address)
+	}
+	return current
+}
+
 func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Options) {
 	applyRememberedBoolFlags(c, options, remembered, rememberedCommonBoolFlags)
 	if !c.IsSet("pass") && remembered.RelayPassword != "" {
@@ -621,14 +628,8 @@ func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Opti
 	if !c.IsSet("multicast") && remembered.MulticastAddress != "" {
 		options.MulticastAddress = remembered.MulticastAddress
 	}
-	if !c.IsSet("relay") && strings.HasPrefix(remembered.RelayAddress, "non-default:") {
-		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress, "non-default:")
-		options.RelayAddress = strings.TrimSpace(rememberedAddr)
-	}
-	if !c.IsSet("relay6") && strings.HasPrefix(remembered.RelayAddress6, "non-default:") {
-		rememberedAddr := strings.TrimPrefix(remembered.RelayAddress6, "non-default:")
-		options.RelayAddress6 = strings.TrimSpace(rememberedAddr)
-	}
+	options.RelayAddress = resolveRelayAddress(c, "relay", options.RelayAddress, remembered.RelayAddress)
+	options.RelayAddress6 = resolveRelayAddress(c, "relay6", options.RelayAddress6, remembered.RelayAddress6)
 }
 
 func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
