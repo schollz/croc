@@ -631,6 +631,60 @@ func TestWebSocketForwardsBinaryStream(t *testing.T) {
 	assert.Equal(t, payload, received)
 }
 
+func TestWebSocketPingsIdleConnections(t *testing.T) {
+	host, port := startEchoServer(t)
+	handler, err := Handler(Config{
+		RelayHost:         host,
+		AllowedPorts:      []string{port},
+		OriginPatterns:    []string{"example.test"},
+		StaticFiles:       testSite(),
+		KeepAliveInterval: 10 * time.Millisecond,
+	})
+	require.NoError(t, err)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	pings := make(chan struct{}, 16)
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?relay=0&port=" + port
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	connection, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://example.test"}},
+		OnPingReceived: func(context.Context, []byte) bool {
+			select {
+			case pings <- struct{}{}:
+			default:
+			}
+			return true
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = connection.CloseNow() })
+
+	received := make(chan []byte, 1)
+	go func() {
+		if _, data, readErr := connection.Read(ctx); readErr == nil {
+			received <- data
+		}
+	}()
+	for range 3 {
+		select {
+		case <-pings:
+		case <-ctx.Done():
+			t.Fatal("idle connection was not pinged")
+		}
+	}
+
+	// Pings must not disturb the byte stream.
+	require.NoError(t, connection.Write(ctx, websocket.MessageBinary, []byte("after idle")))
+	select {
+	case data := <-received:
+		assert.Equal(t, "after idle", string(data))
+	case <-ctx.Done():
+		t.Fatal("stream stopped after pings")
+	}
+}
+
 func TestRejectsUnexpectedOrigin(t *testing.T) {
 	host, port := startEchoServer(t)
 	handler, err := Handler(Config{
