@@ -41,6 +41,8 @@ func TestPAKEModeDefaultRememberedAndExplicit(t *testing.T) {
 
 func TestPQRejectsUnsupportedUsesBeforeConnecting(t *testing.T) {
 	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	// Keep the background update check from writing its cache during cleanup.
+	t.Setenv("CROC_DO_CHECK", "0")
 	t.Setenv("CROC_SECRET", "")
 	for _, test := range []struct {
 		args []string
