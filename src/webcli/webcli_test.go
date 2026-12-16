@@ -313,3 +313,21 @@ func TestDeterminePassReadsFilesAndTrims(t *testing.T) {
 		t.Fatalf("password = %q, want secret", actual)
 	}
 }
+
+func TestLoginFlags(t *testing.T) {
+	t.Setenv("CROC_WEB_USER", "ada")
+	t.Setenv("CROC_WEB_PASSWORD", "from environment")
+	app := newApp(context.Background())
+	app.Action = func(ctx *internalcli.Context) error {
+		if got := ctx.String("login-user"); got != "ada" {
+			t.Errorf("login user = %q", got)
+		}
+		if got := ctx.String("login-password"); got != "from environment" {
+			t.Errorf("login password = %q", got)
+		}
+		return nil
+	}
+	if err := app.Run([]string{"croc-web"}); err != nil {
+		t.Fatal(err)
+	}
+}
