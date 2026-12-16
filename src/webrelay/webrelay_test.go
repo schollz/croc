@@ -634,11 +634,11 @@ func TestWebSocketForwardsBinaryStream(t *testing.T) {
 func TestWebSocketPingsIdleConnections(t *testing.T) {
 	host, port := startEchoServer(t)
 	handler, err := Handler(Config{
-		RelayHost:         host,
-		AllowedPorts:      []string{port},
-		OriginPatterns:    []string{"example.test"},
-		StaticFiles:       testSite(),
-		KeepAliveInterval: 10 * time.Millisecond,
+		RelayHost:      host,
+		AllowedPorts:   []string{port},
+		OriginPatterns: []string{"example.test"},
+		StaticFiles:    testSite(),
+		PingInterval:   10 * time.Millisecond,
 	})
 	require.NoError(t, err)
 	server := httptest.NewServer(handler)

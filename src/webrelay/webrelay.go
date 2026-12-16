@@ -49,17 +49,17 @@ type Config struct {
 	AllowedPorts   []string
 	OriginPatterns []string
 	DialTimeout    time.Duration
-	// KeepAliveInterval is the time between WebSocket pings. They keep quiet
+	// PingInterval is the time between WebSocket pings. They keep quiet
 	// control connections open through proxies that close idle ones.
-	KeepAliveInterval time.Duration
-	PublicAddress     string
-	RelayPassword     string
-	StaticFiles       fs.FS
-	StoreService      *store.Service
-	UmamiURL          string
-	UmamiWebsiteID    string
-	GoogleAdSense     string
-	GoogleAdsTXT      string
+	PingInterval   time.Duration
+	PublicAddress  string
+	RelayPassword  string
+	StaticFiles    fs.FS
+	StoreService   *store.Service
+	UmamiURL       string
+	UmamiWebsiteID string
+	GoogleAdSense  string
+	GoogleAdsTXT   string
 
 	trackCurlInstaller func()
 }
@@ -116,7 +116,7 @@ func Handler(config Config) (http.Handler, error) {
 		allowedPorts:    make(map[string]struct{}, len(normalized.AllowedPorts)),
 		originPatterns:  normalized.OriginPatterns,
 		dialTimeout:     normalized.DialTimeout,
-		keepAlive:       normalized.KeepAliveInterval,
+		keepAlive:       normalized.PingInterval,
 		runtimeConfig: runtimeConfig{
 			GatewayURL: "/ws",
 			RelayAddresses: func() []string {
@@ -315,8 +315,8 @@ func normalizeConfig(config Config) (Config, error) {
 	if config.DialTimeout <= 0 {
 		config.DialTimeout = defaultDialTimeout
 	}
-	if config.KeepAliveInterval <= 0 {
-		config.KeepAliveInterval = defaultKeepAlive
+	if config.PingInterval <= 0 {
+		config.PingInterval = defaultKeepAlive
 	}
 	return config, nil
 }
