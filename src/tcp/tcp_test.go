@@ -199,11 +199,8 @@ func TestAdmitToRoomJoinsAtCapacityAndExcludesFullRooms(t *testing.T) {
 	s := newDefaultServer()
 	defer s.stop.Cancel()
 	s.maxRoomsOpen = 1
-	s.rooms.rooms = map[string]roomInfo{
-		"joining": {
-			opened: time.Now().Add(-time.Minute),
-		},
-	}
+	s.rooms.rooms = make(map[string]roomInfo)
+	s.admitToRoom("joining", nil)
 
 	joined := s.admitToRoom("joining", nil)
 	assert.False(t, joined.created)

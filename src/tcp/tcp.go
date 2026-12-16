@@ -54,11 +54,12 @@ type server struct {
 }
 
 type roomInfo struct {
-	first             *comm.Comm
-	second            *comm.Comm
-	opened            time.Time
-	full              bool
-	firstConfirmation chan error
+	first      *comm.Comm
+	second     *comm.Comm
+	opened     time.Time
+	full       bool
+	joined     chan struct{}
+	firstReady chan error
 }
 
 type roomMap struct {
@@ -70,7 +71,7 @@ type roomAdmission struct {
 	created           bool
 	full              bool
 	otherConnection   *comm.Comm
-	firstConfirmation chan error
+	firstReady        chan error
 	evicted           bool
 	evictedRoom       string
 	evictedConnection *comm.Comm
@@ -128,7 +129,8 @@ func (s *server) admitToRoom(room string, c *comm.Comm) roomAdmission {
 		roomData.second = c
 		roomData.full = true
 		s.rooms.rooms[room] = roomData
-		return roomAdmission{otherConnection: roomData.first, firstConfirmation: roomData.firstConfirmation}
+		close(roomData.joined)
+		return roomAdmission{otherConnection: roomData.first, firstReady: roomData.firstReady}
 	}
 
 	waitingRooms := 0
@@ -154,11 +156,12 @@ func (s *server) admitToRoom(room string, c *comm.Comm) roomAdmission {
 		result.evictedRoom = oldestRoom
 		result.evictedConnection = oldestRoomData.first
 	}
-	result.firstConfirmation = make(chan error, 1)
+	result.firstReady = make(chan error, 1)
 	s.rooms.rooms[room] = roomInfo{
-		first:             c,
-		opened:            time.Now(),
-		firstConfirmation: result.firstConfirmation,
+		first:      c,
+		opened:     time.Now(),
+		joined:     make(chan struct{}),
+		firstReady: result.firstReady,
 	}
 	return result
 }
@@ -314,7 +317,6 @@ func (s *server) serve(listener net.Listener) error {
 			c := comm.New(connection)
 			handshake, errCommunication := s.clientHandshake(c, handshakeDeadline, firstMessageDeadline)
 			releaseHandshake()
-			room := handshake.room
 			if errCommunication != nil {
 				var netErr net.Error
 				if errors.As(errCommunication, &netErr) && netErr.Timeout() {
@@ -328,7 +330,7 @@ func (s *server) serve(listener net.Listener) error {
 				connection.Close()
 				return
 			}
-			if room == pingRoom {
+			if handshake.room == pingRoom {
 				log.Debugf("got ping")
 				connection.Close()
 				return
@@ -338,52 +340,52 @@ func (s *server) serve(listener net.Listener) error {
 				connection.Close()
 				return
 			}
-			room, errCommunication = s.clientCommunication(c, handshake)
-			if errCommunication != nil {
+			if _, errCommunication := s.clientCommunication(c, handshake); errCommunication != nil {
 				log.Debugf("relay-%s: %s", connection.RemoteAddr().String(), errCommunication.Error())
 				connection.Close()
-				return
-			}
-			ticker := time.NewTicker(1 * time.Second)
-			defer ticker.Stop()
-			for {
-				// check connection
-				log.Tracef("checking waiting relay connection for %+v", c)
-				deleteIt := false
-				s.rooms.Lock()
-				roomData, ok := s.rooms.rooms[room]
-				if !ok {
-					log.Debug("room is gone")
-					s.rooms.Unlock()
-					return
-				}
-				if roomData.first != nil && roomData.second != nil {
-					log.Debug("rooms ready")
-					s.rooms.Unlock()
-					break
-				}
-				if roomData.first != nil {
-					errSend := roomData.first.Send([]byte{1})
-					if errSend != nil {
-						log.Debug(errSend)
-						deleteIt = true
-					}
-				}
-				s.rooms.Unlock()
-				if deleteIt {
-					s.deleteRoom(room)
-					break
-				}
-				select {
-				case <-s.stop.ctx.Done():
-					log.Tracef("check: %v", s.stop.ctx.Err())
-					s.deleteRoom(room)
-					return
-				case <-ticker.C:
-					// time.Sleep(1 * time.Second)
-				}
 			}
 		}(connection, handshakeDeadline, firstMessageDeadline, releaseHandshake)
+	}
+}
+
+const keepaliveWriteTimeout = 5 * time.Second
+
+// waitForPeer owns all writes to the first peer until the second peer can
+// start forwarding. A join can happen during a write, but never waits for
+// that write under the room map lock.
+func (s *server) waitForPeer(room string, first *comm.Comm) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		s.rooms.Lock()
+		data, ok := s.rooms.rooms[room]
+		s.rooms.Unlock()
+		if !ok || data.first != first {
+			return net.ErrClosed
+		}
+		if data.full {
+			return nil
+		}
+
+		conn := first.Connection()
+		if err := conn.SetWriteDeadline(time.Now().Add(keepaliveWriteTimeout)); err != nil {
+			return err
+		}
+		sendErr := first.Send([]byte{1})
+		clearErr := conn.SetWriteDeadline(time.Time{})
+		if sendErr != nil {
+			return sendErr
+		}
+		if clearErr != nil {
+			return clearErr
+		}
+
+		select {
+		case <-s.stop.ctx.Done():
+			return s.stop.ctx.Err()
+		case <-data.joined:
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -395,34 +397,33 @@ func (s *server) deleteOldRooms() {
 		ticker.Stop()
 		log.Debug("room cleanup stopped")
 	}()
-	for next := true; next; {
-		roomsToDelete := []string{}
+	for {
+		stopping := false
 		select {
 		case <-ticker.C:
-			s.rooms.Lock()
-			for room, roomData := range s.rooms.rooms {
-				if time.Since(roomData.opened) > s.roomTTL {
-					roomsToDelete = append(roomsToDelete, room)
-				}
-			}
-			s.rooms.Unlock()
 		case <-s.stop.ctx.Done():
 			if server := s.getServer(); server != nil {
 				log.Debugf("stop TCP server on %s", server.Addr())
 				server.Close()
 				time.Sleep(time.Millisecond)
 			}
-			log.Debug("stop room cleanup fired")
-			s.rooms.Lock()
-			for room := range s.rooms.rooms {
-				roomsToDelete = append(roomsToDelete, room)
-			}
-			s.rooms.Unlock()
-			next = false
+			stopping = true
 		}
-		for _, room := range roomsToDelete {
-			s.deleteRoom(room)
-			log.Debug("waiting room cleaned up")
+
+		var removed []roomInfo
+		s.rooms.Lock()
+		for room, data := range s.rooms.rooms {
+			if stopping || time.Since(data.opened) > s.roomTTL {
+				delete(s.rooms.rooms, room)
+				removed = append(removed, data)
+			}
+		}
+		s.rooms.Unlock()
+		for _, data := range removed {
+			data.close()
+		}
+		if stopping {
+			return
 		}
 	}
 }
@@ -620,20 +621,17 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 		}
 	}
 
-	// create the room if it is new
 	if admission.created {
-		// tell the client that they got the room
-
 		err = sendAdmission("ok")
-		// Publishing the room lets the second peer join before this write
-		// completes. It must wait for this result before starting the pipe.
-		admission.firstConfirmation <- err
-		if err != nil {
-			log.Error(err)
-			s.deleteRoom(room)
-			return
+		if err == nil {
+			err = s.waitForPeer(room, c)
 		}
-		log.Debug("room has first peer")
+		// Forwarding uses the raw socket. Hand it off only after the admission
+		// response and any in-flight keepalive (including deadline reset).
+		admission.firstReady <- err
+		if err != nil {
+			s.deleteRoom(room, c)
+		}
 		return
 	}
 	if admission.full {
@@ -646,6 +644,7 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 	}
 	log.Debug("room has second peer")
 	otherConnection := admission.otherConnection
+	defer s.deleteRoom(room, otherConnection)
 
 	// Confirm admission before exposing the second peer to frames that the
 	// waiting peer may already have buffered. Starting the pipe first can race
@@ -653,16 +652,14 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 	// second client to interpret that frame as a relay response.
 	err = sendAdmission("ok")
 	if err != nil {
-		s.deleteRoom(room)
 		return
 	}
 	select {
-	case err = <-admission.firstConfirmation:
+	case err = <-admission.firstReady:
 		if err != nil {
 			return room, err
 		}
 	case <-s.stop.ctx.Done():
-		s.deleteRoom(room)
 		return room, s.stop.ctx.Err()
 	}
 	if s.roomPaired != nil {
@@ -682,26 +679,29 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 	}(otherConnection, c, &wg)
 	wg.Wait()
 
-	// delete room
-	s.deleteRoom(room)
 	return
 }
 
-func (s *server) deleteRoom(room string) {
+// A name may have been reused after eviction or expiry.
+func (s *server) deleteRoom(room string, first *comm.Comm) {
 	s.rooms.Lock()
-	defer s.rooms.Unlock()
-	roomData, ok := s.rooms.rooms[room]
-	if !ok {
+	data, ok := s.rooms.rooms[room]
+	if !ok || data.first != first {
+		s.rooms.Unlock()
 		return
 	}
-	log.Debug("deleting room")
-	if roomData.first != nil {
-		roomData.first.Close()
-	}
-	if roomData.second != nil {
-		roomData.second.Close()
-	}
 	delete(s.rooms.rooms, room)
+	s.rooms.Unlock()
+	data.close()
+}
+
+func (r roomInfo) close() {
+	if r.first != nil {
+		r.first.Close()
+	}
+	if r.second != nil {
+		r.second.Close()
+	}
 }
 
 // pipe creates a full-duplex pipe between the two sockets and
