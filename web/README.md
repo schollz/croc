@@ -201,6 +201,29 @@ The unified server exposes:
   binary WebSocket; both values must be in the configured allowlists
 - `/api/v1/store/transfers` and its descendants when `--store-dir` is set
 
+## Requiring a login
+
+A self-hosted site is open to anyone who can reach it. To require signing in,
+set a username and a password:
+
+```bash
+CROC_WEB_USER=ada \
+CROC_WEB_PASSWORD=/run/secrets/croc-web-password \
+croc-web --bind 127.0.0.1:9014 files.example.com
+```
+
+The same settings are available as `--login-user` and `--login-password`. The
+password may be given directly or as the path of a file that contains it; avoid
+the flag on shared machines, where other users can see command lines. Visitors
+get a sign-in page that password managers can fill, and stay signed in for 12
+hours or until the server restarts. Every route except `GET /healthz` needs the
+session, including `/ws` and the stored-transfer API.
+
+Serve the site over HTTPS and have the reverse proxy set `X-Forwarded-Proto`,
+so the session cookie is marked `Secure`. The login covers the website only: it
+does not protect the relay, and command-line transfers do not use it. `croc
+store` cannot upload to or download from a site that requires a login.
+
 ## Production topology
 
 Run `croc-web` behind an HTTPS reverse proxy:
