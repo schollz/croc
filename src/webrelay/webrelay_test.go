@@ -602,27 +602,48 @@ func TestWebSocketRoutesByRelayIndex(t *testing.T) {
 	assert.Equal(t, "second", string(response))
 }
 
-func TestWebSocketForwardsBinaryStream(t *testing.T) {
+func dialEchoGateway(t *testing.T, pingInterval time.Duration, onPing func(context.Context, []byte) bool) (context.Context, *websocket.Conn) {
+	t.Helper()
 	host, port := startEchoServer(t)
-	handler, err := Handler(Config{
+	gateway, err := Handler(Config{
 		RelayHost:      host,
 		AllowedPorts:   []string{port},
 		OriginPatterns: []string{"example.test"},
 		StaticFiles:    testSite(),
+		PingInterval:   pingInterval,
 	})
 	require.NoError(t, err)
-	server := httptest.NewServer(handler)
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		gateway.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 
 	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?relay=0&port=" + port
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	connection, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{"https://example.test"}},
+		HTTPHeader:     http.Header{"Origin": []string{"https://example.test"}},
+		OnPingReceived: onPing,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = connection.CloseNow() })
+	t.Cleanup(func() {
+		_ = connection.CloseNow()
+		// The handler joins both copy workers and the ping worker before
+		// returning, even if it was waiting for a pong during shutdown.
+		select {
+		case <-done:
+			assert.Empty(t, gateway.(*handler).activeAddresses)
+		case <-ctx.Done():
+			t.Error("gateway did not finish after the client disconnected")
+		}
+	})
+	return ctx, connection
+}
 
+func TestWebSocketForwardsBinaryStream(t *testing.T) {
+	ctx, connection := dialEchoGateway(t, 0, nil)
 	payload := []byte("croc\x05\x00\x00\x00hello")
 	require.NoError(t, connection.Write(ctx, websocket.MessageBinary, payload))
 	messageType, received, err := connection.Read(ctx)
@@ -632,56 +653,69 @@ func TestWebSocketForwardsBinaryStream(t *testing.T) {
 }
 
 func TestWebSocketPingsIdleConnections(t *testing.T) {
-	host, port := startEchoServer(t)
-	handler, err := Handler(Config{
-		RelayHost:      host,
-		AllowedPorts:   []string{port},
-		OriginPatterns: []string{"example.test"},
-		StaticFiles:    testSite(),
-		PingInterval:   10 * time.Millisecond,
-	})
-	require.NoError(t, err)
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
+	for _, tc := range []struct {
+		name string
+		pong bool
+	}{
+		{"responding", true},
+		{"missing pong", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pings := make(chan struct{}, 3)
+			ctx, connection := dialEchoGateway(t, 10*time.Millisecond, func(context.Context, []byte) bool {
+				select {
+				case pings <- struct{}{}:
+				default:
+				}
+				return tc.pong
+			})
 
-	pings := make(chan struct{}, 16)
-	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?relay=0&port=" + port
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	connection, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{"https://example.test"}},
-		OnPingReceived: func(context.Context, []byte) bool {
-			select {
-			case pings <- struct{}{}:
-			default:
+			// A reader must be active for the client to process control frames.
+			var data []byte
+			var readErr error
+			readDone := make(chan struct{})
+			go func() {
+				_, data, readErr = connection.Read(ctx)
+				close(readDone)
+			}()
+			for range 3 {
+				select {
+				case <-pings:
+				case <-readDone:
+					t.Fatalf("unexpected read before echo: %q, %v", data, readErr)
+				case <-ctx.Done():
+					t.Fatal("idle connection was not pinged")
+				}
 			}
-			return true
-		},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = connection.CloseNow() })
 
-	received := make(chan []byte, 1)
-	go func() {
-		if _, data, readErr := connection.Read(ctx); readErr == nil {
-			received <- data
-		}
-	}()
-	for range 3 {
-		select {
-		case <-pings:
-		case <-ctx.Done():
-			t.Fatal("idle connection was not pinged")
-		}
+			require.NoError(t, connection.Write(ctx, websocket.MessageBinary, []byte("after idle")))
+			<-readDone
+			require.NoError(t, readErr)
+			assert.Equal(t, "after idle", string(data))
+		})
 	}
+}
 
-	// Pings must not disturb the byte stream.
-	require.NoError(t, connection.Write(ctx, websocket.MessageBinary, []byte("after idle")))
+func TestWebSocketClosesDuringPing(t *testing.T) {
+	ping := make(chan struct{}, 1)
+	ctx, connection := dialEchoGateway(t, 10*time.Millisecond, func(context.Context, []byte) bool {
+		select {
+		case ping <- struct{}{}:
+		default:
+		}
+		return false
+	})
+	readDone := make(chan error, 1)
+	go func() {
+		_, _, err := connection.Read(ctx)
+		readDone <- err
+	}()
 	select {
-	case data := <-received:
-		assert.Equal(t, "after idle", string(data))
+	case <-ping:
+		_ = connection.CloseNow()
+		require.Error(t, <-readDone)
 	case <-ctx.Done():
-		t.Fatal("stream stopped after pings")
+		t.Fatal("did not receive ping before disconnect")
 	}
 }
 

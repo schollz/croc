@@ -30,7 +30,7 @@ import (
 
 const (
 	defaultDialTimeout     = 10 * time.Second
-	defaultKeepAlive       = 25 * time.Second
+	defaultPingInterval    = 25 * time.Second
 	maxWebSocketMessage    = 65 * 1024 * 1024
 	curlInstallerEvent     = "installer-curl"
 	curlInstallerEventPath = "/"
@@ -77,7 +77,7 @@ type handler struct {
 	allowedPorts   map[string]struct{}
 	originPatterns []string
 	dialTimeout    time.Duration
-	keepAlive      time.Duration
+	pingInterval   time.Duration
 	runtimeConfig  runtimeConfig
 	static         http.Handler
 }
@@ -116,7 +116,7 @@ func Handler(config Config) (http.Handler, error) {
 		allowedPorts:    make(map[string]struct{}, len(normalized.AllowedPorts)),
 		originPatterns:  normalized.OriginPatterns,
 		dialTimeout:     normalized.DialTimeout,
-		keepAlive:       normalized.PingInterval,
+		pingInterval:    normalized.PingInterval,
 		runtimeConfig: runtimeConfig{
 			GatewayURL: "/ws",
 			RelayAddresses: func() []string {
@@ -316,7 +316,7 @@ func normalizeConfig(config Config) (Config, error) {
 		config.DialTimeout = defaultDialTimeout
 	}
 	if config.PingInterval <= 0 {
-		config.PingInterval = defaultKeepAlive
+		config.PingInterval = defaultPingInterval
 	}
 	return config, nil
 }
@@ -408,47 +408,38 @@ func (h *handler) websocket(w http.ResponseWriter, r *http.Request) {
 
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	web := websocket.NetConn(streamCtx, socket, websocket.MessageBinary)
-	defer func() {
+	// Either copy finishing ends the stream. Unblock the other copy and the
+	// ping worker before releasing the relay address.
+	closeConnections := sync.OnceFunc(func() {
 		cancelStream()
-		_ = web.Close()
 		_ = upstream.Close()
-	}()
-
-	go keepAlive(streamCtx, socket, h.keepAlive)
-
-	errc := make(chan error, 2)
-	var closeOnce sync.Once
-	closeConnections := func() {
-		closeOnce.Do(func() {
-			cancelStream()
-			_ = web.Close()
-			_ = upstream.Close()
-		})
-	}
+		_ = web.Close()
+	})
 	copyStream := func(dst io.Writer, src io.Reader) {
-		buffer := make([]byte, 64*1024)
-		_, copyErr := io.CopyBuffer(dst, src, buffer)
-		errc <- copyErr
-		closeConnections()
+		defer closeConnections()
+		_, _ = io.CopyBuffer(dst, src, make([]byte, 64*1024))
 	}
 
-	go copyStream(upstream, web)
-	go copyStream(web, upstream)
-	<-errc
-	<-errc
+	var workers sync.WaitGroup
+	workers.Go(func() { keepAlive(streamCtx, socket, h.pingInterval) })
+	workers.Go(func() { copyStream(upstream, web) })
+	workers.Go(func() { copyStream(web, upstream) })
+	workers.Wait()
 }
 
-// keepAlive pings until ctx ends. A failed ping is ignored: the copy loops own
-// the connection and report its errors.
-func keepAlive(ctx context.Context, socket *websocket.Conn, interval time.Duration) {
-	ticker := time.NewTicker(interval)
+// keepAlive keeps proxies from expiring idle WebSockets. Ping waits for a
+// pong, so bound that wait to one interval. Only the copy loops end the stream.
+func keepAlive(ctx context.Context, socket *websocket.Conn, pingInterval time.Duration) {
+	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = socket.Ping(ctx)
+			pingCtx, cancel := context.WithTimeout(ctx, pingInterval)
+			_ = socket.Ping(pingCtx)
+			cancel()
 		}
 	}
 }

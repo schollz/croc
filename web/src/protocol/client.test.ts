@@ -219,8 +219,22 @@ describe("DataReceiver failure handling", () => {
 
 describe("sendFileData", () => {
   const chunk = 32 * 1024;
+  const block = 256 * chunk;
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
   function setup(size: number) {
-    const contents = new Uint8Array(size).map((_, index) => (index * 31) % 251);
+    engineMocks.encodeChunk.mockClear();
+    const contents = new Uint8Array(size);
+    for (let i = 0; i < size; i++) contents[i] = (i * 31) % 251;
     const blob = new Blob([contents]);
     const slice = vi.spyOn(blob, "slice");
     const sent: { socket: number; position: number; data: Uint8Array }[] = [];
@@ -237,49 +251,173 @@ describe("sendFileData", () => {
           },
         }) as unknown as CrocSocket,
     );
-    return { contents, blob, slice, sent, sockets };
+    function holdRead() {
+      const read = deferred<ArrayBuffer>();
+      const part = new Blob();
+      vi.spyOn(part, "arrayBuffer").mockReturnValue(read.promise);
+      slice.mockReturnValueOnce(part);
+      return read;
+    }
+    const progress = vi.fn();
+    const controller = new AbortController();
+    const send = (ranges: number[] | null = null) =>
+      sendFileData(
+        { file: blob, size },
+        ranges,
+        sockets,
+        1,
+        false,
+        progress,
+        controller.signal,
+      );
+    return { contents, slice, sent, sockets, holdRead, send, progress, controller };
   }
 
-  it("reads the file in large blocks and sends every chunk once", async () => {
-    const size = 300 * chunk + 17;
-    const { contents, blob, slice, sent, sockets } = setup(size);
-    const progress = vi.fn();
-    await sendFileData({ file: blob, size }, null, sockets, 1, false, progress);
-
+  it("bounds concurrent reads and reconstructs out-of-order blocks", async () => {
+    const size = 25 * 1024 * 1024 + 17;
+    const { contents, slice, sent, holdRead, send, progress } = setup(size);
+    const first = holdRead();
+    const second = holdRead();
+    const firstProgress = deferred<void>();
+    progress.mockImplementationOnce(() => firstProgress.resolve());
+    const transfer = send([]);
     expect(slice).toHaveBeenCalledTimes(2);
-    expect(sent).toHaveLength(301);
+    second.resolve(contents.slice(block, 2 * block).buffer);
+    await firstProgress.promise;
+    expect(sent[0].position).toBe(block);
+    first.resolve(contents.slice(0, block).buffer);
+    await transfer;
+
+    expect(slice.mock.calls).toEqual([
+      [0, block],
+      [block, 2 * block],
+      [2 * block, 3 * block],
+      [3 * block, size],
+    ]);
+    expect(sent).toHaveLength(801);
     const rebuilt = new Uint8Array(size);
-    for (const { socket, position, data } of sent) {
+    let total = 0;
+    for (const [i, { socket, position, data }] of sent.entries()) {
       expect((position / chunk) % 4).toBe(socket);
       rebuilt.set(data, position);
+      total += data.byteLength;
+      expect(progress.mock.calls[i]).toEqual([total, position, data.byteLength]);
     }
     expect(Buffer.compare(rebuilt, contents)).toBe(0);
-    expect(progress.mock.lastCall?.[0]).toBe(size);
+    expect(total).toBe(size);
   });
 
-  it("sends only the requested ranges when resuming", async () => {
-    const size = 600 * chunk;
-    const { blob, slice, sent, sockets } = setup(size);
-    const ranges = [chunk, 5 * chunk, 1, 590 * chunk, 10];
-    await sendFileData({ file: blob, size }, ranges, sockets, 1, false, vi.fn());
+  it("skips large gaps within a block when resuming", async () => {
+    const { slice, sent, send } = setup(block);
+    await send([chunk, 0, 1, 255 * chunk, 1]);
+    expect(slice.mock.calls).toEqual([[0, chunk], [255 * chunk, block]]);
+    expect(sent.map((item) => item.position).sort((a, b) => a - b))
+      .toEqual([0, 255 * chunk]);
+  });
 
-    expect(sent.map((item) => item.position / chunk).sort((a, b) => a - b)).toEqual([
-      5, 590, 591, 592, 593, 594, 595, 596, 597, 598, 599,
-    ]);
+  it("combines nearby ranges and splits at a gap of exactly 1 MiB", async () => {
+    const { slice, sent, send, progress } = setup(66 * chunk);
+    await send([chunk, 0, 1, 32 * chunk, 1, 65 * chunk, 1]);
+    expect(slice.mock.calls).toEqual([[0, 33 * chunk], [65 * chunk, 66 * chunk]]);
+    expect(sent.map((item) => item.position / chunk).sort((a, b) => a - b))
+      .toEqual([0, 32, 65]);
+    expect(progress.mock.lastCall?.[0]).toBe(3 * chunk);
+  });
+
+  it("sends unordered, overlapping resume ranges once across blocks", async () => {
+    const size = 600 * chunk + 17;
+    const { slice, sent, send } = setup(size);
+    await send([chunk, 590 * chunk, 11, 250 * chunk, 15, 5 * chunk, 256, 5 * chunk, 1]);
     expect(slice.mock.calls).toEqual([
-      [5 * chunk, 6 * chunk],
-      [590 * chunk, 600 * chunk],
+      [5 * chunk, 261 * chunk],
+      [261 * chunk, 265 * chunk],
+      [590 * chunk, size],
     ]);
+    expect(sent.map((item) => item.position / chunk).sort((a, b) => a - b))
+      .toEqual([
+        ...Array.from({ length: 260 }, (_, i) => 5 + i),
+        ...Array.from({ length: 11 }, (_, i) => 590 + i),
+      ]);
+    expect(sent.find((item) => item.position === 600 * chunk)?.data.length).toBe(17);
   });
 
-  it("stops when the transfer is cancelled", async () => {
-    const { blob, sent, sockets } = setup(4 * chunk);
-    const controller = new AbortController();
+  it("does not start reads when already cancelled", async () => {
+    const { slice, send, controller } = setup(chunk);
     controller.abort();
-    await expect(
-      sendFileData({ file: blob, size: 4 * chunk }, null, sockets, 1, false, vi.fn(), controller.signal),
-    ).rejects.toThrow();
+    await expect(send()).rejects.toMatchObject({ name: "AbortError" });
+    expect(slice).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for both reads on cancellation and ignores late results", async () => {
+    const { holdRead, send, controller, sent, progress } = setup(block + chunk);
+    const first = holdRead();
+    const second = holdRead();
+    const transfer = send();
+    controller.abort();
+    await expect(transfer).rejects.toMatchObject({ name: "AbortError" });
+    first.resolve(new ArrayBuffer(block));
+    second.reject(new Error("late read failure"));
+    await Promise.allSettled([first.promise, second.promise]);
+    expect(engineMocks.encodeChunk).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it("does not send a chunk that finishes encrypting after cancellation", async () => {
+    const { send, controller, sent, progress } = setup(chunk);
+    const started = deferred<void>();
+    const encoded = deferred<Uint8Array>();
+    engineMocks.encodeChunk.mockImplementationOnce(() => {
+      started.resolve();
+      return encoded.promise;
+    });
+    const transfer = send();
+    await started.promise;
+    controller.abort();
+    await expect(transfer).rejects.toMatchObject({ name: "AbortError" });
+    encoded.resolve(new Uint8Array(8 + chunk));
+    await encoded.promise;
+    expect(sent).toEqual([]);
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it("ignores a send that completes after cancellation", async () => {
+    const { send, controller, sockets, progress } = setup(5 * chunk);
+    const started = deferred<void>();
+    const pending = deferred<void>();
+    sockets[0].send = vi.fn(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const transfer = send([chunk, 0, 1, 4 * chunk, 1]);
+    await started.promise;
+    controller.abort();
+    await expect(transfer).rejects.toMatchObject({ name: "AbortError" });
+    pending.resolve();
+    await pending.promise;
+    expect(sockets[0].send).toHaveBeenCalledOnce();
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it("stops sibling workers when a socket fails", async () => {
+    const { send, sent, sockets, slice, holdRead, progress } = setup(2 * block + 1);
+    const first = holdRead();
+    const second = holdRead();
+    const failure = new Error("send failed");
+    sockets[0].send = vi.fn().mockRejectedValue(failure);
+    const transfer = send();
+    first.resolve(new ArrayBuffer(block));
+    await expect(transfer).rejects.toBe(failure);
+    const encodedBefore = engineMocks.encodeChunk.mock.calls.length;
+    const sentBefore = sent.length;
+    const progressBefore = progress.mock.calls.length;
+    second.resolve(new ArrayBuffer(block));
+    await second.promise;
+    expect(engineMocks.encodeChunk).toHaveBeenCalledTimes(encodedBefore);
+    expect(sent).toHaveLength(sentBefore);
+    expect(progress).toHaveBeenCalledTimes(progressBefore);
+    expect(slice).toHaveBeenCalledTimes(2);
+    expect(sockets[0].send).toHaveBeenCalledOnce();
   });
 });
 

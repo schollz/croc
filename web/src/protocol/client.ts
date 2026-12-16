@@ -1,3 +1,4 @@
+import { checkAbort, waitWithAbort } from "./abort";
 import { peerHandshake } from "./peer-handshake";
 import { pinnedRelayIndex, receiveRelay } from "./relay-invitation";
 import { SAS_FEATURE, verifySAS } from "./sas";
@@ -55,10 +56,10 @@ import { maxTextTransferBytes } from "./types";
 import { protocolEngine } from "./engine";
 
 const CHUNK_SIZE = 32 * 1024;
-// Chunks read from disk at once while sending (8 MiB).
-const READ_BLOCK_CHUNKS = 256;
-// Blocks in flight: one is read while another is sent.
-const READ_AHEAD = 2;
+// Two workers each read and send one block, holding up to 16 MiB of file data.
+const BLOCK_WORKERS = 2;
+const MAX_BLOCK_BYTES = 8 * 1024 * 1024;
+const SPLIT_GAP_BYTES = 1024 * 1024;
 const MAX_DECOMPRESSED_CHUNK_SIZE = CHUNK_SIZE + 8;
 const PER_FILE_COMPRESSION_FEATURE = "per-file-compression-v1";
 const HANDSHAKE = textEncoder.encode("handshake");
@@ -66,14 +67,6 @@ const IP_REQUEST = textEncoder.encode("ips?");
 const PAKE_PROTOCOL_VERSION = 2;
 const PAKE_SALT_SIZE = 32;
 const PAKE_PURPOSE_LOCAL_PROBE = "local-ip-probe";
-
-function abortError() {
-  return new DOMException("Transfer cancelled", "AbortError");
-}
-
-function checkAbort(signal?: AbortSignal) {
-  if (signal?.aborted) throw abortError();
-}
 
 export function requirePakeVersion(version: number | undefined) {
   if (version !== PAKE_PROTOCOL_VERSION) {
@@ -337,15 +330,43 @@ function senderInfo(
   };
 }
 
-function requestedOffset(offset: number, ranges: number[] | null | undefined) {
-  if (!ranges || ranges.length === 0) return true;
-  const rangeChunkSize = ranges[0];
-  for (let index = 1; index + 1 < ranges.length; index += 2) {
-    const start = ranges[index];
-    const count = ranges[index + 1];
-    if (offset >= start && offset < start + count * rangeChunkSize) return true;
+// Resume requests contain a chunk size followed by (byte offset, chunk count)
+// pairs. Sort the spans once and expand only the current block into offsets.
+function* planReadBlocks(size: number, ranges: number[] | null | undefined) {
+  const spans: { start: number; end: number }[] = [];
+  if (!ranges?.length) {
+    spans.push({ start: 0, end: size });
+  } else {
+    for (let i = 1; i + 1 < ranges.length; i += 2) {
+      const start = ranges[i];
+      const end = Math.min(size, start + ranges[i + 1] * ranges[0]);
+      if (start < end) spans.push({ start, end });
+    }
+    spans.sort((a, b) => a.start - b.start);
   }
-  return false;
+
+  let next = 0;
+  let block: { start: number; end: number; positions: number[] } | undefined;
+  for (const { start, end } of spans) {
+    // Skip offsets covered by earlier spans, including across block boundaries.
+    next = Math.max(next, Math.ceil(start / CHUNK_SIZE) * CHUNK_SIZE);
+    for (; next < end; next += CHUNK_SIZE) {
+      // Reading through small gaps saves expensive Blob reads on slow systems.
+      // Skip gaps of 1 MiB or more to limit unnecessary I/O during sparse resumes.
+      if (
+        block &&
+        (next - block.start >= MAX_BLOCK_BYTES ||
+          next - block.end >= SPLIT_GAP_BYTES)
+      ) {
+        yield block;
+        block = undefined;
+      }
+      block ??= { start: next, end: next, positions: [] };
+      block.positions.push(next);
+      block.end = Math.min(next + CHUNK_SIZE, size);
+    }
+  }
+  if (block) yield block;
 }
 
 export async function sendFileData(
@@ -357,61 +378,71 @@ export async function sendFileData(
   progress: (bytes: number, position: number, length: number) => void,
   signal?: AbortSignal,
 ) {
+  checkAbort(signal);
   const engine = protocolEngine();
-  const chunkCount = Math.ceil(prepared.size / CHUNK_SIZE);
-  let nextBlock = 0;
+  const blocks = planReadBlocks(prepared.size, ranges);
   let sent = 0;
+  let stopped = false;
 
-  // Every Blob.slice().arrayBuffer() opens the file again, which can take up to
-  // a second on machines that inspect file access. Reading a block at a time
-  // pays that cost once per 256 chunks instead of once per chunk.
-  const sendBlocks = async () => {
-    while (nextBlock < chunkCount) {
-      checkAbort(signal);
-      const first = nextBlock;
-      nextBlock += READ_BLOCK_CHUNKS;
-      const wanted: number[] = [];
-      for (
-        let index = first;
-        index < Math.min(first + READ_BLOCK_CHUNKS, chunkCount);
-        index += 1
-      ) {
-        if (requestedOffset(index * CHUNK_SIZE, ranges)) wanted.push(index);
-      }
-      if (wanted.length === 0) continue;
+  // Promise.all rejects without stopping sibling workers. Guard every
+  // continuation that can schedule more work or publish progress.
+  function active() {
+    checkAbort(signal);
+    return !stopped;
+  }
 
-      const start = wanted[0] * CHUNK_SIZE;
-      const end = Math.min(
-        (wanted[wanted.length - 1] + 1) * CHUNK_SIZE,
-        prepared.size,
-      );
+  function fail(error: unknown): never {
+    stopped = true;
+    throw error;
+  }
+
+  async function sendChunks(
+    socket: CrocSocket,
+    positions: number[],
+    block: Uint8Array,
+    start: number,
+  ) {
+    for (const position of positions) {
+      if (!active()) return;
+      const offset = position - start;
+      const data = block.subarray(offset, offset + CHUNK_SIZE);
+      const plain = new Uint8Array(8 + data.byteLength);
+      new DataView(plain.buffer).setBigUint64(0, BigInt(position), true);
+      plain.set(data, 8);
+      const encoded = await engine.encodeChunk(cipherHandle, plain, compressed);
+      if (!active()) return;
+      await socket.send(encoded);
+      if (!active()) return;
+      sent += data.byteLength;
+      progress(sent, position, data.byteLength);
+    }
+  }
+
+  async function sendBlocks() {
+    while (active()) {
+      const { value, done } = blocks.next();
+      if (done) return;
+      const { start, end, positions } = value;
       const block = new Uint8Array(
         await prepared.file.slice(start, end).arrayBuffer(),
       );
+      if (!active()) return;
+      const queues = sockets.map<number[]>(() => []);
+      for (const position of positions) {
+        queues[(position / CHUNK_SIZE) % sockets.length].push(position);
+      }
       await Promise.all(
-        sockets.map(async (socket, socketIndex) => {
-          for (const chunkIndex of wanted) {
-            if (chunkIndex % sockets.length !== socketIndex) continue;
-            checkAbort(signal);
-            const position = chunkIndex * CHUNK_SIZE;
-            const data = block.subarray(
-              position - start,
-              position - start + CHUNK_SIZE,
-            );
-            const plain = new Uint8Array(8 + data.byteLength);
-            new DataView(plain.buffer).setBigUint64(0, BigInt(position), true);
-            plain.set(data, 8);
-            await socket.send(
-              await engine.encodeChunk(cipherHandle, plain, compressed),
-            );
-            sent += data.byteLength;
-            progress(sent, position, data.byteLength);
-          }
-        }),
+        sockets.map((socket, i) =>
+          sendChunks(socket, queues[i], block, start).catch(fail),
+        ),
       );
     }
-  };
-  await Promise.all(Array.from({ length: READ_AHEAD }, sendBlocks));
+  }
+
+  const workers = Array.from({ length: BLOCK_WORKERS }, () =>
+    sendBlocks().catch(fail),
+  );
+  await waitWithAbort(Promise.all(workers), signal);
 }
 
 export async function sendFiles(options: {

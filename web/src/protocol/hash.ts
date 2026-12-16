@@ -1,3 +1,4 @@
+import { checkAbort, waitWithAbort } from "./abort";
 import { protocolEngine } from "./engine";
 import { hashSHA256Blob } from "./sha256";
 
@@ -14,14 +15,6 @@ type HashFile = (
   algorithm: FileHashAlgorithm,
   signal?: AbortSignal,
 ) => Promise<Uint8Array>;
-
-function abortError() {
-  return new DOMException("Transfer cancelled", "AbortError");
-}
-
-function checkAbort(signal?: AbortSignal) {
-  if (signal?.aborted) throw abortError();
-}
 
 export async function hashFileContents(
   file: Blob,
@@ -54,15 +47,7 @@ export async function hashFileContents(
 }
 
 export function waitForHash(hash: Promise<Uint8Array>, signal?: AbortSignal) {
-  checkAbort(signal);
-  if (!signal) return hash;
-  return new Promise<Uint8Array>((resolve, reject) => {
-    const onAbort = () => reject(abortError());
-    signal.addEventListener("abort", onAbort, { once: true });
-    void hash.then(resolve, reject).finally(() => {
-      signal.removeEventListener("abort", onAbort);
-    });
-  });
+  return waitWithAbort(hash, signal);
 }
 
 export class FileHashCache {
