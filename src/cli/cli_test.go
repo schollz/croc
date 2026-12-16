@@ -18,6 +18,7 @@ import (
 
 	"github.com/schollz/croc/v11/internal/cli"
 	"github.com/schollz/croc/v11/src/codephrase"
+	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/publicrelay"
@@ -1647,5 +1648,50 @@ func TestApplyRememberedReceiveOptionsClipboardAndUpdateCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestSendHonorsGlobalProxyFlags(t *testing.T) {
+	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	t.Setenv("CROC_DO_CHECK", "0")
+	oldSocks5, oldHTTP := comm.Socks5Proxy, comm.HttpProxy
+	t.Cleanup(func() { comm.Socks5Proxy, comm.HttpProxy = oldSocks5, oldHTTP })
+	global := []string{"--socks5", "127.0.0.1:9050", "--connect", "proxy.example:3128"}
+	local := []string{"--socks5", "127.0.0.1:9150", "--connect", "local.example:3128"}
+	for _, command := range []struct{ name, badFlag, badValue, wantErr string }{
+		// both fail right after send() sets the proxy globals, before any network use
+		{"send", "--transport", "bogus", "invalid transport"},
+		{"store", "--downloads", "0", "must be positive"},
+	} {
+		for _, test := range []struct {
+			name                 string
+			env                  bool
+			before, after        []string
+			wantSocks5, wantHTTP string
+		}{
+			{"global", false, global, nil, "127.0.0.1:9050", "proxy.example:3128"},
+			{"local", false, nil, local, "127.0.0.1:9150", "local.example:3128"},
+			{"both", false, global, local, "127.0.0.1:9150", "local.example:3128"},
+			{"env", true, nil, nil, "127.0.0.1:1080", "env.example:3128"},
+			{"env and global", true, global, nil, "127.0.0.1:9050", "proxy.example:3128"},
+		} {
+			t.Run(command.name+"/"+test.name, func(t *testing.T) {
+				socks5Env, httpEnv := "", ""
+				if test.env {
+					socks5Env, httpEnv = "127.0.0.1:1080", "env.example:3128"
+				}
+				t.Setenv("SOCKS5_PROXY", socks5Env)
+				t.Setenv("HTTP_PROXY", httpEnv)
+				comm.Socks5Proxy, comm.HttpProxy = "unset", "unset"
+				args := append([]string{"croc", "--ignore-stdin", "--quiet"}, test.before...)
+				args = append(args, command.name)
+				args = append(args, test.after...)
+				args = append(args, command.badFlag, command.badValue, "payload.txt")
+				err := newApp().Run(args)
+				require.ErrorContains(t, err, command.wantErr)
+				require.Equal(t, test.wantSocks5, comm.Socks5Proxy)
+				require.Equal(t, test.wantHTTP, comm.HttpProxy)
+			})
+		}
 	}
 }
