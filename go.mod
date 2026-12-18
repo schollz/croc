@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/coder/websocket v1.8.16
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/denisbrodbeck/machineid v1.0.1
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/google/go-cmp v0.7.0
@@ -33,7 +33,7 @@ require (
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gvisor.dev/gvisor v0.0.0-20261207201845-820ace4e285a // Last go-branch snapshot before the netip migration. See internal/tailcat/UPSTREAM.md.
-	tailscale.com v1.106.5
+	tailscale.com v1.106.6
 )
 
 require (
