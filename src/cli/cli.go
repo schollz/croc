@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -811,24 +812,20 @@ func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options
 	return crocOptions, nil
 }
 
-// countSendFolders counts the folders a transfer creates: every folder that
-// holds a sent file or empty folder, together with its parent folders. The
-// top-level "./" that holds individually named files is not a folder.
-func countSendFolders(files, emptyFolders []croc.FileInfo) int {
-	folders := make(map[string]struct{})
-	for _, items := range [][]croc.FileInfo{files, emptyFolders} {
-		for _, f := range items {
-			folder := ""
-			for name := range strings.SplitSeq(strings.Trim(f.FolderRemote, "/"), "/") {
-				if name == "." {
-					continue
-				}
-				folder = path.Join(folder, name)
-				folders[folder] = struct{}{}
-			}
+// filterExcluded removes matches for the lowercased --exclude patterns in place.
+func filterExcluded(ctx context.Context, entries []croc.FileInfo, exclusions []string) ([]croc.FileInfo, error) {
+	kept := entries[:0]
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := strings.ToLower(path.Join(entry.FolderRemote, entry.Name))
+		if !slices.ContainsFunc(exclusions, func(pattern string) bool { return strings.Contains(name, pattern) }) {
+			kept = append(kept, entry)
 		}
 	}
-	return len(folders)
+	clear(entries[len(kept):])
+	return kept, nil
 }
 
 func send(c *cli.Context) (err error) {
@@ -977,41 +974,14 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 		return
 	}
 	if len(crocOptions.Exclude) > 0 {
-		minimalFileInfosInclude := []croc.FileInfo{}
-		emptyFoldersToTransferInclude := []croc.FileInfo{}
-		for _, f := range minimalFileInfos {
-			if err = c.Context.Err(); err != nil {
-				return err
-			}
-			exclude := false
-			for _, exclusion := range crocOptions.Exclude {
-				if strings.Contains(path.Join(strings.ToLower(f.FolderRemote), strings.ToLower(f.Name)), exclusion) {
-					exclude = true
-					break
-				}
-			}
-			if !exclude {
-				minimalFileInfosInclude = append(minimalFileInfosInclude, f)
-			}
+		minimalFileInfos, err = filterExcluded(c.Context, minimalFileInfos, crocOptions.Exclude)
+		if err != nil {
+			return err
 		}
-		for _, f := range emptyFoldersToTransfer {
-			if err = c.Context.Err(); err != nil {
-				return err
-			}
-			exclude := false
-			for _, exclusion := range crocOptions.Exclude {
-				if strings.Contains(path.Join(strings.ToLower(f.FolderRemote), strings.ToLower(f.Name)), exclusion) {
-					exclude = true
-					break
-				}
-			}
-			if !exclude {
-				emptyFoldersToTransferInclude = append(emptyFoldersToTransferInclude, f)
-			}
+		emptyFoldersToTransfer, err = filterExcluded(c.Context, emptyFoldersToTransfer, crocOptions.Exclude)
+		if err != nil {
+			return err
 		}
-		totalNumberFolders = countSendFolders(minimalFileInfosInclude, emptyFoldersToTransferInclude)
-		minimalFileInfos = minimalFileInfosInclude
-		emptyFoldersToTransfer = emptyFoldersToTransferInclude
 	}
 
 	cr, err := croc.NewCtx(c.Context, crocOptions)

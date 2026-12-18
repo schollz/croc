@@ -47,7 +47,7 @@ func TestSymlinkSendFiltering(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, FileInfo{Name: entry.name, FolderSource: directory, FolderRemote: ".", Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime()})
+		files = append(files, FileInfo{Name: entry.name, FolderSource: directory, FolderRemote: "top/" + entry.name + "/", Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime()})
 	}
 	files = append(files, progressiveTestFile(t, directory, "regular", []byte("data")))
 	var selected []FileInfo
@@ -65,6 +65,9 @@ func TestSymlinkSendFiltering(t *testing.T) {
 	}
 	if len(selected) != 2 || selected[0].Name != "relative" || selected[0].Symlink != "missing" || selected[1].Name != "regular" {
 		t.Fatalf("selected: %+v", selected)
+	}
+	if got := countSendFolders(selected, nil); got != 2 {
+		t.Fatalf("got %d folders, want only top and top/relative", got)
 	}
 	if strings.Count(output, "Warning: skipping symlink") != 1 || !strings.Contains(output, strconv.Quote(filepath.FromSlash("/etc/hosts"))) {
 		t.Fatalf("warnings: %q", output)
