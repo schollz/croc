@@ -1897,7 +1897,24 @@ func (c *Client) receiverReconnectRelayAttempt(attempt int) error {
 	return nil
 }
 
-// Send will send the specified file
+// countSendFolders counts the distinct folders needed for the final transfer.
+// A loose file lives in "./", which adds no folder at the destination.
+func countSendFolders(files, emptyFolders []FileInfo) int {
+	folders := make(map[string]struct{})
+	for _, entries := range [][]FileInfo{files, emptyFolders} {
+		for _, entry := range entries {
+			for dir := path.Clean(entry.FolderRemote); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				if _, seen := folders[dir]; seen {
+					break // The ancestors were counted with this folder.
+				}
+				folders[dir] = struct{}{}
+			}
+		}
+	}
+	return len(folders)
+}
+
+// Send sends the selected files and empty folders.
 func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, totalNumberFolders int) (err error) {
 	defer func() { err = c.redactError(err) }()
 	go c.stop.done()
@@ -1914,6 +1931,10 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		fmt.Fprintln(c.symlinkWarningOutput(), "No supported files to transfer.")
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		return nil
+	}
+	// The walk can count folders whose last entry was excluded or skipped.
+	if skipped > 0 || len(c.Options.Exclude) > 0 || len(c.Options.ExcludeFile) > 0 || c.Options.GitIgnore {
+		totalNumberFolders = countSendFolders(filesInfo, emptyFoldersToTransfer)
 	}
 	c.EmptyFoldersToTransfer = emptyFoldersToTransfer
 	c.TotalNumberFolders = totalNumberFolders
