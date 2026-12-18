@@ -1695,3 +1695,31 @@ func TestSendHonorsGlobalProxyFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestCountSendFoldersMatchesFolderWalk(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"top/a/b/c.txt", "top/d.txt", "loose.txt"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "top", "a", "empty"), 0o755))
+	t.Chdir(root)
+
+	files, emptyFolders, walked, err := croc.GetFilesInfoWithExactExclusionsContext(context.Background(), []string{"top", "loose.txt"}, false, false, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 4, walked)
+	require.Equal(t, walked, countSendFolders(files, emptyFolders))
+
+	var withoutNested []croc.FileInfo
+	for _, f := range files {
+		if f.Name != "c.txt" {
+			withoutNested = append(withoutNested, f)
+		}
+	}
+	require.Equal(t, 3, countSendFolders(withoutNested, emptyFolders))
+	require.Zero(t, countSendFolders(withoutNested[:0:0], nil))
+
+	loose, noEmpty, _, err := croc.GetFilesInfoWithExactExclusionsContext(context.Background(), []string{"loose.txt"}, false, false, nil, nil)
+	require.NoError(t, err)
+	require.Zero(t, countSendFolders(loose, noEmpty))
+}
