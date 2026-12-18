@@ -811,6 +811,26 @@ func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options
 	return crocOptions, nil
 }
 
+// countSendFolders counts the folders a transfer creates: every folder that
+// holds a sent file or empty folder, together with its parent folders. The
+// top-level "./" that holds individually named files is not a folder.
+func countSendFolders(files, emptyFolders []croc.FileInfo) int {
+	folders := make(map[string]struct{})
+	for _, items := range [][]croc.FileInfo{files, emptyFolders} {
+		for _, f := range items {
+			folder := ""
+			for name := range strings.SplitSeq(strings.Trim(f.FolderRemote, "/"), "/") {
+				if name == "." {
+					continue
+				}
+				folder = path.Join(folder, name)
+				folders[folder] = struct{}{}
+			}
+		}
+	}
+	return len(folders)
+}
+
 func send(c *cli.Context) (err error) {
 	mode, err := pakekey.ParseMode(c.String("pake"))
 	if err != nil {
@@ -989,15 +1009,7 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 				emptyFoldersToTransferInclude = append(emptyFoldersToTransferInclude, f)
 			}
 		}
-		totalNumberFolders = 0
-		folderMap := make(map[string]bool)
-		for _, f := range minimalFileInfosInclude {
-			folderMap[f.FolderRemote] = true
-		}
-		for _, f := range emptyFoldersToTransferInclude {
-			folderMap[f.FolderRemote] = true
-		}
-		totalNumberFolders = len(folderMap)
+		totalNumberFolders = countSendFolders(minimalFileInfosInclude, emptyFoldersToTransferInclude)
 		minimalFileInfos = minimalFileInfosInclude
 		emptyFoldersToTransfer = emptyFoldersToTransferInclude
 	}
