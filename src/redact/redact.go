@@ -23,11 +23,15 @@ func String(value string, secrets ...string) string {
 		seen[secret] = struct{}{}
 		filtered = append(filtered, secret)
 	}
-	sort.Slice(filtered, func(i, j int) bool { return len(filtered[i]) > len(filtered[j]) })
-	for _, secret := range filtered {
-		value = strings.ReplaceAll(value, secret, replacement)
+	if len(filtered) == 0 {
+		return value
 	}
-	return value
+	sort.Slice(filtered, func(i, j int) bool { return len(filtered[i]) > len(filtered[j]) })
+	oldnew := make([]string, 0, len(filtered)*2)
+	for _, secret := range filtered {
+		oldnew = append(oldnew, secret, replacement)
+	}
+	return strings.NewReplacer(oldnew...).Replace(value)
 }
 
 type sanitizedError struct {
