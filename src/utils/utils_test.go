@@ -470,6 +470,19 @@ func TestIsLocalIP(t *testing.T) {
 	assert.True(t, IsLocalIP("192.168.0.14:9009"))
 	assert.True(t, IsLocalIP("127.0.0.1:9009"))
 	assert.True(t, IsLocalIP("[::1]:9009"))
+	assert.True(t, IsLocalIP("[::1]"))
+	assert.True(t, IsLocalIP("[fe80::1%eth0]"))
+	assert.False(t, IsLocalIP("[127.0.0.1]"))
+	assert.False(t, IsLocalIP("[[::1]]"))
+	// IPv4-mapped IPv6 addresses should follow the same local classification as IPv4.
+	assert.True(t, IsLocalIP("[::ffff:127.0.0.1]:9009"))
+	assert.True(t, IsLocalIP("::ffff:127.0.0.1"))
+	assert.True(t, IsLocalIP("[::ffff:127.0.0.1]"))
+	assert.True(t, IsLocalIP("[::ffff:192.168.1.10]:9009"))
+	assert.True(t, IsLocalIP("::ffff:10.0.0.5"))
+	assert.True(t, IsLocalIP("::ffff:169.254.1.1"))
+	assert.False(t, IsLocalIP("[::ffff:8.8.8.8]:9009"))
+	assert.False(t, IsLocalIP("::ffff:8.8.8.8"))
 	// Addresses without a port are checked too.
 	assert.True(t, IsLocalIP("127.0.0.1"))
 	assert.True(t, IsLocalIP("10.0.0.5"))
@@ -1807,4 +1820,3 @@ func TestChunkRangesToChunksIgnoresTrailingStart(t *testing.T) {
 	assert.Equal(t, []int64{0, 10}, ChunkRangesToChunks([]int64{10, 0, 2, 30}))
 	assert.Empty(t, ChunkRangesToChunks([]int64{10, 30}))
 }
-

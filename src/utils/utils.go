@@ -680,13 +680,20 @@ func FindOpenPorts(host string, portNumStart, numPorts int) (openPorts []int) {
 func IsLocalIP(ipaddress string) bool {
 	host, _, err := net.SplitHostPort(ipaddress)
 	if err != nil {
-		// No port, e.g. a bare "127.0.0.1" or "10.0.0.5".
+		// No port, e.g. a bare "127.0.0.1", "10.0.0.5", or "[::1]".
 		host = ipaddress
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+			if !strings.Contains(host, ":") {
+				return false
+			}
+		}
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		return false
 	}
+	ip = ip.Unmap()
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
