@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -166,4 +167,77 @@ func TestWithAdmissionLimits(t *testing.T) {
 			t.Fatal("invalid admission configuration was accepted")
 		}
 	}
+}
+
+func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
+	t.Run("room-limited rejections prune expired sources", func(t *testing.T) {
+		base := time.Unix(1_700_000_000, 0)
+		now := base
+		limiter := newAdmissionLimiter(2, 1, time.Minute)
+		limiter.now = func() time.Time { return now }
+
+		if !limiter.allow("owner-1", "hot-room") {
+			t.Fatal("initial room join was rejected")
+		}
+		for i := range 10 {
+			allowed, reason := limiter.allowWithReason(fmt.Sprintf("expired-%d", i), "hot-room")
+			if allowed || reason != "relay-room-limited" {
+				t.Fatalf("expected room-limited rejection, got allowed=%v reason=%q", allowed, reason)
+			}
+		}
+
+		// Advance past the window so all earlier source entries expire, then fill
+		// the room once and drive >256 room-limited rejections.
+		now = base.Add(2 * time.Minute)
+		if !limiter.allow("owner-2", "hot-room") {
+			t.Fatal("fresh room join after window was rejected")
+		}
+		for i := range 260 {
+			allowed, reason := limiter.allowWithReason(fmt.Sprintf("active-%d", i), "hot-room")
+			if allowed || reason != "relay-room-limited" {
+				t.Fatalf("expected room-limited rejection %d, got allowed=%v reason=%q", i, allowed, reason)
+			}
+		}
+
+		limiter.mu.Lock()
+		defer limiter.mu.Unlock()
+		for i := range 10 {
+			if _, stillPresent := limiter.sources[fmt.Sprintf("expired-%d", i)]; stillPresent {
+				t.Fatalf("expired source entry expired-%d was not pruned during room-limited rejections", i)
+			}
+		}
+		if _, stillPresent := limiter.sources["owner-1"]; stillPresent {
+			t.Fatal("expired source entry owner-1 was not pruned during room-limited rejections")
+		}
+	})
+
+	t.Run("source-limited rejections prune expired maps", func(t *testing.T) {
+		base := time.Unix(1_700_000_000, 0)
+		now := base
+		limiter := newAdmissionLimiter(1, 10, time.Minute)
+		limiter.now = func() time.Time { return now }
+
+		if !limiter.allow("old-source", "old-room") {
+			t.Fatal("initial join was rejected")
+		}
+		now = base.Add(2 * time.Minute)
+		if !limiter.allow("noisy-source", "active-room") {
+			t.Fatal("fresh join after window was rejected")
+		}
+		for range 260 {
+			allowed, reason := limiter.allowWithReason("noisy-source", "active-room")
+			if allowed || reason != "relay-source-limited" {
+				t.Fatalf("expected source-limited rejection, got allowed=%v reason=%q", allowed, reason)
+			}
+		}
+
+		limiter.mu.Lock()
+		defer limiter.mu.Unlock()
+		if _, stillPresent := limiter.sources["old-source"]; stillPresent {
+			t.Fatal("expired source entry old-source was not pruned during source-limited rejections")
+		}
+		if _, stillPresent := limiter.rooms["old-room"]; stillPresent {
+			t.Fatal("expired room entry old-room was not pruned during source-limited rejections")
+		}
+	})
 }

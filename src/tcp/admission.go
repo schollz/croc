@@ -39,6 +39,11 @@ func (l *admissionLimiter) allowWithReason(source, room string) (bool, string) {
 	defer l.mu.Unlock()
 	now := l.now()
 	cutoff := now.Add(-l.window)
+	l.checks++
+	if l.checks%256 == 0 {
+		pruneAdmissionMap(l.sources, cutoff)
+		pruneAdmissionMap(l.rooms, cutoff)
+	}
 	sourceEvents := pruneAdmissions(l.sources[source], cutoff)
 	roomEvents := pruneAdmissions(l.rooms[room], cutoff)
 	if len(sourceEvents) >= l.sourceLimit {
@@ -51,11 +56,6 @@ func (l *admissionLimiter) allowWithReason(source, room string) (bool, string) {
 		return false, "relay-room-limited"
 	}
 	l.rooms[room] = append(roomEvents, now)
-	l.checks++
-	if l.checks%256 == 0 {
-		pruneAdmissionMap(l.sources, cutoff)
-		pruneAdmissionMap(l.rooms, cutoff)
-	}
 	return true, ""
 }
 
