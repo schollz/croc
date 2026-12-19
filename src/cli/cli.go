@@ -1309,6 +1309,43 @@ Run croc with no argument and paste the link at the prompt, or use:
 	return
 }
 
+func resolveRelayPorts(c *cli.Context) ([]string, error) {
+	const maxPort = 65535
+	var ports []string
+	if c.IsSet("ports") {
+		ports = parseRelayPorts(c.String("ports"))
+		for _, port := range ports {
+			portNum, err := strconv.Atoi(port)
+			if err != nil || portNum < 1 || portNum > maxPort {
+				return nil, fmt.Errorf("invalid relay port %q: must be between 1 and %d", port, maxPort)
+			}
+		}
+	} else {
+		base := c.Int("port")
+		if base == 0 {
+			base = 9009
+		}
+		transfers := c.Int("transfers")
+		if transfers == 0 {
+			transfers = 4
+		}
+		if transfers < 2 {
+			return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
+		}
+		if base < 1 || base > maxPort || transfers-1 > maxPort-base {
+			return nil, fmt.Errorf("base port %d and %d transfers must fit within ports 1-65535", base, transfers)
+		}
+		ports = make([]string, transfers)
+		for i := range ports {
+			ports[i] = strconv.Itoa(base + i)
+		}
+	}
+	if len(ports) < 2 {
+		return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
+	}
+	return ports, nil
+}
+
 func relay(c *cli.Context) (err error) {
 	log.Infof("starting croc relay version %v", Version)
 	maxRoomsOpen := c.Int("max-rooms-open")
@@ -1348,26 +1385,9 @@ func relay(c *cli.Context) (err error) {
 		debugString = "debug"
 	}
 	host := c.String("host")
-	var ports []string
-
-	if c.IsSet("ports") {
-		ports = parseRelayPorts(c.String("ports"))
-	} else {
-		portString := c.Int("port")
-		if portString == 0 {
-			portString = 9009
-		}
-		transfersString := c.Int("transfers")
-		if transfersString == 0 {
-			transfersString = 4
-		}
-		ports = make([]string, transfersString)
-		for i := range ports {
-			ports[i] = strconv.Itoa(portString + i)
-		}
-	}
-	if len(ports) < 2 {
-		return fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
+	ports, err := resolveRelayPorts(c)
+	if err != nil {
+		return err
 	}
 
 	var roomPaired func()
