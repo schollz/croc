@@ -236,6 +236,8 @@ func TestReceiveLinkRejectsInvalidConfiguration(t *testing.T) {
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:0"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:65536"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost"]};`,
+		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["relay.example:9009","localhost:0"]};`,
+		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:0","relay.example:9009"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {}; alert("should never execute");`,
 		strings.Repeat("x", (64<<10)+1),
 	} {
@@ -246,12 +248,17 @@ func TestReceiveLinkRejectsInvalidConfiguration(t *testing.T) {
 			}))
 			defer server.Close()
 			app := newApp()
+			options := croc.Options{
+				SharedSecret:    server.URL + "/?code=secret-code",
+				RelayCandidates: []string{"existing.example:9009"},
+			}
 			app.Action = func(c *cli.Context) error {
-				return applyReceiveLink(c, &croc.Options{SharedSecret: server.URL + "/?code=secret-code"})
+				return applyReceiveLink(c, &options)
 			}
 			err := app.Run([]string{"croc"})
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "secret-code")
+			require.Equal(t, []string{"existing.example:9009"}, options.RelayCandidates)
 		})
 	}
 }
