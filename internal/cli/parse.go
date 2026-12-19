@@ -34,9 +34,29 @@ func parseIter(set *flag.FlagSet, ip iterativeParser, args []string, shellComple
 
 		// regenerate the initial args with the split short opts
 		argsWereSplit := false
-		for i, arg := range args {
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" || len(arg) < 2 || arg[0] != '-' {
+				break
+			}
+			numMinuses := 1
+			if arg[1] == '-' {
+				numMinuses = 2
+			}
+			flagToken := arg[numMinuses:]
+			flagName, hasValue := flagToken, false
+			if eq := strings.IndexByte(flagToken, '='); eq >= 0 {
+				flagName, hasValue = flagToken[:eq], true
+			}
+			if f := set.Lookup(flagName); f != nil {
+				if !hasValue && !isBoolFlag(f) {
+					i++
+				}
+				continue
+			}
+
 			// skip args that are not part of the error message
-			if name := strings.TrimLeft(arg, "-"); name != trimmed {
+			if flagName != trimmed {
 				continue
 			}
 
@@ -46,8 +66,12 @@ func parseIter(set *flag.FlagSet, ip iterativeParser, args []string, shellComple
 				return err
 			}
 
-			// swap current argument with the split version
-			args = append(args[:i], append(shortOpts, args[i+1:]...)...)
+			// swap current argument with the split version without mutating caller's slice
+			updated := make([]string, 0, len(args)-1+len(shortOpts))
+			updated = append(updated, args[:i]...)
+			updated = append(updated, shortOpts...)
+			updated = append(updated, args[i+1:]...)
+			args = updated
 			argsWereSplit = true
 			break
 		}
@@ -91,4 +115,11 @@ func splitShortOptions(set *flag.FlagSet, arg string) []string {
 
 func isSplittable(flagArg string) bool {
 	return strings.HasPrefix(flagArg, "-") && !strings.HasPrefix(flagArg, "--") && len(flagArg) > 2
+}
+
+func isBoolFlag(f *flag.Flag) bool {
+	if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok {
+		return bf.IsBoolFlag()
+	}
+	return false
 }
