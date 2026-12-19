@@ -278,6 +278,42 @@ func TestSSHHandshakeErrorMapsExpiredContextDeadline(t *testing.T) {
 	require.ErrorIs(t, sshHandshakeError(context.Background(), time.Time{}, underlying), underlying)
 }
 
+func TestJoinTailcatPreservesClientAuthUntilAttachReturns(t *testing.T) {
+	expectedAuth := []byte("0123456789abcdef0123456789abcdef")
+	clientAuth := append([]byte(nil), expectedAuth...)
+	clientConn, peerConn := net.Pipe()
+	t.Cleanup(func() { _ = peerConn.Close() })
+
+	var receivedAuth []byte
+	var controlClosedBeforeAttach bool
+	err := joinWithDeps(t.Context(), ClientConfig{
+		Code:          "acid-acorn-acre-acts-ahead-alien",
+		RelayAddress:  "relay.example:9009",
+		RelayPassword: "pass",
+		Input:         bytes.NewReader(nil),
+	}, clientDeps{
+		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, _ string, _ key.NodePrivate, transport Transport) (authorization, error) {
+			return authorization{
+				offer:      sshOffer{Role: RoleReadWrite, Transport: transport},
+				control:    comm.New(clientConn),
+				clientAuth: clientAuth,
+			}, nil
+		},
+		attach: func(_ context.Context, session clientSessionConfig, _ sshOffer, _ key.NodePrivate) (bool, error) {
+			receivedAuth = append([]byte(nil), session.clientAuth...)
+			_ = peerConn.SetReadDeadline(time.Now().Add(time.Second))
+			var buf [1]byte
+			_, readErr := peerConn.Read(buf[:])
+			controlClosedBeforeAttach = errors.Is(readErr, io.EOF) || errors.Is(readErr, net.ErrClosed)
+			return true, nil
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, controlClosedBeforeAttach, "control connection should close before Tailcat attach")
+	require.Equal(t, expectedAuth, receivedAuth, "Tailcat attach should receive the non-zeroed clientAuth")
+	require.Equal(t, make([]byte, len(expectedAuth)), clientAuth, "clientAuth should be cleared after attach returns")
+}
+
 func newTestControl(t *testing.T) *comm.Comm {
 	t.Helper()
 	client, peer := net.Pipe()

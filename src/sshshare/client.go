@@ -39,13 +39,17 @@ type authorization struct {
 	clientAuth []byte
 }
 
-func (a *authorization) close() {
-	clear(a.clientAuth)
-	a.clientAuth = nil
+func (a *authorization) closeControl() {
 	if a.control != nil {
 		a.control.Close()
 		a.control = nil
 	}
+}
+
+func (a *authorization) close() {
+	clear(a.clientAuth)
+	a.clientAuth = nil
+	a.closeControl()
 }
 
 type clientSessionConfig struct {
@@ -317,7 +321,7 @@ func (c *joinClient) runTransport(transport Transport) joinAttemptResult {
 		result.connected, result.err = c.deps.attachRelay(c.ctx, sessionConfig, auth.offer, auth.control.Connection())
 		return result
 	}
-	auth.close()
+	auth.closeControl()
 	result.attachmentAttempted = true
 	result.connected, result.err = c.deps.attach(c.ctx, sessionConfig, auth.offer, c.clientKey)
 	return result
