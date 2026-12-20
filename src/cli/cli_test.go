@@ -436,6 +436,31 @@ func TestRelayRejectsInvalidPortsAndTransfers(t *testing.T) {
 		require.NoError(t, app.Run([]string{"croc", "relay", "--port=65534", "--transfers=2"}))
 		require.Equal(t, []string{"65534", "65535"}, got)
 	})
+
+	t.Run("zero port and transfers use flag defaults", func(t *testing.T) {
+		for _, key := range []string{"CROC_PORT", "CROC_PORTS"} {
+			unsetEnv(t, key)
+		}
+		runResolve := func(args ...string) []string {
+			app := newApp()
+			var got []string
+			for _, command := range app.Commands {
+				if command.Name == "relay" {
+					command.Action = func(c *cli.Context) error {
+						var err error
+						got, err = resolveRelayPorts(c)
+						return err
+					}
+				}
+			}
+			require.NoError(t, app.Run(append([]string{"croc", "relay"}, args...)))
+			return got
+		}
+		defaults := runResolve()
+		require.Equal(t, []string{"9009", "9010", "9011", "9012", "9013"}, defaults)
+		require.Equal(t, defaults, runResolve("--transfers=0"))
+		require.Equal(t, defaults, runResolve("--port=0", "--transfers=0"))
+	})
 }
 
 func runRelayWithCapturedMaxRooms(t *testing.T, args []string) int {

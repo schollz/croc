@@ -62,8 +62,10 @@ func RunContext(ctx context.Context) (err error) {
 }
 
 const (
-	defaultSendPort      = 9009
-	defaultSendTransfers = 4
+	defaultSendPort       = 9009
+	defaultSendTransfers  = 4
+	defaultRelayPort      = 9009
+	defaultRelayTransfers = 5
 )
 
 func newApp() *cli.App {
@@ -188,8 +190,8 @@ func newApp() *cli.App {
 			Flags: []cli.Flag{
 				&cli.StringFlag{Name: "host", Usage: "host of the relay"},
 				&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013", Usage: "ports of the relay", EnvVars: []string{"CROC_PORTS"}},
-				&cli.IntFlag{Name: "port", Value: 9009, Usage: "base port for the relay", EnvVars: []string{"CROC_PORT"}},
-				&cli.IntFlag{Name: "transfers", Value: 5, Usage: "number of ports to use for relay"},
+				&cli.IntFlag{Name: "port", Value: defaultRelayPort, Usage: "base port for the relay", EnvVars: []string{"CROC_PORT"}},
+				&cli.IntFlag{Name: "transfers", Value: defaultRelayTransfers, Usage: "number of ports to use for relay"},
 				&cli.IntFlag{Name: "max-rooms-open", Value: tcp.DEFAULT_MAX_ROOMS_OPEN, Usage: "maximum waiting rooms per relay port", EnvVars: []string{"CROC_MAX_ROOMS_OPEN"}},
 				&cli.IntFlag{Name: "max-pending-handshakes", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES, Usage: "maximum incomplete handshakes per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES"}},
 				&cli.IntFlag{Name: "max-pending-handshakes-per-source", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES_PER_SOURCE, Usage: "maximum incomplete handshakes per source IP per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE"}},
@@ -1352,11 +1354,11 @@ func resolveRelayPorts(c *cli.Context) ([]string, error) {
 	} else {
 		base := c.Int("port")
 		if base == 0 {
-			base = 9009
+			base = defaultRelayPort
 		}
 		transfers := c.Int("transfers")
 		if transfers == 0 {
-			transfers = 4
+			transfers = defaultRelayTransfers
 		}
 		if transfers < 2 {
 			return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
