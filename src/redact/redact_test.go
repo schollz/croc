@@ -52,6 +52,30 @@ func TestStringDoesNotRescanReplacementPlaceholder(t *testing.T) {
 			secrets: []string{"", ""},
 			want:    "plain text",
 		},
+		{
+			name:    "shorter secret starting one char before longer secret",
+			input:   "xsecret123",
+			secrets: []string{"xse", "secret123"},
+			want:    "[REDACTED]",
+		},
+		{
+			name:    "partially overlapping secrets merge into one redacted span",
+			input:   "prefix_ab_suffix",
+			secrets: []string{"prefix_ab", "ab_suffix"},
+			want:    "[REDACTED]",
+		},
+		{
+			name:    "adjacent non-overlapping secrets stay separate",
+			input:   "foobar",
+			secrets: []string{"foo", "bar"},
+			want:    "[REDACTED][REDACTED]",
+		},
+		{
+			name:    "self-overlapping occurrences redact completely",
+			input:   "ababa",
+			secrets: []string{"aba"},
+			want:    "[REDACTED]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

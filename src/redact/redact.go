@@ -9,8 +9,19 @@ import (
 
 const replacement = "[REDACTED]"
 
-// String replaces each non-empty secret, longest first.
+type matchSpan struct {
+	start int
+	end   int
+}
+
+// String replaces all occurrences of each non-empty secret in a single pass.
+// Overlapping matches are merged before building the output so a shorter match
+// starting earlier cannot expose the remainder of a longer secret, and
+// replacement text is never re-scanned.
 func String(value string, secrets ...string) string {
+	if value == "" {
+		return value
+	}
 	filtered := make([]string, 0, len(secrets))
 	seen := make(map[string]struct{}, len(secrets))
 	for _, secret := range secrets {
@@ -26,12 +37,52 @@ func String(value string, secrets ...string) string {
 	if len(filtered) == 0 {
 		return value
 	}
-	sort.Slice(filtered, func(i, j int) bool { return len(filtered[i]) > len(filtered[j]) })
-	oldnew := make([]string, 0, len(filtered)*2)
+
+	var spans []matchSpan
 	for _, secret := range filtered {
-		oldnew = append(oldnew, secret, replacement)
+		offset := 0
+		for offset <= len(value)-len(secret) {
+			idx := strings.Index(value[offset:], secret)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			spans = append(spans, matchSpan{start: start, end: start + len(secret)})
+			offset = start + 1
+		}
 	}
-	return strings.NewReplacer(oldnew...).Replace(value)
+	if len(spans) == 0 {
+		return value
+	}
+
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end > spans[j].end
+	})
+
+	merged := spans[:0]
+	for _, span := range spans {
+		if len(merged) == 0 || span.start >= merged[len(merged)-1].end {
+			merged = append(merged, span)
+			continue
+		}
+		if span.end > merged[len(merged)-1].end {
+			merged[len(merged)-1].end = span.end
+		}
+	}
+
+	var builder strings.Builder
+	builder.Grow(len(value))
+	cursor := 0
+	for _, span := range merged {
+		builder.WriteString(value[cursor:span.start])
+		builder.WriteString(replacement)
+		cursor = span.end
+	}
+	builder.WriteString(value[cursor:])
+	return builder.String()
 }
 
 type sanitizedError struct {
