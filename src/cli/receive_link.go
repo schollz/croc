@@ -133,14 +133,17 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 	address := hint
 	var candidates []string
 	if address == "" {
-		candidates = publicrelay.LegacyCandidates(code, config.RelayAddresses)
-		if len(candidates) == 0 {
+		rawCandidates := publicrelay.LegacyCandidates(code, config.RelayAddresses)
+		if len(rawCandidates) == 0 {
 			return errors.New("receive link relay pool is empty")
 		}
-		for _, candidate := range candidates {
-			if !validReceiveRelay(candidate) {
-				return errors.New("invalid relay address in receive link configuration")
+		for _, candidate := range rawCandidates {
+			if validReceiveRelay(candidate) {
+				candidates = append(candidates, candidate)
 			}
+		}
+		if len(candidates) == 0 {
+			return errors.New("invalid relay address in receive link configuration")
 		}
 		address = candidates[0]
 	} else if !validReceiveRelay(address) {
