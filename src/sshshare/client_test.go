@@ -418,6 +418,7 @@ func TestJoinTailcatAuthenticatesRealSSHSession(t *testing.T) {
 		}
 	}
 	require.True(t, connected, "expected JoinStateConnected over real Tailcat SSH session")
+	require.NoError(t, sshServer.Close())
 	select {
 	case <-serverDone:
 	case <-time.After(2 * time.Second):
