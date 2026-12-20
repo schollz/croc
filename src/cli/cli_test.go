@@ -402,6 +402,9 @@ func TestRelayRejectsInvalidPortsAndTransfers(t *testing.T) {
 		{name: "invalid ports entry zero", args: []string{"--ports=0,9010"}, want: "invalid relay port"},
 		{name: "invalid ports entry too large", args: []string{"--ports=9009,65536"}, want: "invalid relay port"},
 		{name: "invalid ports entry non-numeric", args: []string{"--ports=abc,9010"}, want: "invalid relay port"},
+		{name: "duplicate ports", args: []string{"--ports=9009,9009"}, want: "duplicate relay port 9009"},
+		{name: "duplicate ports with leading zero", args: []string{"--ports=9009,09009"}, want: "duplicate relay port 9009"},
+		{name: "duplicate ports later in list", args: []string{"--ports=9009,9010,9009"}, want: "duplicate relay port 9009"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1620,6 +1623,8 @@ func TestInvalidSendPorts(t *testing.T) {
 		})
 	}
 	_, err := loadTestSendOptions(t, &croc.Options{RelayPorts: []string{"bad"}}, "send")
+	require.ErrorContains(t, err, "invalid remembered base port")
+	_, err = loadTestSendOptions(t, &croc.Options{RelayPorts: []string{"70000", "70001"}}, "send")
 	require.ErrorContains(t, err, "invalid remembered base port")
 }
 
