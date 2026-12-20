@@ -85,3 +85,44 @@ func TestStringDoesNotRescanReplacementPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+func TestDoubleRedactionPreservesPlaceholder(t *testing.T) {
+	sentinel := errors.New("auth failed")
+
+	t.Run("calling redact.Error twice with ACT password is idempotent", func(t *testing.T) {
+		orig := fmt.Errorf("relay password ACT rejected: %w", sentinel)
+		first := Error(orig, "ACT")
+		second := Error(first, "ACT")
+		want := "relay password [REDACTED] rejected: auth failed"
+		if first.Error() != want {
+			t.Fatalf("first redaction = %q, want %q", first.Error(), want)
+		}
+		if second.Error() != want {
+			t.Fatalf("second redaction = %q, want %q", second.Error(), want)
+		}
+		if !errors.Is(second, sentinel) {
+			t.Fatal("second redaction lost wrapped error identity")
+		}
+	})
+
+	t.Run("re-redacting wrapped error preserves placeholder and redacts remaining secrets", func(t *testing.T) {
+		orig := fmt.Errorf("room secret-room password ACT: %w", sentinel)
+		first := Error(orig, "secret-room")
+		wrapped := fmt.Errorf("dial relay: %w", first)
+		second := Error(wrapped, "ACT")
+		want := "dial relay: room [REDACTED] password [REDACTED]: auth failed"
+		if second.Error() != want {
+			t.Fatalf("second redaction = %q, want %q", second.Error(), want)
+		}
+		if !errors.Is(second, sentinel) {
+			t.Fatal("wrapped second redaction lost wrapped error identity")
+		}
+	})
+
+	t.Run("secret extending beyond placeholder is still redacted", func(t *testing.T) {
+		got := String("foo[REDACTED]bar", "foo[REDACTED]bar")
+		if got != "[REDACTED]" {
+			t.Fatalf("got %q, want %q", got, "[REDACTED]")
+		}
+	})
+}

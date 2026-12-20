@@ -3,6 +3,7 @@
 package redact
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -14,10 +15,38 @@ type matchSpan struct {
 	end   int
 }
 
+func placeholderSpans(value string) []matchSpan {
+	var spans []matchSpan
+	offset := 0
+	for {
+		idx := strings.Index(value[offset:], replacement)
+		if idx < 0 {
+			return spans
+		}
+		start := offset + idx
+		spans = append(spans, matchSpan{start: start, end: start + len(replacement)})
+		offset = start + len(replacement)
+	}
+}
+
+func insideAnySpan(start, end int, spans []matchSpan) bool {
+	idx, found := slices.BinarySearchFunc(spans, start, func(s matchSpan, target int) int {
+		if s.end <= target {
+			return -1
+		}
+		if target < s.start {
+			return 1
+		}
+		return 0
+	})
+	return found && end <= spans[idx].end
+}
+
 // String replaces all occurrences of each non-empty secret in a single pass.
 // Overlapping matches are merged before building the output so a shorter match
-// starting earlier cannot expose the remainder of a longer secret, and
-// replacement text is never re-scanned.
+// starting earlier cannot expose the remainder of a longer secret. Existing
+// [REDACTED] placeholders are preserved so repeated redaction calls remain
+// idempotent.
 func String(value string, secrets ...string) string {
 	if value == "" {
 		return value
@@ -38,6 +67,7 @@ func String(value string, secrets ...string) string {
 		return value
 	}
 
+	placeholders := placeholderSpans(value)
 	var spans []matchSpan
 	for _, secret := range filtered {
 		offset := 0
@@ -47,7 +77,10 @@ func String(value string, secrets ...string) string {
 				break
 			}
 			start := offset + idx
-			spans = append(spans, matchSpan{start: start, end: start + len(secret)})
+			end := start + len(secret)
+			if len(placeholders) == 0 || !insideAnySpan(start, end, placeholders) {
+				spans = append(spans, matchSpan{start: start, end: end})
+			}
 			offset = start + 1
 		}
 	}
