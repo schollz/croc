@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schollz/croc/v11/internal/tailcat"
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/tcp"
 	"github.com/stretchr/testify/require"
+	"tailscale.com/tstest/integration"
 	"tailscale.com/types/key"
+	"tailscale.com/wgengine/filter"
 )
 
 func TestDetachReaderStopsAtControlBracket(t *testing.T) {
@@ -312,6 +315,114 @@ func TestJoinTailcatPreservesClientAuthUntilAttachReturns(t *testing.T) {
 	require.True(t, controlClosedBeforeAttach, "control connection should close before Tailcat attach")
 	require.Equal(t, expectedAuth, receivedAuth, "Tailcat attach should receive the non-zeroed clientAuth")
 	require.Equal(t, make([]byte, len(expectedAuth)), clientAuth, "clientAuth should be cleared after attach returns")
+}
+
+func TestJoinTailcatAuthenticatesRealSSHSession(t *testing.T) {
+	dm := integration.RunDERPAndSTUN(t, func(format string, args ...any) {
+		if !t.Failed() {
+			t.Logf(format, args...)
+		}
+	}, "127.0.0.1")
+	reg := dm.Regions[1]
+	require.NotNil(t, reg)
+
+	pty := newMemoryPTY()
+	hub := newTerminalHub(t.Context(), pty, nil, nil)
+	t.Cleanup(func() { _ = hub.Close() })
+	signer := newTestSigner(t)
+	sshServer := newSharedSSHServer(hub, signer, RoleReadOnly, nil)
+	t.Cleanup(func() { _ = sshServer.Close() })
+
+	serverDone := make(chan struct{}, 1)
+	discardLog := func(string, ...any) {}
+	probeKey := key.NewNode()
+	tcServer := &tailcat.Server{
+		Key:            key.NewNode(),
+		Region:         reg,
+		AllowedClients: []key.NodePublic{probeKey.Public()},
+		ServedTCPPorts: []filter.PortRange{{First: readOnlyPort, Last: readOnlyPort}},
+		Logf:           discardLog,
+		OnTCP: func(port uint16) func(net.Conn) {
+			if port != readOnlyPort {
+				return nil
+			}
+			return func(conn net.Conn) {
+				sshServer.HandleConn(conn)
+				select {
+				case serverDone <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+	require.NoError(t, tcServer.Start())
+	t.Cleanup(func() { _ = tcServer.Close() })
+
+	// Wait until the local Tailcat server is registered with the local DERP server.
+	probeClient := &tailcat.Client{Server: tcServer.ConnBlob(), Key: probeKey, Logf: discardLog}
+	require.Eventually(t, func() bool {
+		pingCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		_, pingErr := probeClient.Ping(pingCtx)
+		return pingErr == nil
+	}, 5*time.Second, 50*time.Millisecond, "Tailcat server did not become reachable over local DERP")
+	_ = probeClient.Close()
+	tcServer.RemoveAllowedClient(probeKey.Public())
+
+	clientAuth := []byte("0123456789abcdef0123456789abcdef")
+	events := make(chan JoinEvent, 4)
+	var tailcatErr error
+	err := joinWithDeps(t.Context(), ClientConfig{
+		Code:          "acid-acorn-acre-acts-ahead-alien",
+		RelayAddress:  "relay.example:9009",
+		RelayPassword: "pass",
+		Input:         bytes.NewReader(nil),
+		Output:        io.Discard,
+		ErrorOutput:   io.Discard,
+		Logf:          discardLog,
+		OnEvent: func(event JoinEvent) {
+			events <- event
+		},
+	}, clientDeps{
+		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, _ string, clientKey key.NodePrivate, transport Transport) (authorization, error) {
+			require.Equal(t, TransportTailcat, transport, "Tailcat attach failed and triggered fallback: %v", tailcatErr)
+			tcServer.AddAllowedClient(clientKey.Public())
+			require.NoError(t, sshServer.AddClientAuth(clientAuth, time.Now().Add(time.Minute)))
+			return authorization{
+				offer: sshOffer{
+					SSHHostKey:     signer.PublicKey().Marshal(),
+					TailcatAddress: string(tcServer.ConnBlob()),
+					Port:           readOnlyPort,
+					Role:           RoleReadOnly,
+					Transport:      TransportTailcat,
+				},
+				control:    newTestControl(t),
+				clientAuth: clientAuth,
+			}, nil
+		},
+		attach: func(ctx context.Context, config clientSessionConfig, offer sshOffer, clientKey key.NodePrivate) (bool, error) {
+			connected, err := attachSSH(ctx, config, offer, clientKey)
+			tailcatErr = err
+			return connected, err
+		},
+		attachRelay: func(context.Context, clientSessionConfig, sshOffer, net.Conn) (bool, error) {
+			return false, errors.New("unexpected relay fallback")
+		},
+	})
+	require.NoError(t, err)
+
+	connected := false
+	for len(events) > 0 {
+		if (<-events).State == JoinStateConnected {
+			connected = true
+		}
+	}
+	require.True(t, connected, "expected JoinStateConnected over real Tailcat SSH session")
+	select {
+	case <-serverDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared SSH server handler did not finish")
+	}
 }
 
 func newTestControl(t *testing.T) *comm.Comm {
