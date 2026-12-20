@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -457,7 +458,7 @@ func TestDirectoryLockAndCancelledUpdate(t *testing.T) {
 
 func TestArchiveRejectsDuplicatesLinksAndUnsafePaths(t *testing.T) {
 	for _, format := range []string{"tar.gz", "zip"} {
-		for _, kind := range []string{"duplicate", "symlink", "traversal", "missing", "truncated"} {
+		for _, kind := range []string{"duplicate", "trailing-slash-duplicate", "symlink", "traversal", "missing", "truncated"} {
 			t.Run(format+"/"+kind, func(t *testing.T) {
 				var output bytes.Buffer
 				name := "croc"
@@ -469,33 +470,52 @@ func TestArchiveRejectsDuplicatesLinksAndUnsafePaths(t *testing.T) {
 					entry = "other"
 				}
 				count := 1
-				if kind == "duplicate" {
+				if kind == "duplicate" || kind == "trailing-slash-duplicate" {
 					count = 2
 				}
 				if format == "zip" {
 					writer := zip.NewWriter(&output)
-					for range count {
-						header := &zip.FileHeader{Name: entry}
+					for i := range count {
+						headerName := entry
+						isDir := kind == "trailing-slash-duplicate" && i == 1
+						if isDir {
+							headerName += "/"
+						}
+						header := &zip.FileHeader{Name: headerName}
 						header.SetMode(0o755)
+						if isDir {
+							header.SetMode(os.ModeDir | 0o755)
+						}
 						if kind == "symlink" {
 							header.SetMode(os.ModeSymlink | 0o755)
 						}
 						file, _ := writer.CreateHeader(header)
-						file.Write([]byte("test"))
+						if !isDir {
+							file.Write([]byte("test"))
+						}
 					}
 					writer.Close()
 				} else {
 					gz := gzip.NewWriter(&output)
 					writer := tar.NewWriter(gz)
-					for range count {
-						header := &tar.Header{Name: entry, Mode: 0o755, Size: 4, Typeflag: tar.TypeReg}
+					for i := range count {
+						headerName := entry
+						isDir := kind == "trailing-slash-duplicate" && i == 1
+						if isDir {
+							headerName += "/"
+						}
+						header := &tar.Header{Name: headerName, Mode: 0o755, Size: 4, Typeflag: tar.TypeReg}
+						if isDir {
+							header.Typeflag = tar.TypeDir
+							header.Size = 0
+						}
 						if kind == "symlink" {
 							header.Typeflag = tar.TypeSymlink
 							header.Size = 0
 							header.Linkname = "/usr/bin/croc"
 						}
 						writer.WriteHeader(header)
-						if kind != "symlink" {
+						if !isDir && kind != "symlink" {
 							writer.Write([]byte("test"))
 						}
 					}
@@ -511,5 +531,37 @@ func TestArchiveRejectsDuplicatesLinksAndUnsafePaths(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestExtractBinaryTarRejectsTotalSizeOverflow(t *testing.T) {
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "croc", Typeflag: tar.TypeReg, Mode: 0o755, Size: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("croc")); err != nil {
+		t.Fatal(err)
+	}
+	// A second header declaring MaxInt64 bytes overflows total += header.Size to a
+	// negative int64 when total > 0, bypassing total > 2*maxUpdateArchiveSize.
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "overflow.bin",
+		Typeflag: tar.TypeReg,
+		Mode:     0o644,
+		Size:     math.MaxInt64,
+		Format:   tar.FormatPAX,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	err := extractBinary("croc_v11.7.4_Linux-64bit.tar.gz", archive.Bytes(), "croc", &out)
+	if err == nil || !strings.Contains(err.Error(), "unpacked update archive is too large") {
+		t.Fatalf("extractBinary error = %v, want unpacked size limit error", err)
 	}
 }
