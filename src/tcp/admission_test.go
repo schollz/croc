@@ -214,38 +214,40 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 		}
 	})
 
-	t.Run("expiry queue grows cleanly after wraparound", func(t *testing.T) {
+	t.Run("expiry queue spans and releases chunks cleanly", func(t *testing.T) {
 		base := time.Unix(1_700_000_000, 0)
 		now := base
 		limiter := newAdmissionLimiter(100, 100, time.Minute)
 		limiter.now = func() time.Time { return now }
 
-		// Fill initial ring capacity (16), expire half so head > 0, then push
-		// more entries than capacity to exercise wrapped growth.
-		for i := range 8 {
+		// Fill across multiple 256-entry chunks: 300 old + 20 mid, then expire old
+		// and push 300 more so chunk boundaries are crossed in both push and prune.
+		for i := range 300 {
 			if !limiter.allow(fmt.Sprintf("old-%d", i), fmt.Sprintf("old-room-%d", i)) {
 				t.Fatalf("old join %d rejected", i)
 			}
 		}
 		now = base.Add(30 * time.Second)
-		for i := range 8 {
+		for i := range 20 {
 			if !limiter.allow(fmt.Sprintf("mid-%d", i), fmt.Sprintf("mid-room-%d", i)) {
 				t.Fatalf("mid join %d rejected", i)
 			}
 		}
 		now = base.Add(65 * time.Second) // old-* expired, mid-* still active
-		for i := range 24 {
+		for i := range 300 {
 			if !limiter.allow(fmt.Sprintf("new-%d", i), fmt.Sprintf("new-room-%d", i)) {
 				t.Fatalf("new join %d rejected", i)
 			}
 		}
 
 		limiter.mu.Lock()
-		for i := range 8 {
+		for i := range 300 {
 			if _, exists := limiter.sources[fmt.Sprintf("old-%d", i)]; exists {
 				limiter.mu.Unlock()
-				t.Fatalf("expired source old-%d remained after wraparound prune", i)
+				t.Fatalf("expired source old-%d remained after chunked prune", i)
 			}
+		}
+		for i := range 20 {
 			if _, exists := limiter.sources[fmt.Sprintf("mid-%d", i)]; !exists {
 				limiter.mu.Unlock()
 				t.Fatalf("active source mid-%d was pruned early", i)
@@ -253,15 +255,18 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 		}
 		limiter.mu.Unlock()
 
-		// Expire everything remaining and confirm full drain.
+		// Expire everything remaining and confirm full drain releases earlier chunks.
 		now = base.Add(5 * time.Minute)
-		for range 5 {
+		for range 25 {
 			limiter.allow("final", "final-room")
 		}
 		limiter.mu.Lock()
 		defer limiter.mu.Unlock()
 		if len(limiter.sources) != 1 || len(limiter.rooms) != 1 {
 			t.Fatalf("expected only final entries after drain, got sources=%d rooms=%d", len(limiter.sources), len(limiter.rooms))
+		}
+		if limiter.sourceOrder.head != limiter.sourceOrder.tail || limiter.roomOrder.head != limiter.roomOrder.tail {
+			t.Fatal("drained expiry chunks were not unlinked")
 		}
 	})
 
@@ -321,6 +326,35 @@ func BenchmarkAdmissionLimiterPruneUnderLoad(b *testing.B) {
 				}
 			}
 			b.ReportMetric(float64(maxCall.Nanoseconds())/1e3, "max-us/op")
+		})
+	}
+}
+
+func BenchmarkAdmissionLimiterGrowthSpike(b *testing.B) {
+	for _, prefill := range []int{16_384, 65_536, 131_072} {
+		b.Run(fmt.Sprintf("prefill=%d", prefill), func(b *testing.B) {
+			var maxGrowth time.Duration
+			var totalGrowth time.Duration
+			for range b.N {
+				b.StopTimer()
+				base := time.Unix(1_700_000_000, 0)
+				limiter := newAdmissionLimiter(30, 30, time.Minute)
+				limiter.now = func() time.Time { return base }
+				for i := range prefill {
+					limiter.allow(fmt.Sprintf("src-%d", i), fmt.Sprintf("room-%d", i))
+				}
+				b.StartTimer()
+				start := time.Now()
+				limiter.allow("trigger-src", "trigger-room")
+				d := time.Since(start)
+				b.StopTimer()
+				totalGrowth += d
+				if d > maxGrowth {
+					maxGrowth = d
+				}
+			}
+			b.ReportMetric(float64(totalGrowth.Nanoseconds())/float64(b.N)/1e3, "avg-us/op")
+			b.ReportMetric(float64(maxGrowth.Nanoseconds())/1e3, "max-us/op")
 		})
 	}
 }

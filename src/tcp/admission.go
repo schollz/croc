@@ -7,44 +7,60 @@ import (
 	"time"
 )
 
-const admissionPruneBatch = 16
+const (
+	admissionPruneBatch = 16
+	admissionChunkSize  = 256
+)
 
 type admissionExpiry struct {
 	key string
 	at  time.Time
 }
 
-type admissionExpiryQueue struct {
-	entries []admissionExpiry
+type admissionExpiryChunk struct {
+	entries [admissionChunkSize]admissionExpiry
 	head    int
-	count   int
+	tail    int
+	next    *admissionExpiryChunk
+}
+
+type admissionExpiryQueue struct {
+	head *admissionExpiryChunk
+	tail *admissionExpiryChunk
 }
 
 func (q *admissionExpiryQueue) push(key string, at time.Time) {
-	if q.count == len(q.entries) {
-		newCap := max(len(q.entries)*2, 16)
-		grown := make([]admissionExpiry, newCap)
-		if q.count > 0 {
-			first := copy(grown, q.entries[q.head:])
-			copy(grown[first:], q.entries[:q.head])
+	if q.tail == nil || q.tail.tail == admissionChunkSize {
+		chunk := &admissionExpiryChunk{}
+		if q.tail == nil {
+			q.head = chunk
+			q.tail = chunk
+		} else {
+			q.tail.next = chunk
+			q.tail = chunk
 		}
-		q.entries = grown
-		q.head = 0
 	}
-	tail := (q.head + q.count) % len(q.entries)
-	q.entries[tail] = admissionExpiry{key: key, at: at}
-	q.count++
+	q.tail.entries[q.tail.tail] = admissionExpiry{key: key, at: at}
+	q.tail.tail++
 }
 
 func (q *admissionExpiryQueue) prune(entries map[string][]time.Time, cutoff time.Time, limit int) {
-	for pruned := 0; pruned < limit && q.count > 0; pruned++ {
-		item := q.entries[q.head]
+	for pruned := 0; pruned < limit && q.head != nil && q.head.head < q.head.tail; pruned++ {
+		chunk := q.head
+		item := chunk.entries[chunk.head]
 		if item.at.After(cutoff) {
 			break
 		}
-		q.entries[q.head] = admissionExpiry{}
-		q.head = (q.head + 1) % len(q.entries)
-		q.count--
+		chunk.entries[chunk.head] = admissionExpiry{}
+		chunk.head++
+		if chunk.head == chunk.tail {
+			if chunk.next != nil {
+				q.head = chunk.next
+			} else {
+				chunk.head = 0
+				chunk.tail = 0
+			}
+		}
 		events, exists := entries[item.key]
 		if !exists {
 			continue
@@ -55,12 +71,6 @@ func (q *admissionExpiryQueue) prune(entries map[string][]time.Time, cutoff time
 		} else {
 			entries[item.key] = events
 		}
-	}
-	if q.count == 0 {
-		if len(q.entries) > 1024 {
-			q.entries = nil
-		}
-		q.head = 0
 	}
 }
 
