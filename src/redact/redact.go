@@ -3,7 +3,6 @@
 package redact
 
 import (
-	"slices"
 	"sort"
 	"strings"
 )
@@ -29,17 +28,22 @@ func placeholderSpans(value string) []matchSpan {
 	}
 }
 
-func insideAnySpan(start, end int, spans []matchSpan) bool {
-	idx, found := slices.BinarySearchFunc(spans, start, func(s matchSpan, target int) int {
-		if s.end <= target {
-			return -1
-		}
-		if target < s.start {
-			return 1
-		}
-		return 0
+func conflictsWithPlaceholder(start, end int, placeholders []matchSpan) bool {
+	idx := sort.Search(len(placeholders), func(i int) bool {
+		return placeholders[i].end > start
 	})
-	return found && end <= spans[idx].end
+	for i := idx; i < len(placeholders) && placeholders[i].start < end; i++ {
+		p := placeholders[i]
+		// Only allow a match that strictly encloses an existing placeholder (for
+		// example a literal secret containing "[REDACTED]" plus extra characters).
+		// Skip matches inside or partially crossing a placeholder edge so repeated
+		// redaction stays idempotent and never corrupts "[REDACTED]".
+		encloses := start <= p.start && p.end <= end && (start < p.start || p.end < end)
+		if !encloses {
+			return true
+		}
+	}
+	return false
 }
 
 // String replaces all occurrences of each non-empty secret in a single pass.
@@ -78,7 +82,7 @@ func String(value string, secrets ...string) string {
 			}
 			start := offset + idx
 			end := start + len(secret)
-			if len(placeholders) == 0 || !insideAnySpan(start, end, placeholders) {
+			if len(placeholders) == 0 || !conflictsWithPlaceholder(start, end, placeholders) {
 				spans = append(spans, matchSpan{start: start, end: end})
 			}
 			offset = start + 1

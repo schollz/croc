@@ -125,4 +125,69 @@ func TestDoubleRedactionPreservesPlaceholder(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, "[REDACTED]")
 		}
 	})
+
+	t.Run("secret crossing placeholder edge stays idempotent", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			input  string
+			secret string
+			want   string
+		}{
+			{
+				name:   "leading edge overlap",
+				input:  "foofoo[",
+				secret: "foo[",
+				want:   "foo[REDACTED]",
+			},
+			{
+				name:   "trailing edge overlap",
+				input:  "]barbar",
+				secret: "]bar",
+				want:   "[REDACTED]bar",
+			},
+			{
+				name:   "repeated prefix before bracket does not erode across passes",
+				input:  "aaaa[",
+				secret: "a[",
+				want:   "aaa[REDACTED]",
+			},
+			{
+				name:   "multi-char leading edge overlap",
+				input:  "foofoo[RED",
+				secret: "foo[RED",
+				want:   "foo[REDACTED]",
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				first := String(tt.input, tt.secret)
+				if first != tt.want {
+					t.Fatalf("first pass = %q, want %q", first, tt.want)
+				}
+				second := String(first, tt.secret)
+				if second != tt.want {
+					t.Fatalf("second pass = %q, want %q", second, tt.want)
+				}
+				third := String(second, tt.secret)
+				if third != tt.want {
+					t.Fatalf("third pass = %q, want %q", third, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("adjacent disjoint secret next to placeholder is still redacted", func(t *testing.T) {
+		got := String("foo[REDACTED]bar", "foo", "bar")
+		if got != "[REDACTED][REDACTED][REDACTED]" {
+			t.Fatalf("got %q, want %q", got, "[REDACTED][REDACTED][REDACTED]")
+		}
+	})
+
+	t.Run("enclosing secret crossing a second placeholder edge does not corrupt it", func(t *testing.T) {
+		input := "foo[REDACTED]bar[REDACTED]"
+		got := String(input, "foo[REDACTED]bar[")
+		if got != input {
+			t.Fatalf("got %q, want %q", got, input)
+		}
+	})
 }
