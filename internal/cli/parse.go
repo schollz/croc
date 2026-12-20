@@ -1,125 +1,13 @@
 package cli
 
-import (
-	"flag"
-	"strings"
-)
+import "flag"
 
-type iterativeParser interface {
-	newFlagSet() (*flag.FlagSet, error)
-	useShortOptionHandling() bool
-}
-
-// To enable short-option handling (e.g., "-it" vs "-i -t") we have to
-// iteratively catch parsing errors. This way we achieve LR parsing without
-// transforming any arguments. Otherwise, there is no way we can discriminate
-// combined short options from common arguments that should be left untouched.
-// Pass `shellComplete` to continue parsing options on failure during shell
-// completion when, the user-supplied options may be incomplete.
-func parseIter(set *flag.FlagSet, ip iterativeParser, args []string, shellComplete bool) error {
-	for {
-		err := set.Parse(args)
-		if !ip.useShortOptionHandling() || err == nil {
-			if shellComplete {
-				return nil
-			}
-			return err
-		}
-
-		errStr := err.Error()
-		trimmed := strings.TrimPrefix(errStr, "flag provided but not defined: -")
-		if errStr == trimmed {
-			return err
-		}
-
-		// regenerate the initial args with the split short opts
-		argsWereSplit := false
-		for i := 0; i < len(args); i++ {
-			arg := args[i]
-			if arg == "--" || len(arg) < 2 || arg[0] != '-' {
-				break
-			}
-			numMinuses := 1
-			if arg[1] == '-' {
-				numMinuses = 2
-			}
-			flagToken := arg[numMinuses:]
-			flagName, hasValue := flagToken, false
-			if eq := strings.IndexByte(flagToken, '='); eq >= 0 {
-				flagName, hasValue = flagToken[:eq], true
-			}
-			if f := set.Lookup(flagName); f != nil {
-				if !hasValue && !isBoolFlag(f) {
-					i++
-				}
-				continue
-			}
-
-			// skip args that are not part of the error message
-			if flagName != trimmed {
-				continue
-			}
-
-			// if we can't split, the error was accurate
-			shortOpts := splitShortOptions(set, arg)
-			if len(shortOpts) == 1 {
-				return err
-			}
-
-			// swap current argument with the split version without mutating caller's slice
-			updated := make([]string, 0, len(args)-1+len(shortOpts))
-			updated = append(updated, args[:i]...)
-			updated = append(updated, shortOpts...)
-			updated = append(updated, args[i+1:]...)
-			args = updated
-			argsWereSplit = true
-			break
-		}
-
-		// This should be an impossible to reach code path, but in case the arg
-		// splitting failed to happen, this will prevent infinite loops
-		if !argsWereSplit {
-			return err
-		}
-
-		// Since custom parsing failed, replace the flag set before retrying
-		newSet, err := ip.newFlagSet()
-		if err != nil {
-			return err
-		}
-		*set = *newSet
+// parseArgs parses args into set. When shellComplete is true, parse errors are
+// ignored so completion can continue with incomplete user-supplied options.
+func parseArgs(set *flag.FlagSet, args []string, shellComplete bool) error {
+	err := set.Parse(args)
+	if shellComplete {
+		return nil
 	}
-}
-
-func splitShortOptions(set *flag.FlagSet, arg string) []string {
-	shortFlagsExist := func(s string) bool {
-		for _, c := range s[1:] {
-			if f := set.Lookup(string(c)); f == nil {
-				return false
-			}
-		}
-		return true
-	}
-
-	if !isSplittable(arg) || !shortFlagsExist(arg) {
-		return []string{arg}
-	}
-
-	separated := make([]string, 0, len(arg)-1)
-	for _, flagChar := range arg[1:] {
-		separated = append(separated, "-"+string(flagChar))
-	}
-
-	return separated
-}
-
-func isSplittable(flagArg string) bool {
-	return strings.HasPrefix(flagArg, "-") && !strings.HasPrefix(flagArg, "--") && len(flagArg) > 2
-}
-
-func isBoolFlag(f *flag.Flag) bool {
-	if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok {
-		return bf.IsBoolFlag()
-	}
-	return false
+	return err
 }
