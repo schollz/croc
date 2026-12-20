@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -370,7 +371,7 @@ func TestJoinTailcatAuthenticatesRealSSHSession(t *testing.T) {
 	tcServer.RemoveAllowedClient(probeKey.Public())
 
 	clientAuth := []byte("0123456789abcdef0123456789abcdef")
-	events := make(chan JoinEvent, 4)
+	var connected atomic.Bool
 	var tailcatErr error
 	err := joinWithDeps(t.Context(), ClientConfig{
 		Code:          "acid-acorn-acre-acts-ahead-alien",
@@ -381,7 +382,9 @@ func TestJoinTailcatAuthenticatesRealSSHSession(t *testing.T) {
 		ErrorOutput:   io.Discard,
 		Logf:          discardLog,
 		OnEvent: func(event JoinEvent) {
-			events <- event
+			if event.State == JoinStateConnected {
+				connected.Store(true)
+			}
 		},
 	}, clientDeps{
 		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, _ string, clientKey key.NodePrivate, transport Transport) (authorization, error) {
@@ -410,14 +413,7 @@ func TestJoinTailcatAuthenticatesRealSSHSession(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-
-	connected := false
-	for len(events) > 0 {
-		if (<-events).State == JoinStateConnected {
-			connected = true
-		}
-	}
-	require.True(t, connected, "expected JoinStateConnected over real Tailcat SSH session")
+	require.True(t, connected.Load(), "expected JoinStateConnected over real Tailcat SSH session")
 	require.NoError(t, sshServer.Close())
 	select {
 	case <-serverDone:
