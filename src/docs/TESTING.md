@@ -30,7 +30,7 @@ any of them.
 
 ## Local Reconnect Interruptions
 
-Use three terminals to run a local relay, receiver, and sender. From the repository root, build the binary and start a local relay in the first terminal:
+Use three terminals to run a local relay, receiver, and sender. Put a large test file at `/tmp/croc-big.bin` so the transfer lasts long enough to interrupt. From the repository root, build the binary and start a local relay in the first terminal:
 
 ```bash
 go build -o ./bin/croc && ./bin/croc relay --ports 9009,9010
@@ -39,13 +39,13 @@ go build -o ./bin/croc && ./bin/croc relay --ports 9009,9010
 In the second terminal, start the receiver:
 
 ```bash
-rm -rf croc-big.bin && ./bin/croc --debug --yes --overwrite --relay 127.0.0.1:9009 test-reconnect-code
+rm -f croc-big.bin && CROC_SECRET=test-reconnect-code ./bin/croc --debug --yes --overwrite --relay 127.0.0.1:9009
 ```
 
 In the third terminal, start the sender:
 
 ```bash
-./bin/croc --relay 127.0.0.1:9009 --throttleUpload 512K --no-compress send --code test-reconnect-code --no-local --no-multi /tmp/croc-big.bin
+CROC_SECRET=test-reconnect-code ./bin/croc --relay 127.0.0.1:9009 --throttleUpload 512K --no-compress send --no-local --no-multi /tmp/croc-big.bin
 ```
 
 While the transfer is running, interrupt one active socket.

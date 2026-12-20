@@ -33,7 +33,7 @@ import "slices"
 const base = 1626
 
 // WordsRequired returns the number of words required to encode input
-// data of length bytes using mnomonic encoding.
+// data of length bytes using mnemonic encoding.
 //
 // Every four bytes of input is encoded into three words. If there
 // is an extra one or two bytes they get an extra one or two words
@@ -44,7 +44,7 @@ func WordsRequired(length int) int {
 	return ((length + 1) * 3) / 4
 }
 
-// EncodeWordList encodes src into mnemomic words which are appended to dst.
+// EncodeWordList encodes src into mnemonic words which are appended to dst.
 // The final wordlist is returned.
 // There will be WordsRequired(len(src)) words appended.
 func EncodeWordList(dst []string, src []byte) (result []string) {

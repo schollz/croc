@@ -33,7 +33,7 @@ func newStop(ctx context.Context) *stop {
 	return s
 }
 
-// Cancel initiate graceful shutdown
+// Cancel initiates graceful shutdown
 func (s *stop) Cancel() {
 	s.cancelOnce.Do(func() {
 		log.Trace("tcp Cancel")
