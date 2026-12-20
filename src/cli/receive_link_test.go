@@ -263,15 +263,35 @@ func TestReceiveLinkRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestApplyReceiveLinkFiltersInvalidRelayCandidates(t *testing.T) {
+	const code = "carroll-fitted-jam"
 	for _, tc := range []struct {
-		name string
-		pool []string
+		name     string
+		pool     []string
+		rawOrder []string
+		want     []string
 	}{
-		{name: "invalid fallback", pool: []string{"relay.example:9009", "localhost:0"}},
-		{name: "invalid primary falls back to valid entry", pool: []string{"localhost:0", "relay.example:9009"}},
-		{name: "keeps valid order and drops invalid middle entry", pool: []string{"relay-a.example:9009", "bad-relay", "relay-b.example:9009"}},
+		{
+			name:     "valid primary with invalid fallback",
+			pool:     []string{"localhost:0", "relay.example:9009"},
+			rawOrder: []string{"relay.example:9009", "localhost:0"},
+			want:     []string{"relay.example:9009"},
+		},
+		{
+			name:     "invalid primary falls back to valid entry",
+			pool:     []string{"relay.example:9009", "localhost:0"},
+			rawOrder: []string{"localhost:0", "relay.example:9009"},
+			want:     []string{"relay.example:9009"},
+		},
+		{
+			name:     "keeps valid order and drops invalid middle entry",
+			pool:     []string{"bad-relay", "relay-a.example:9009", "relay-b.example:9009"},
+			rawOrder: []string{"relay-a.example:9009", "bad-relay", "relay-b.example:9009"},
+			want:     []string{"relay-a.example:9009", "relay-b.example:9009"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.rawOrder, publicrelay.LegacyCandidates(code, tc.pool))
+
 			quoted := make([]string, len(tc.pool))
 			for i, addr := range tc.pool {
 				quoted[i] = fmt.Sprintf("%q", addr)
@@ -283,20 +303,12 @@ func TestApplyReceiveLinkFiltersInvalidRelayCandidates(t *testing.T) {
 			}))
 			defer server.Close()
 
-			const code = "carroll-fitted-jam"
-			var want []string
-			for _, candidate := range publicrelay.LegacyCandidates(code, tc.pool) {
-				if validReceiveRelay(candidate) {
-					want = append(want, candidate)
-				}
-			}
-
 			options := croc.Options{SharedSecret: server.URL + "/?code=" + code}
 			app := newApp()
 			app.Action = func(c *cli.Context) error { return applyReceiveLink(c, &options) }
 			require.NoError(t, app.Run([]string{"croc"}))
-			require.Equal(t, want, options.RelayCandidates)
-			require.Equal(t, want[0], options.RelayAddress)
+			require.Equal(t, tc.want, options.RelayCandidates)
+			require.Equal(t, tc.want[0], options.RelayAddress)
 			require.Equal(t, "pool-password", options.RelayPassword)
 		})
 	}
