@@ -34,8 +34,11 @@ func TestParseArgs(t *testing.T) {
 
 	t.Run("ignores parse errors during shell completion", func(t *testing.T) {
 		set := newSet()
-		if err := parseArgs(set, []string{"-ab"}, true); err != nil {
+		if err := parseArgs(set, []string{"-a", "-ab"}, true); err != nil {
 			t.Fatalf("expected nil error in shellComplete mode, got %v", err)
+		}
+		if got := set.Lookup("a").Value.String(); got != "true" {
+			t.Fatalf("flag -a = %q, want \"true\"", got)
 		}
 	})
 }
