@@ -276,27 +276,48 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 		limiter := newAdmissionLimiter(1, 10, time.Minute)
 		limiter.now = func() time.Time { return now }
 
-		if !limiter.allow("old-source", "old-room") {
-			t.Fatal("initial join was rejected")
+		expiredCount := admissionPruneBatch + 1
+		for i := range expiredCount {
+			if !limiter.allow(fmt.Sprintf("old-source-%d", i), fmt.Sprintf("old-room-%d", i)) {
+				t.Fatalf("initial join %d was rejected", i)
+			}
 		}
 		now = base.Add(2 * time.Minute)
 		if !limiter.allow("noisy-source", "active-room") {
 			t.Fatal("fresh join after window was rejected")
 		}
-		for range 260 {
-			allowed, reason := limiter.allowWithReason("noisy-source", "active-room")
-			if allowed || reason != "relay-source-limited" {
-				t.Fatalf("expected source-limited rejection, got allowed=%v reason=%q", allowed, reason)
-			}
+
+		// The accepted join prunes one batch, leaving one expired entry for the rejected join.
+		lastSource := fmt.Sprintf("old-source-%d", expiredCount-1)
+		lastRoom := fmt.Sprintf("old-room-%d", expiredCount-1)
+		limiter.mu.Lock()
+		_, hasRemainingSource := limiter.sources[lastSource]
+		_, hasRemainingRoom := limiter.rooms[lastRoom]
+		limiter.mu.Unlock()
+		if !hasRemainingSource || !hasRemainingRoom {
+			t.Fatalf("expected one expired entry left after accepted join, got source=%v room=%v", hasRemainingSource, hasRemainingRoom)
+		}
+
+		allowed, reason := limiter.allowWithReason("noisy-source", "active-room")
+		if allowed || reason != "relay-source-limited" {
+			t.Fatalf("expected source-limited rejection, got allowed=%v reason=%q", allowed, reason)
 		}
 
 		limiter.mu.Lock()
 		defer limiter.mu.Unlock()
-		if _, stillPresent := limiter.sources["old-source"]; stillPresent {
-			t.Fatal("expired source entry old-source was not pruned during source-limited rejections")
+		for i := range expiredCount {
+			if _, stillPresent := limiter.sources[fmt.Sprintf("old-source-%d", i)]; stillPresent {
+				t.Fatalf("expired source entry old-source-%d was not pruned during source-limited rejection", i)
+			}
+			if _, stillPresent := limiter.rooms[fmt.Sprintf("old-room-%d", i)]; stillPresent {
+				t.Fatalf("expired room entry old-room-%d was not pruned during source-limited rejection", i)
+			}
 		}
-		if _, stillPresent := limiter.rooms["old-room"]; stillPresent {
-			t.Fatal("expired room entry old-room was not pruned during source-limited rejections")
+		if _, stillPresent := limiter.sources["noisy-source"]; !stillPresent {
+			t.Fatal("active source entry noisy-source was pruned prematurely")
+		}
+		if _, stillPresent := limiter.rooms["active-room"]; !stillPresent {
+			t.Fatal("active room entry active-room was pruned prematurely")
 		}
 	})
 }
