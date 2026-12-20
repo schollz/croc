@@ -179,7 +179,7 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 		if !limiter.allow("owner-1", "hot-room") {
 			t.Fatal("initial room join was rejected")
 		}
-		for i := range 10 {
+		for i := range 50 {
 			allowed, reason := limiter.allowWithReason(fmt.Sprintf("expired-%d", i), "hot-room")
 			if allowed || reason != "relay-room-limited" {
 				t.Fatalf("expected room-limited rejection, got allowed=%v reason=%q", allowed, reason)
@@ -187,12 +187,12 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 		}
 
 		// Advance past the window so all earlier source entries expire, then fill
-		// the room once and drive >256 room-limited rejections.
+		// the room once and drive enough room-limited rejections to drain them incrementally.
 		now = base.Add(2 * time.Minute)
 		if !limiter.allow("owner-2", "hot-room") {
 			t.Fatal("fresh room join after window was rejected")
 		}
-		for i := range 260 {
+		for i := range 20 {
 			allowed, reason := limiter.allowWithReason(fmt.Sprintf("active-%d", i), "hot-room")
 			if allowed || reason != "relay-room-limited" {
 				t.Fatalf("expected room-limited rejection %d, got allowed=%v reason=%q", i, allowed, reason)
@@ -201,13 +201,67 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 
 		limiter.mu.Lock()
 		defer limiter.mu.Unlock()
-		for i := range 10 {
+		for i := range 50 {
 			if _, stillPresent := limiter.sources[fmt.Sprintf("expired-%d", i)]; stillPresent {
 				t.Fatalf("expired source entry expired-%d was not pruned during room-limited rejections", i)
 			}
 		}
 		if _, stillPresent := limiter.sources["owner-1"]; stillPresent {
 			t.Fatal("expired source entry owner-1 was not pruned during room-limited rejections")
+		}
+		if _, stillPresent := limiter.sources["active-0"]; !stillPresent {
+			t.Fatal("active source entry active-0 was pruned prematurely")
+		}
+	})
+
+	t.Run("expiry queue grows cleanly after wraparound", func(t *testing.T) {
+		base := time.Unix(1_700_000_000, 0)
+		now := base
+		limiter := newAdmissionLimiter(100, 100, time.Minute)
+		limiter.now = func() time.Time { return now }
+
+		// Fill initial ring capacity (16), expire half so head > 0, then push
+		// more entries than capacity to exercise wrapped growth.
+		for i := range 8 {
+			if !limiter.allow(fmt.Sprintf("old-%d", i), fmt.Sprintf("old-room-%d", i)) {
+				t.Fatalf("old join %d rejected", i)
+			}
+		}
+		now = base.Add(30 * time.Second)
+		for i := range 8 {
+			if !limiter.allow(fmt.Sprintf("mid-%d", i), fmt.Sprintf("mid-room-%d", i)) {
+				t.Fatalf("mid join %d rejected", i)
+			}
+		}
+		now = base.Add(65 * time.Second) // old-* expired, mid-* still active
+		for i := range 24 {
+			if !limiter.allow(fmt.Sprintf("new-%d", i), fmt.Sprintf("new-room-%d", i)) {
+				t.Fatalf("new join %d rejected", i)
+			}
+		}
+
+		limiter.mu.Lock()
+		for i := range 8 {
+			if _, exists := limiter.sources[fmt.Sprintf("old-%d", i)]; exists {
+				limiter.mu.Unlock()
+				t.Fatalf("expired source old-%d remained after wraparound prune", i)
+			}
+			if _, exists := limiter.sources[fmt.Sprintf("mid-%d", i)]; !exists {
+				limiter.mu.Unlock()
+				t.Fatalf("active source mid-%d was pruned early", i)
+			}
+		}
+		limiter.mu.Unlock()
+
+		// Expire everything remaining and confirm full drain.
+		now = base.Add(5 * time.Minute)
+		for range 5 {
+			limiter.allow("final", "final-room")
+		}
+		limiter.mu.Lock()
+		defer limiter.mu.Unlock()
+		if len(limiter.sources) != 1 || len(limiter.rooms) != 1 {
+			t.Fatalf("expected only final entries after drain, got sources=%d rooms=%d", len(limiter.sources), len(limiter.rooms))
 		}
 	})
 
@@ -240,4 +294,33 @@ func TestAdmissionLimiterPrunesExpiredEntriesDuringRejections(t *testing.T) {
 			t.Fatal("expired room entry old-room was not pruned during source-limited rejections")
 		}
 	})
+}
+
+func BenchmarkAdmissionLimiterPruneUnderLoad(b *testing.B) {
+	for _, entries := range []int{10_000, 100_000} {
+		b.Run(fmt.Sprintf("entries=%d", entries), func(b *testing.B) {
+			base := time.Unix(1_700_000_000, 0)
+			now := base
+			limiter := newAdmissionLimiter(30, 30, time.Minute)
+			limiter.now = func() time.Time { return now }
+			for i := range entries {
+				limiter.allow(fmt.Sprintf("src-%d", i), fmt.Sprintf("room-%d", i))
+			}
+			now = base.Add(2 * time.Minute)
+			// Fill one room so subsequent calls take the rejection path.
+			for i := range 30 {
+				limiter.allow(fmt.Sprintf("hot-src-%d", i), "hot-room")
+			}
+			b.ResetTimer()
+			var maxCall time.Duration
+			for i := range b.N {
+				start := time.Now()
+				limiter.allowWithReason(fmt.Sprintf("caller-%d", i%32), "hot-room")
+				if d := time.Since(start); d > maxCall {
+					maxCall = d
+				}
+			}
+			b.ReportMetric(float64(maxCall.Nanoseconds())/1e3, "max-us/op")
+		})
+	}
 }
