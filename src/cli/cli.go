@@ -695,9 +695,9 @@ func parseTCPPort(port string) (int, error) {
 	return portNum, nil
 }
 
-func validateRelayPortRange(base, count, transfers int) ([]string, error) {
-	if base < 1 || base > maxTCPPort || count < 1 || transfers < 0 || count-1 > maxTCPPort-base {
-		return nil, fmt.Errorf("base port %d and %d transfers must fit within ports 1-65535", base, transfers)
+func validateRelayPortRange(base, count int) ([]string, error) {
+	if base < 1 || base > maxTCPPort || count < 1 || count-1 > maxTCPPort-base {
+		return nil, fmt.Errorf("base port %d with %d ports must fit within ports 1-%d", base, count, maxTCPPort)
 	}
 	ports := make([]string, count)
 	for i := range ports {
@@ -745,7 +745,7 @@ func sendRelayPorts(c *cli.Context, remembered []string) ([]string, error) {
 			transfers = len(remembered) - 1
 		}
 	}
-	return validateRelayPortRange(base, transfers+1, transfers)
+	return validateRelayPortRange(base, transfers+1)
 }
 
 func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
@@ -1363,7 +1363,7 @@ func resolveRelayPorts(c *cli.Context) ([]string, error) {
 		if transfers < 2 {
 			return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
 		}
-		ports, err = validateRelayPortRange(base, transfers, transfers)
+		ports, err = validateRelayPortRange(base, transfers)
 		if err != nil {
 			return nil, err
 		}
