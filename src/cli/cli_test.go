@@ -395,8 +395,9 @@ func TestRelayRejectsInvalidPortsAndTransfers(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "negative transfers", args: []string{"--transfers=-1"}, want: "at least two ports"},
+		{name: "negative transfers", args: []string{"--transfers=-1"}, want: "must fit within ports"},
 		{name: "single transfer", args: []string{"--transfers=1"}, want: "at least two ports"},
+		{name: "single explicit port", args: []string{"--ports=9009"}, want: "at least two ports"},
 		{name: "negative port", args: []string{"--port=-1"}, want: "must fit within ports"},
 		{name: "port overflow", args: []string{"--port=65535", "--transfers=2"}, want: "must fit within ports"},
 		{name: "invalid ports entry zero", args: []string{"--ports=0,9010"}, want: "invalid relay port"},

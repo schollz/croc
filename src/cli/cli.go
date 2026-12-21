@@ -1348,9 +1348,6 @@ func resolveRelayPorts(c *cli.Context) ([]string, error) {
 	)
 	if c.IsSet("ports") {
 		ports, err = validateExplicitRelayPorts(parseRelayPorts(c.String("ports")))
-		if err != nil {
-			return nil, err
-		}
 	} else {
 		base := c.Int("port")
 		if base == 0 {
@@ -1360,13 +1357,10 @@ func resolveRelayPorts(c *cli.Context) ([]string, error) {
 		if transfers == 0 {
 			transfers = defaultRelayTransfers
 		}
-		if transfers < 2 {
-			return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
-		}
 		ports, err = validateRelayPortRange(base, transfers)
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(ports) < 2 {
 		return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
