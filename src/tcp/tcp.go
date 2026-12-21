@@ -635,6 +635,7 @@ func (s *server) clientCommunication(c *comm.Comm, handshake handshakeResult) (r
 		return
 	}
 	if admission.full {
+		defer c.Close()
 		err = sendAdmission("room full")
 		if err != nil {
 			log.Error(err)
