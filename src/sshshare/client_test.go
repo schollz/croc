@@ -131,6 +131,7 @@ func TestJoinReconnectsAfterEOFButNotAfterCleanExit(t *testing.T) {
 
 func TestJoinFallsBackToCrocRelayBeforeFirstAttachment(t *testing.T) {
 	var transports []Transport
+	tailcatAuth := []byte("0123456789abcdef0123456789abcdef")
 	config := ClientConfig{
 		Code:          "acid-acorn-acre-acts-ahead-alien",
 		RelayAddress:  "relay.example:9009",
@@ -141,9 +142,18 @@ func TestJoinFallsBackToCrocRelayBeforeFirstAttachment(t *testing.T) {
 	err := joinWithDeps(t.Context(), config, clientDeps{
 		request: func(_ context.Context, _, _ string, _ codephrase.SSHComponents, _ string, clientKey key.NodePrivate, transport Transport) (authorization, error) {
 			transports = append(transports, transport)
-			return authorization{offer: sshOffer{Role: RoleReadOnly, Transport: transport}, control: newTestControl(t)}, nil
+			if transport == TransportRelay {
+				require.Equal(t, make([]byte, len(tailcatAuth)), tailcatAuth, "Tailcat clientAuth should be cleared before requesting relay fallback")
+				return authorization{offer: sshOffer{Role: RoleReadOnly, Transport: transport}, control: newTestControl(t)}, nil
+			}
+			return authorization{
+				offer:      sshOffer{Role: RoleReadOnly, Transport: transport},
+				control:    newTestControl(t),
+				clientAuth: tailcatAuth,
+			}, nil
 		},
-		attach: func(context.Context, clientSessionConfig, sshOffer, key.NodePrivate) (bool, error) {
+		attach: func(_ context.Context, session clientSessionConfig, _ sshOffer, _ key.NodePrivate) (bool, error) {
+			require.Equal(t, tailcatAuth, session.clientAuth)
 			return false, errors.New("Tailcat unavailable")
 		},
 		attachRelay: func(context.Context, clientSessionConfig, sshOffer, net.Conn) (bool, error) {
