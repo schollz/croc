@@ -389,6 +389,81 @@ func TestRelayRejectsNonPositiveAdmissionLimits(t *testing.T) {
 	}
 }
 
+func TestRelayRejectsInvalidPortsAndTransfers(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "negative transfers", args: []string{"--transfers=-1"}, want: "must fit within ports"},
+		{name: "single transfer", args: []string{"--transfers=1"}, want: "at least two ports"},
+		{name: "single explicit port", args: []string{"--ports=9009"}, want: "at least two ports"},
+		{name: "negative port", args: []string{"--port=-1"}, want: "must fit within ports"},
+		{name: "port overflow", args: []string{"--port=65535", "--transfers=2"}, want: "must fit within ports"},
+		{name: "invalid ports entry zero", args: []string{"--ports=0,9010"}, want: "invalid relay port"},
+		{name: "invalid ports entry too large", args: []string{"--ports=9009,65536"}, want: "invalid relay port"},
+		{name: "invalid ports entry non-numeric", args: []string{"--ports=abc,9010"}, want: "invalid relay port"},
+		{name: "duplicate ports", args: []string{"--ports=9009,9009"}, want: "duplicate relay port 9009"},
+		{name: "duplicate ports with leading zero", args: []string{"--ports=9009,09009"}, want: "duplicate relay port 9009"},
+		{name: "duplicate ports later in list", args: []string{"--ports=9009,9010,9009"}, want: "duplicate relay port 9009"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, key := range []string{"CROC_PORT", "CROC_PORTS"} {
+				unsetEnv(t, key)
+			}
+			err := newApp().Run(append([]string{"croc", "relay"}, tt.args...))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want substring %q", err, tt.want)
+			}
+		})
+	}
+
+	t.Run("valid upper port boundary", func(t *testing.T) {
+		for _, key := range []string{"CROC_PORT", "CROC_PORTS"} {
+			unsetEnv(t, key)
+		}
+		app := newApp()
+		var got []string
+		for _, command := range app.Commands {
+			if command.Name == "relay" {
+				command.Action = func(c *cli.Context) error {
+					var err error
+					got, err = resolveRelayPorts(c)
+					return err
+				}
+			}
+		}
+		require.NoError(t, app.Run([]string{"croc", "relay", "--port=65534", "--transfers=2"}))
+		require.Equal(t, []string{"65534", "65535"}, got)
+	})
+
+	t.Run("zero port and transfers use flag defaults", func(t *testing.T) {
+		for _, key := range []string{"CROC_PORT", "CROC_PORTS"} {
+			unsetEnv(t, key)
+		}
+		runResolve := func(args ...string) []string {
+			app := newApp()
+			var got []string
+			for _, command := range app.Commands {
+				if command.Name == "relay" {
+					command.Action = func(c *cli.Context) error {
+						var err error
+						got, err = resolveRelayPorts(c)
+						return err
+					}
+				}
+			}
+			require.NoError(t, app.Run(append([]string{"croc", "relay"}, args...)))
+			return got
+		}
+		defaults := runResolve()
+		require.Equal(t, []string{"9009", "9010", "9011", "9012", "9013"}, defaults)
+		require.Equal(t, defaults, runResolve("--transfers=0"))
+		require.Equal(t, defaults, runResolve("--port=0", "--transfers=0"))
+	})
+}
+
 func runRelayWithCapturedMaxRooms(t *testing.T, args []string) int {
 	t.Helper()
 	return runRelayWithCapturedConfig(t, args).maxRoomsOpen
@@ -1574,6 +1649,8 @@ func TestInvalidSendPorts(t *testing.T) {
 		})
 	}
 	_, err := loadTestSendOptions(t, &croc.Options{RelayPorts: []string{"bad"}}, "send")
+	require.ErrorContains(t, err, "invalid remembered base port")
+	_, err = loadTestSendOptions(t, &croc.Options{RelayPorts: []string{"70000", "70001"}}, "send")
 	require.ErrorContains(t, err, "invalid remembered base port")
 }
 

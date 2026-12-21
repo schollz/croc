@@ -62,8 +62,10 @@ func RunContext(ctx context.Context) (err error) {
 }
 
 const (
-	defaultSendPort      = 9009
-	defaultSendTransfers = 4
+	defaultSendPort       = 9009
+	defaultSendTransfers  = 4
+	defaultRelayPort      = 9009
+	defaultRelayTransfers = 5
 )
 
 func newApp() *cli.App {
@@ -188,8 +190,8 @@ func newApp() *cli.App {
 			Flags: []cli.Flag{
 				&cli.StringFlag{Name: "host", Usage: "host of the relay"},
 				&cli.StringFlag{Name: "ports", Value: "9009,9010,9011,9012,9013", Usage: "ports of the relay", EnvVars: []string{"CROC_PORTS"}},
-				&cli.IntFlag{Name: "port", Value: 9009, Usage: "base port for the relay", EnvVars: []string{"CROC_PORT"}},
-				&cli.IntFlag{Name: "transfers", Value: 5, Usage: "number of ports to use for relay"},
+				&cli.IntFlag{Name: "port", Value: defaultRelayPort, Usage: "base port for the relay", EnvVars: []string{"CROC_PORT"}},
+				&cli.IntFlag{Name: "transfers", Value: defaultRelayTransfers, Usage: "number of ports to use for relay"},
 				&cli.IntFlag{Name: "max-rooms-open", Value: tcp.DEFAULT_MAX_ROOMS_OPEN, Usage: "maximum waiting rooms per relay port", EnvVars: []string{"CROC_MAX_ROOMS_OPEN"}},
 				&cli.IntFlag{Name: "max-pending-handshakes", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES, Usage: "maximum incomplete handshakes per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES"}},
 				&cli.IntFlag{Name: "max-pending-handshakes-per-source", Value: tcp.DEFAULT_MAX_PENDING_HANDSHAKES_PER_SOURCE, Usage: "maximum incomplete handshakes per source IP per relay port", EnvVars: []string{"CROC_MAX_PENDING_HANDSHAKES_PER_SOURCE"}},
@@ -683,6 +685,44 @@ func parseRelayPorts(portsFlag string) []string {
 	return ports
 }
 
+const maxTCPPort = 65535
+
+func parseTCPPort(port string) (int, error) {
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > maxTCPPort {
+		return 0, fmt.Errorf("invalid relay port %q: must be between 1 and %d", port, maxTCPPort)
+	}
+	return portNum, nil
+}
+
+func validateRelayPortRange(base, count int) ([]string, error) {
+	if base < 1 || base > maxTCPPort || count < 1 || count-1 > maxTCPPort-base {
+		return nil, fmt.Errorf("base port %d with %d ports must fit within ports 1-%d", base, count, maxTCPPort)
+	}
+	ports := make([]string, count)
+	for i := range ports {
+		ports[i] = strconv.Itoa(base + i)
+	}
+	return ports, nil
+}
+
+func validateExplicitRelayPorts(ports []string) ([]string, error) {
+	seen := make(map[int]struct{}, len(ports))
+	normalized := make([]string, len(ports))
+	for i, port := range ports {
+		portNum, err := parseTCPPort(port)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[portNum]; dup {
+			return nil, fmt.Errorf("duplicate relay port %d", portNum)
+		}
+		seen[portNum] = struct{}{}
+		normalized[i] = strconv.Itoa(portNum)
+	}
+	return normalized, nil
+}
+
 // sendRelayPorts merges the two send flags independently. Existing configs
 // store the base port as the first entry, followed by one entry per transfer.
 func sendRelayPorts(c *cli.Context, remembered []string) ([]string, error) {
@@ -696,7 +736,7 @@ func sendRelayPorts(c *cli.Context, remembered []string) ([]string, error) {
 	if len(remembered) > 0 {
 		if !c.IsSet("port") {
 			var err error
-			base, err = strconv.Atoi(remembered[0])
+			base, err = parseTCPPort(remembered[0])
 			if err != nil {
 				return nil, fmt.Errorf("invalid remembered base port %q: %w", remembered[0], err)
 			}
@@ -705,15 +745,7 @@ func sendRelayPorts(c *cli.Context, remembered []string) ([]string, error) {
 			transfers = len(remembered) - 1
 		}
 	}
-	const maxPort = 65535
-	if base < 1 || base > maxPort || transfers < 0 || transfers > maxPort-base {
-		return nil, fmt.Errorf("base port %d and %d transfers must fit within ports 1–65535", base, transfers)
-	}
-	ports := make([]string, transfers+1)
-	for i := range ports {
-		ports[i] = strconv.Itoa(base + i)
-	}
-	return ports, nil
+	return validateRelayPortRange(base, transfers+1)
 }
 
 func validateTransferPakeOptions(c *cli.Context, options *croc.Options) error {
@@ -1309,6 +1341,33 @@ Run croc with no argument and paste the link at the prompt, or use:
 	return
 }
 
+func resolveRelayPorts(c *cli.Context) ([]string, error) {
+	var (
+		ports []string
+		err   error
+	)
+	if c.IsSet("ports") {
+		ports, err = validateExplicitRelayPorts(parseRelayPorts(c.String("ports")))
+	} else {
+		base := c.Int("port")
+		if base == 0 {
+			base = defaultRelayPort
+		}
+		transfers := c.Int("transfers")
+		if transfers == 0 {
+			transfers = defaultRelayTransfers
+		}
+		ports, err = validateRelayPortRange(base, transfers)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(ports) < 2 {
+		return nil, fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
+	}
+	return ports, nil
+}
+
 func relay(c *cli.Context) (err error) {
 	log.Infof("starting croc relay version %v", Version)
 	maxRoomsOpen := c.Int("max-rooms-open")
@@ -1348,26 +1407,9 @@ func relay(c *cli.Context) (err error) {
 		debugString = "debug"
 	}
 	host := c.String("host")
-	var ports []string
-
-	if c.IsSet("ports") {
-		ports = parseRelayPorts(c.String("ports"))
-	} else {
-		portString := c.Int("port")
-		if portString == 0 {
-			portString = 9009
-		}
-		transfersString := c.Int("transfers")
-		if transfersString == 0 {
-			transfersString = 4
-		}
-		ports = make([]string, transfersString)
-		for i := range ports {
-			ports[i] = strconv.Itoa(portString + i)
-		}
-	}
-	if len(ports) < 2 {
-		return fmt.Errorf("relay requires at least two ports; specify --ports with two or more ports or set --transfers to 2+")
+	ports, err := resolveRelayPorts(c)
+	if err != nil {
+		return err
 	}
 
 	var roomPaired func()
