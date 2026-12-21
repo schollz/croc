@@ -76,6 +76,12 @@ func TestStringDoesNotRescanReplacementPlaceholder(t *testing.T) {
 			secrets: []string{"aba"},
 			want:    "[REDACTED]",
 		},
+		{
+			name:    "literal secret containing placeholder text is redacted",
+			input:   "foo[REDACTED]bar[REDACTED]",
+			secrets: []string{"foo[REDACTED]bar["},
+			want:    "[REDACTED]REDACTED]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,19 +120,30 @@ func TestDoubleRedactionPreservesPlaceholder(t *testing.T) {
 		if second.Error() != want {
 			t.Fatalf("second redaction = %q, want %q", second.Error(), want)
 		}
+		outer := fmt.Errorf("send: %w", second)
+		third := Error(outer, "ACT")
+		if wantOuter := "send: " + want; third.Error() != wantOuter {
+			t.Fatalf("third redaction = %q, want %q", third.Error(), wantOuter)
+		}
+		if !errors.Is(third, sentinel) {
+			t.Fatal("wrapped redaction lost wrapped error identity")
+		}
+	})
+
+	t.Run("re-redacting direct error merges overlapping secrets from separate calls", func(t *testing.T) {
+		orig := fmt.Errorf("token xsecret123: %w", sentinel)
+		first := Error(orig, "xse")
+		second := Error(first, "secret123")
+		want := "token [REDACTED]: auth failed"
+		if second.Error() != want {
+			t.Fatalf("second redaction = %q, want %q", second.Error(), want)
+		}
 		if !errors.Is(second, sentinel) {
-			t.Fatal("wrapped second redaction lost wrapped error identity")
+			t.Fatal("second redaction lost wrapped error identity")
 		}
 	})
 
-	t.Run("secret extending beyond placeholder is still redacted", func(t *testing.T) {
-		got := String("foo[REDACTED]bar", "foo[REDACTED]bar")
-		if got != "[REDACTED]" {
-			t.Fatalf("got %q, want %q", got, "[REDACTED]")
-		}
-	})
-
-	t.Run("secret crossing placeholder edge stays idempotent", func(t *testing.T) {
+	t.Run("re-redacting direct and wrapped errors with edge-crossing secrets stays idempotent", func(t *testing.T) {
 		tests := []struct {
 			name   string
 			input  string
@@ -160,34 +177,61 @@ func TestDoubleRedactionPreservesPlaceholder(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				first := String(tt.input, tt.secret)
-				if first != tt.want {
-					t.Fatalf("first pass = %q, want %q", first, tt.want)
+				orig := fmt.Errorf("%s: %w", tt.input, sentinel)
+				wantDirect := tt.want + ": auth failed"
+
+				first := Error(orig, tt.secret)
+				second := Error(first, tt.secret)
+				if first.Error() != wantDirect || second.Error() != wantDirect {
+					t.Fatalf("direct passes = (%q, %q), want %q", first.Error(), second.Error(), wantDirect)
 				}
-				second := String(first, tt.secret)
-				if second != tt.want {
-					t.Fatalf("second pass = %q, want %q", second, tt.want)
+
+				wrapped := fmt.Errorf("dial: %w", first)
+				wantWrapped := "dial: " + wantDirect
+				wrappedSecond := Error(wrapped, tt.secret)
+				wrappedThird := Error(wrappedSecond, tt.secret)
+				if wrappedSecond.Error() != wantWrapped || wrappedThird.Error() != wantWrapped {
+					t.Fatalf("wrapped passes = (%q, %q), want %q", wrappedSecond.Error(), wrappedThird.Error(), wantWrapped)
 				}
-				third := String(second, tt.secret)
-				if third != tt.want {
-					t.Fatalf("third pass = %q, want %q", third, tt.want)
+				if !errors.Is(wrappedThird, sentinel) {
+					t.Fatal("wrapped redaction lost sentinel identity")
 				}
 			})
 		}
 	})
 
-	t.Run("adjacent disjoint secret next to placeholder is still redacted", func(t *testing.T) {
-		got := String("foo[REDACTED]bar", "foo", "bar")
-		if got != "[REDACTED][REDACTED][REDACTED]" {
-			t.Fatalf("got %q, want %q", got, "[REDACTED][REDACTED][REDACTED]")
+	t.Run("literal password containing [REDACTED] is distinguished from earlier placeholder", func(t *testing.T) {
+		secret := "foo[REDACTED]bar["
+		orig := fmt.Errorf("pw %s token secret-token: %w", secret, sentinel)
+
+		// Pass 1 redacts only secret-token; the literal "[REDACTED]" inside secret
+		// was not emitted by redact.Error, so pass 2 still redacts the whole secret.
+		first := Error(orig, "secret-token")
+		wrapped := fmt.Errorf("dial: %w", first)
+		second := Error(wrapped, secret)
+		want := "dial: pw [REDACTED] token [REDACTED]: auth failed"
+		if second.Error() != want {
+			t.Fatalf("got %q, want %q", second.Error(), want)
+		}
+		if strings.Contains(second.Error(), secret) {
+			t.Fatalf("secret leaked in output: %q", second.Error())
+		}
+		if !errors.Is(second, sentinel) {
+			t.Fatal("wrapped redaction lost sentinel identity")
 		}
 	})
 
-	t.Run("enclosing secret crossing a second placeholder edge does not corrupt it", func(t *testing.T) {
-		input := "foo[REDACTED]bar[REDACTED]"
-		got := String(input, "foo[REDACTED]bar[")
-		if got != input {
-			t.Fatalf("got %q, want %q", got, input)
+	t.Run("raw password containing [REDACTED] followed by literal [REDACTED] is never left unredacted", func(t *testing.T) {
+		secret := "foo[REDACTED]bar["
+		orig := fmt.Errorf("%sREDACTED]: %w", secret, sentinel)
+		first := Error(orig, secret)
+		second := Error(first, secret)
+		want := "[REDACTED]REDACTED]: auth failed"
+		if first.Error() != want || second.Error() != want {
+			t.Fatalf("passes = (%q, %q), want %q", first.Error(), second.Error(), want)
+		}
+		if strings.Contains(second.Error(), secret) {
+			t.Fatalf("secret leaked in output: %q", second.Error())
 		}
 	})
 }
