@@ -352,30 +352,39 @@ func BenchmarkAdmissionLimiterPruneUnderLoad(b *testing.B) {
 }
 
 func BenchmarkAdmissionLimiterGrowthSpike(b *testing.B) {
-	for _, prefill := range []int{16_384, 65_536, 131_072} {
-		b.Run(fmt.Sprintf("prefill=%d", prefill), func(b *testing.B) {
-			var maxGrowth time.Duration
-			var totalGrowth time.Duration
-			for range b.N {
-				b.StopTimer()
-				base := time.Unix(1_700_000_000, 0)
-				limiter := newAdmissionLimiter(30, 30, time.Minute)
-				limiter.now = func() time.Time { return base }
-				for i := range prefill {
-					limiter.allow(fmt.Sprintf("src-%d", i), fmt.Sprintf("room-%d", i))
-				}
-				b.StartTimer()
-				start := time.Now()
-				limiter.allow("trigger-src", "trigger-room")
-				d := time.Since(start)
-				b.StopTimer()
-				totalGrowth += d
-				if d > maxGrowth {
-					maxGrowth = d
-				}
+	base := time.Unix(1_700_000_000, 0)
+	limiter := newAdmissionLimiter(30, 30, time.Minute)
+	limiter.now = func() time.Time { return base }
+
+	sources := make([]string, b.N)
+	rooms := make([]string, b.N)
+	for i := range b.N {
+		sources[i] = fmt.Sprintf("src-%d", i)
+		rooms[i] = fmt.Sprintf("room-%d", i)
+	}
+
+	var (
+		maxBoundary   time.Duration
+		totalBoundary time.Duration
+		boundaries    int
+	)
+	b.ResetTimer()
+	for i := range b.N {
+		if i%admissionChunkSize == 0 {
+			start := time.Now()
+			limiter.allow(sources[i], rooms[i])
+			d := time.Since(start)
+			totalBoundary += d
+			boundaries++
+			if d > maxBoundary {
+				maxBoundary = d
 			}
-			b.ReportMetric(float64(totalGrowth.Nanoseconds())/float64(b.N)/1e3, "avg-us/op")
-			b.ReportMetric(float64(maxGrowth.Nanoseconds())/1e3, "max-us/op")
-		})
+		} else {
+			limiter.allow(sources[i], rooms[i])
+		}
+	}
+	if boundaries > 0 {
+		b.ReportMetric(float64(totalBoundary.Nanoseconds())/float64(boundaries)/1e3, "boundary-avg-us")
+		b.ReportMetric(float64(maxBoundary.Nanoseconds())/1e3, "boundary-max-us")
 	}
 }
