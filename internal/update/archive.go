@@ -18,10 +18,11 @@ func extractBinary(asset string, archive []byte, name string, destination io.Wri
 	found := false
 	seen := make(map[string]bool)
 	check := func(entry string) error {
-		if strings.Contains(entry, "\\") || strings.HasPrefix(entry, "/") || path.Clean(entry) != strings.TrimSuffix(entry, "/") || entry == ".." || strings.HasPrefix(entry, "../") || seen[entry] {
+		trimmed := strings.TrimSuffix(entry, "/")
+		if strings.Contains(entry, "\\") || strings.HasPrefix(entry, "/") || path.Clean(entry) != trimmed || entry == ".." || strings.HasPrefix(entry, "../") || seen[trimmed] {
 			return fmt.Errorf("update archive contains an unsafe or duplicate entry %q", entry)
 		}
-		seen[entry] = true
+		seen[trimmed] = true
 		return nil
 	}
 	copyBinary := func(source io.Reader, size int64) error {
@@ -89,10 +90,10 @@ func extractBinary(asset string, archive []byte, name string, destination io.Wri
 			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA && header.Typeflag != tar.TypeDir {
 				return errors.New("update archive contains a link or special file")
 			}
-			total += header.Size
-			if header.Size < 0 || total > 2*maxUpdateArchiveSize {
+			if header.Size < 0 || header.Size > 2*maxUpdateArchiveSize-total {
 				return errors.New("unpacked update archive is too large")
 			}
+			total += header.Size
 			if header.Name != name {
 				continue
 			}
