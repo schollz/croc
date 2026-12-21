@@ -146,8 +146,6 @@ func applyReceiveLink(c *cli.Context, options *croc.Options) error {
 			return errors.New("invalid relay address in receive link configuration")
 		}
 		address = candidates[0]
-	} else if !validReceiveRelay(address) {
-		return errors.New("invalid relay address in receive link configuration")
 	}
 	options.RelayCandidates = candidates
 	options.RelayAddress = address
