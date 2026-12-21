@@ -526,8 +526,12 @@ func TestArchiveRejectsDuplicatesLinksAndUnsafePaths(t *testing.T) {
 				if kind == "truncated" {
 					data = data[:len(data)/2]
 				}
-				if err := extractBinary("test."+format, data, name, io.Discard); err == nil {
+				err := extractBinary("test."+format, data, name, io.Discard)
+				if err == nil {
 					t.Fatal("accepted invalid archive")
+				}
+				if kind == "trailing-slash-duplicate" && !strings.Contains(err.Error(), `unsafe or duplicate entry "croc/"`) {
+					t.Fatalf("extractBinary error = %v, want duplicate entry error for croc/", err)
 				}
 			})
 		}
