@@ -236,6 +236,7 @@ func TestReceiveLinkRejectsInvalidConfiguration(t *testing.T) {
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:0"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:65536"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost"]};`,
+		`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":["localhost:0","localhost:65536"]};`,
 		`window.__CROC_RUNTIME_CONFIG__ = {}; alert("should never execute");`,
 		strings.Repeat("x", (64<<10)+1),
 	} {
@@ -246,12 +247,69 @@ func TestReceiveLinkRejectsInvalidConfiguration(t *testing.T) {
 			}))
 			defer server.Close()
 			app := newApp()
+			options := croc.Options{
+				SharedSecret:    server.URL + "/?code=secret-code",
+				RelayCandidates: []string{"existing.example:9009"},
+			}
 			app.Action = func(c *cli.Context) error {
-				return applyReceiveLink(c, &croc.Options{SharedSecret: server.URL + "/?code=secret-code"})
+				return applyReceiveLink(c, &options)
 			}
 			err := app.Run([]string{"croc"})
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "secret-code")
+			require.Equal(t, []string{"existing.example:9009"}, options.RelayCandidates)
+		})
+	}
+}
+
+func TestApplyReceiveLinkFiltersInvalidRelayCandidates(t *testing.T) {
+	const code = "carroll-fitted-jam"
+	for _, tc := range []struct {
+		name     string
+		pool     []string
+		rawOrder []string
+		want     []string
+	}{
+		{
+			name:     "valid primary with invalid fallback",
+			pool:     []string{"localhost:0", "relay.example:9009"},
+			rawOrder: []string{"relay.example:9009", "localhost:0"},
+			want:     []string{"relay.example:9009"},
+		},
+		{
+			name:     "invalid primary falls back to valid entry",
+			pool:     []string{"relay.example:9009", "localhost:0"},
+			rawOrder: []string{"localhost:0", "relay.example:9009"},
+			want:     []string{"relay.example:9009"},
+		},
+		{
+			name:     "keeps valid order and drops invalid middle entry",
+			pool:     []string{"bad-relay", "relay-a.example:9009", "relay-b.example:9009"},
+			rawOrder: []string{"relay-a.example:9009", "bad-relay", "relay-b.example:9009"},
+			want:     []string{"relay-a.example:9009", "relay-b.example:9009"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.rawOrder, publicrelay.LegacyCandidates(code, tc.pool))
+
+			quoted := make([]string, len(tc.pool))
+			for i, addr := range tc.pool {
+				quoted[i] = fmt.Sprintf("%q", addr)
+			}
+			body := fmt.Sprintf(`window.__CROC_RUNTIME_CONFIG__ = {"relayAddresses":[%s],"relayPassword":"pool-password"};`, strings.Join(quoted, ","))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "/config.js", r.URL.RequestURI())
+				_, _ = io.WriteString(w, body)
+			}))
+			defer server.Close()
+
+			options := croc.Options{SharedSecret: server.URL + "/?code=" + code}
+			app := newApp()
+			app.Action = func(c *cli.Context) error { return applyReceiveLink(c, &options) }
+			require.NoError(t, app.Run([]string{"croc"}))
+			require.Equal(t, tc.want, options.RelayCandidates)
+			require.Equal(t, tc.want[0], options.RelayAddress)
+			require.Equal(t, "pool-password", options.RelayPassword)
 		})
 	}
 }
