@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -202,10 +201,6 @@ func (a *App) Setup() {
 	}
 }
 
-func (a *App) newFlagSet() (*flag.FlagSet, error) {
-	return flagSet(a.Name, a.Flags)
-}
-
 // Run is the entry point to the cli app. Parses the arguments slice and routes
 // to the proper flag/args combination
 func (a *App) Run(arguments []string) (err error) {
@@ -226,7 +221,7 @@ func (a *App) RunContext(ctx context.Context, arguments []string) (err error) {
 	// always appends the completion flag at the end of the command
 	shellComplete, arguments := checkShellCompleteFlag(a, arguments)
 
-	set, err := a.newFlagSet()
+	set, err := flagSet(a.Name, a.Flags)
 	if err != nil {
 		return err
 	}
@@ -345,7 +340,7 @@ func (a *App) RunAsSubcommand(ctx *Context) (err error) {
 	}
 	a.Commands = newCmds
 
-	set, err := a.newFlagSet()
+	set, err := flagSet(a.Name, a.Flags)
 	if err != nil {
 		return err
 	}

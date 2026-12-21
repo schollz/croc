@@ -164,12 +164,8 @@ func (c *Command) Run(ctx *Context) (err error) {
 	return err
 }
 
-func (c *Command) newFlagSet() (*flag.FlagSet, error) {
-	return flagSet(c.Name, c.Flags)
-}
-
 func (c *Command) parseFlags(args Args, shellComplete bool) (*flag.FlagSet, error) {
-	set, err := c.newFlagSet()
+	set, err := flagSet(c.Name, c.Flags)
 	if err != nil {
 		return nil, err
 	}
