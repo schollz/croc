@@ -104,7 +104,7 @@ func UnusedFilename(folder, name string) string {
 	if !Exists(path.Join(folder, name)) {
 		return name
 	}
-	ext := path.Ext(name)
+	ext := path.Ext(strings.TrimLeft(name, "."))
 	base := strings.TrimSuffix(name, ext)
 	for i := 1; ; i++ {
 		candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)

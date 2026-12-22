@@ -196,6 +196,8 @@ func TestUnusedFilename(t *testing.T) {
 	assert.Equal(t, "video (2).mkv", UnusedFilename(folder, "video.mkv"))
 	os.WriteFile(filepath.Join(folder, "noext"), []byte("c"), 0o644)
 	assert.Equal(t, "noext (1)", UnusedFilename(folder, "noext"))
+	os.WriteFile(filepath.Join(folder, ".bashrc"), []byte("d"), 0o644)
+	assert.Equal(t, ".bashrc (1)", UnusedFilename(folder, ".bashrc"))
 }
 
 func TestGenerateRandomPinUsesAllDigits(t *testing.T) {

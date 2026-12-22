@@ -121,7 +121,9 @@ func (c *Client) unusedReceiveName(root *receivefs.Root, index int) (string, err
 			reserved[receivefs.CollisionKey(path.Join(other.FolderRemote, other.Name))] = true
 		}
 	}
-	ext := path.Ext(file.Name)
+	// Leading dots belong to the name, so ".bashrc" becomes ".bashrc (1)"
+	// instead of " (1).bashrc".
+	ext := path.Ext(strings.TrimLeft(file.Name, "."))
 	base := strings.TrimSuffix(file.Name, ext)
 	for n := 1; ; n++ {
 		name := fmt.Sprintf("%s (%d)%s", base, n, ext)

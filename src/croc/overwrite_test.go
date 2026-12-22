@@ -416,6 +416,29 @@ func TestRenamedFileKeepsItsNameAfterReconnect(t *testing.T) {
 	}
 }
 
+func TestRenameKeepsLeadingDotInName(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{".bashrc", ".bashrc (1)"},
+		{".config.json", ".config (1).json"},
+		{"video.mkv", "video (1).mkv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile(tc.name, []byte("the user's own file"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			offered := FileInfo{Name: tc.name, FolderRemote: ".", Size: 4096, Mode: 0o644}
+			client := renameTestClient(t, defaultHashAlgorithm)
+			for attempt := range 2 {
+				offerAgain(t, client, attempt, offered)
+				if got := client.FilesToTransfer[0].Name; got != tc.want {
+					t.Fatalf("attempt %d: receiving %q, want %q", attempt, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestFreshRenameFileResumesAfterReconnect(t *testing.T) {
 	t.Chdir(t.TempDir())
 	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
