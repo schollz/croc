@@ -145,6 +145,22 @@ func TestUploadInspectReceiveAndConsume(t *testing.T) {
 	assert.Equal(t, http.StatusGone, httpErr.StatusCode)
 }
 
+func TestUploadReplacesUnicodeSpacesInNames(t *testing.T) {
+	client, origin := testStack(t)
+	input := filepath.Join(t.TempDir(), "two\u00a0spaces.txt")
+	require.NoError(t, os.WriteFile(input, []byte("x"), 0o600))
+	result, err := client.Upload(context.Background(), origin, []string{input}, Callbacks{})
+	require.NoError(t, err)
+	manifest, _, err := client.Inspect(context.Background(), result.Share)
+	require.NoError(t, err)
+	assert.Equal(t, "two spaces.txt", manifest.Files[0].Name)
+
+	plain := filepath.Join(t.TempDir(), "two spaces.txt")
+	require.NoError(t, os.WriteFile(plain, []byte("y"), 0o600))
+	_, err = client.Upload(context.Background(), origin, []string{input, plain}, Callbacks{})
+	assert.ErrorContains(t, err, "duplicate stored-transfer filename")
+}
+
 func TestStoredReceivePreservesDestinationCreatedAfterApproval(t *testing.T) {
 	client, origin := testStack(t)
 	ctx := t.Context()

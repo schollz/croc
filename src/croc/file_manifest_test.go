@@ -15,6 +15,7 @@ import (
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/pakekey"
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 const manifestTestFrameLimit = 64 * 1024 * 1024
@@ -619,6 +620,20 @@ func TestChunkedFileInfoRejectsInvalidSequencesAndLimits(t *testing.T) {
 		}
 		assertManifestCleared(t, client)
 	})
+	t.Run("incoming Unicode spaces are not rewritten", func(t *testing.T) {
+		client := manifestTestClient()
+		if err := client.processMessageFileInfoStart(manifestTestHeader(t, 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		raw := manifestTestBatch(t, fileInfoBatchKindFiles, FileInfo{Name: "a\u00a0b", FolderRemote: "."})
+		if err := client.processMessageFileInfoBatch(message.Message{Bytes: raw}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.processMessageFileInfoEnd(message.Message{Num: 1}); !errors.Is(err, receivefs.ErrUnsafePath) {
+			t.Fatalf("expected unsafe path error, got %v", err)
+		}
+		assertManifestCleared(t, client)
+	})
 	t.Run("end sequence", func(t *testing.T) {
 		client := manifestTestClient()
 		if err := client.processMessageFileInfoStart(manifestTestHeader(t, 0, 0)); err != nil {
@@ -714,11 +729,13 @@ func TestLegacyFileInfoRemainsCompatibleAndSanitized(t *testing.T) {
 		received <- decoded
 	}()
 
-	err := client.sendSenderInfo(SenderInfo{FilesToTransfer: []FileInfo{{
-		Name: "a", FolderRemote: ".", FolderSource: "/private", IsIgnored: true,
-	}}})
+	files := []FileInfo{{Name: "a\u202fb", FolderRemote: "my\u00a0files", FolderSource: "/private", IsIgnored: true}}
+	err := client.sendSenderInfo(SenderInfo{FilesToTransfer: files})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if files[0].Name != "a\u202fb" || files[0].FolderRemote != "my\u00a0files" {
+		t.Fatal("legacy encoding mutated the sender's paths")
 	}
 	select {
 	case err := <-errCh:
@@ -733,6 +750,9 @@ func TestLegacyFileInfoRemainsCompatibleAndSanitized(t *testing.T) {
 		}
 		if info.FilesToTransfer[0].FolderSource != "" || info.FilesToTransfer[0].IsIgnored {
 			t.Fatalf("legacy manifest retained sender-only fields: %+v", info.FilesToTransfer[0])
+		}
+		if file := info.FilesToTransfer[0]; file.Name != "a b" || file.FolderRemote != "my files" {
+			t.Fatalf("unexpected legacy paths: %+v", file)
 		}
 	}
 

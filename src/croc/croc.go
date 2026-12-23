@@ -1897,9 +1897,8 @@ func (c *Client) receiverReconnectRelayAttempt(attempt int) error {
 	return nil
 }
 
-// countSendFolders counts the distinct folders needed for the final transfer.
-// A loose file lives in "./", which adds no folder at the destination.
-func countSendFolders(files, emptyFolders []FileInfo) int {
+// countSendFolders includes parents that appear only implicitly in file paths.
+func countSendFolders(files, emptyFolders []FileInfo) (int, error) {
 	folders := make(map[string]struct{})
 	for _, entries := range [][]FileInfo{files, emptyFolders} {
 		for _, entry := range entries {
@@ -1911,7 +1910,21 @@ func countSendFolders(files, emptyFolders []FileInfo) int {
 			}
 		}
 	}
-	return len(folders)
+	// Only paths containing a space after conversion can collide because of
+	// that conversion. Use the receiver's portable comparison for both sides.
+	destinations := make(map[string]string)
+	for dir := range folders {
+		dest := receivefs.PlainSpaces(dir)
+		if !strings.Contains(dest, " ") {
+			continue
+		}
+		key := receivefs.CollisionKey(dest)
+		if other, exists := destinations[key]; exists && receivefs.CollisionKey(other) != receivefs.CollisionKey(dir) {
+			return 0, fmt.Errorf("%w: folders %q and %q conflict after space conversion", receivefs.ErrPathCollision, other, dir)
+		}
+		destinations[key] = dir
+	}
+	return len(folders), nil
 }
 
 // Send sends the selected files and empty folders.
@@ -1932,9 +1945,14 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		return nil
 	}
-	// The walk can count folders whose last entry was excluded or skipped.
-	if skipped > 0 || len(c.Options.Exclude) > 0 || len(c.Options.ExcludeFile) > 0 || c.Options.GitIgnore {
-		totalNumberFolders = countSendFolders(filesInfo, emptyFoldersToTransfer)
+	// Reuse the walk's count unless filtering or space conversion can change it.
+	filtered := skipped > 0 || len(c.Options.Exclude) > 0 || len(c.Options.ExcludeFile) > 0 || c.Options.GitIgnore
+	changesFolder := func(f FileInfo) bool { return receivefs.PlainSpaces(f.FolderRemote) != f.FolderRemote }
+	if filtered || slices.ContainsFunc(filesInfo, changesFolder) || slices.ContainsFunc(emptyFoldersToTransfer, changesFolder) {
+		totalNumberFolders, err = countSendFolders(filesInfo, emptyFoldersToTransfer)
+		if err != nil {
+			return err
+		}
 	}
 	c.EmptyFoldersToTransfer = emptyFoldersToTransfer
 	c.TotalNumberFolders = totalNumberFolders

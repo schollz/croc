@@ -200,6 +200,12 @@ func TestUnusedFilename(t *testing.T) {
 	assert.Equal(t, ".bashrc (1)", UnusedFilename(folder, ".bashrc"))
 }
 
+func TestNumberedFilename(t *testing.T) {
+	assert.Equal(t, "dir/.env (2)", NumberedFilename("dir/.env", 2))
+	assert.Equal(t, "..config (3).json", NumberedFilename("..config.json", 3))
+	assert.Equal(t, "archive.tar (4).gz", NumberedFilename("archive.tar.gz", 4))
+}
+
 func TestGenerateRandomPinUsesAllDigits(t *testing.T) {
 	seen := make(map[rune]bool)
 	for range 2000 {
@@ -1655,18 +1661,19 @@ func TestZipDirectoryHonoursExclusions(t *testing.T) {
 		"main.go",
 		"node_modules/pkg.json",
 		".venv/file.py",
+		"my\u00a0notes.txt",
 	} {
 		writeFile(t, src, rel)
 	}
 
 	zipPath := filepath.Join(tmpDir, "src.zip")
-	if err := ZipDirectory(zipPath, src, nil, []string{"node_modules", ".venv"}); err != nil {
+	if err := ZipDirectory(zipPath, src, nil, []string{"node_modules", ".venv", "my\u00a0notes"}); err != nil {
 		t.Fatalf("ZipDirectory: %v", err)
 	}
 
 	members := zipMembers(t, zipPath)
 	for _, name := range members {
-		if strings.Contains(name, "node_modules") || strings.Contains(name, ".venv") {
+		if strings.Contains(name, "node_modules") || strings.Contains(name, ".venv") || strings.Contains(name, "notes") {
 			t.Errorf("excluded path leaked into zip: %s\n  members: %v", name, members)
 		}
 	}
@@ -1809,4 +1816,3 @@ func TestChunkRangesToChunksIgnoresTrailingStart(t *testing.T) {
 	assert.Equal(t, []int64{0, 10}, ChunkRangesToChunks([]int64{10, 0, 2, 30}))
 	assert.Empty(t, ChunkRangesToChunks([]int64{10, 30}))
 }
-

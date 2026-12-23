@@ -9,6 +9,7 @@ import (
 	"github.com/schollz/croc/v11/src/bundle"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 const (
@@ -98,10 +99,18 @@ func (h fileInfoManifestHeader) senderInfo(files, emptyFolders []FileInfo) Sende
 	}
 }
 
-func fileInfoForWire(info FileInfo) FileInfo {
+func withoutLocalFields(info FileInfo) FileInfo {
 	info.FolderSource = ""
 	info.IsIgnored = false
 	return info
+}
+
+// Convert only the outgoing copy. The sender needs the original disk path,
+// and incoming paths must pass validation as supplied by the peer.
+func fileInfoForWire(info FileInfo) FileInfo {
+	info.Name = receivefs.PlainSpaces(info.Name)
+	info.FolderRemote = receivefs.PlainSpaces(info.FolderRemote)
+	return withoutLocalFields(info)
 }
 
 func fileInfosForWire(infos []FileInfo) []FileInfo {
@@ -377,7 +386,7 @@ func (c *Client) processMessageFileInfoBatch(m message.Message) error {
 		return c.rejectIncomingFileManifest(errors.New("file manifest batch is empty"))
 	}
 	for i := range batch.Entries {
-		batch.Entries[i] = fileInfoForWire(batch.Entries[i])
+		batch.Entries[i] = withoutLocalFields(batch.Entries[i])
 	}
 	switch batch.Kind {
 	case fileInfoBatchKindFiles:
