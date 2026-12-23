@@ -801,18 +801,13 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		// Walk reports an unreadable directory with its info. That error is
-		// returned further down, so ignored and excluded directories still pass.
-		if info == nil {
-			return walkErr
-		}
 
 		// Skip root directory (we already added it)
 		if path == source {
 			return walkErr
 		}
 
-		if skipDestination {
+		if skipDestination && info != nil {
 			absPath, absErr := filepath.Abs(path)
 			if absErr == nil {
 				if info.Mode()&os.ModeSymlink == 0 {
@@ -830,18 +825,14 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if len(ignoredPaths) > 0 {
 			absPath, absErr := filepath.Abs(path)
 			if absErr == nil && ignoredPaths[absPath] {
-				if info.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
+				return skipZipEntry(info)
 			}
 		}
 
 		// Calculate relative path from source directory
 		relPath, err := filepath.Rel(source, path)
 		if err != nil {
-			log.Error(err)
-			return nil
+			return err
 		}
 
 		// Create zip path with base name structure
@@ -855,28 +846,24 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 			zipPathLower := strings.ToLower(zipPath)
 			for _, exclusion := range exclusions {
 				if strings.Contains(zipPathLower, exclusion) {
-					if info.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
+					return skipZipEntry(info)
 				}
 			}
 		}
 		if len(exactExclusions) > 0 {
 			for _, exclusion := range exactExclusions {
 				if relPath == NormalizeRelativePath(exclusion) {
-					if info.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
+					return skipZipEntry(info)
 				}
 			}
 		}
-		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
+		// Check exclusions first because Walk still provides the path
+		// when Lstat fails and info is nil.
 		if walkErr != nil {
 			return walkErr
 		}
+		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
 		if info.IsDir() {
 			// Add directory entry to zip with original modification time
@@ -968,6 +955,13 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 	}
 	fmt.Fprintf(os.Stderr, "\n")
 	ReportSkippedSymlinks(ctx, skippedSymlinks)
+	return nil
+}
+
+func skipZipEntry(info os.FileInfo) error {
+	if info != nil && info.IsDir() {
+		return filepath.SkipDir
+	}
 	return nil
 }
 
