@@ -94,6 +94,30 @@ func Normalize(name string, allowRoot bool) (string, error) {
 	return strings.Join(normalized, "/"), nil
 }
 
+// PlainSpaces replaces the Unicode spaces of an outgoing name, which Normalize
+// refuses, such as the U+202F that macOS puts before AM/PM in screenshot names.
+func PlainSpaces(name string) string {
+	var out strings.Builder
+	start := 0
+	for i, r := range name {
+		if r < utf8.RuneSelf || !unicode.Is(unicode.Z, r) {
+			continue
+		}
+		// Copy untouched bytes verbatim, including any invalid UTF-8.
+		if start == 0 {
+			out.Grow(len(name))
+		}
+		out.WriteString(name[start:i])
+		out.WriteByte(' ')
+		start = i + utf8.RuneLen(r)
+	}
+	if start == 0 {
+		return name
+	}
+	out.WriteString(name[start:])
+	return out.String()
+}
+
 // NormalizeSymlinkTarget validates the target of a symlink stored in linkDir.
 // A target may start with ".." as long as it stays inside the receive root.
 // ".." after another component is rejected, because that component may itself

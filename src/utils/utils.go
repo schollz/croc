@@ -97,6 +97,13 @@ func Exists(name string) bool {
 	return true
 }
 
+// NumberedFilename inserts a copy number before the last extension. Leading
+// dots belong to the basename, so ".env" stays hidden as ".env (1)".
+func NumberedFilename(name string, n int) string {
+	ext := path.Ext(strings.TrimLeft(path.Base(name), "."))
+	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+}
+
 // UnusedFilename returns a filename in folder that does not exist yet,
 // appending " (1)", " (2)", etc. before the extension of name until an
 // unused one is found.
@@ -104,10 +111,8 @@ func UnusedFilename(folder, name string) string {
 	if !Exists(path.Join(folder, name)) {
 		return name
 	}
-	ext := path.Ext(strings.TrimLeft(name, "."))
-	base := strings.TrimSuffix(name, ext)
 	for i := 1; ; i++ {
-		candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		candidate := NumberedFilename(name, i)
 		if !Exists(path.Join(folder, candidate)) {
 			return candidate
 		}
@@ -777,7 +782,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if err != nil {
 			log.Error(err)
 		} else {
-			header.Name = baseName + "/" // Trailing slash indicates directory
+			header.Name = receivefs.PlainSpaces(baseName) + "/" // Trailing slash indicates directory
 			header.Method = zip.Store
 			header.Modified = rootInfo.ModTime()
 
@@ -866,6 +871,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 				}
 			}
 		}
+		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
 		if info.IsDir() {
 			// Add directory entry to zip with original modification time

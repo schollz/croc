@@ -10,6 +10,7 @@ import (
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/termui"
+	"github.com/schollz/croc/v11/src/utils"
 )
 
 type receiveDecision struct{ requested, fresh, pending bool }
@@ -121,12 +122,8 @@ func (c *Client) unusedReceiveName(root *receivefs.Root, index int) (string, err
 			reserved[receivefs.CollisionKey(path.Join(other.FolderRemote, other.Name))] = true
 		}
 	}
-	// Leading dots belong to the name, so ".bashrc" becomes ".bashrc (1)"
-	// instead of " (1).bashrc".
-	ext := path.Ext(strings.TrimLeft(file.Name, "."))
-	base := strings.TrimSuffix(file.Name, ext)
 	for n := 1; ; n++ {
-		name := fmt.Sprintf("%s (%d)%s", base, n, ext)
+		name := utils.NumberedFilename(file.Name, n)
 		destination := path.Join(file.FolderRemote, name)
 		if reserved[receivefs.CollisionKey(destination)] {
 			continue

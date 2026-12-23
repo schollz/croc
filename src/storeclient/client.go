@@ -372,7 +372,7 @@ func prepareUpload(
 				filePath,
 			)
 		}
-		name := filepath.Base(filePath)
+		name := receivefs.PlainSpaces(filepath.Base(filePath))
 		if _, exists := names[name]; exists {
 			return preparedUpload{}, fmt.Errorf(
 				"duplicate stored-transfer filename: %s",

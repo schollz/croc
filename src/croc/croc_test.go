@@ -1378,7 +1378,9 @@ func TestGetFilesInfoZipFolderHonoursFilters(t *testing.T) {
 	if len(filesInfo) != 1 {
 		t.Fatalf("expected 1 FileInfo (the zip), got %d", len(filesInfo))
 	}
-	assert.Zero(t, countSendFolders(filesInfo, emptyFolders))
+	count, err := countSendFolders(filesInfo, emptyFolders)
+	assert.NoError(t, err)
+	assert.Zero(t, count)
 	zipName := filesInfo[0].Name
 	defer os.Remove(zipName)
 
@@ -1453,7 +1455,9 @@ func TestCountSendFoldersMatchesFolderWalk(t *testing.T) {
 	files, emptyFolders, walked, err := GetFilesInfo([]string{"top", "loose.txt"}, false, false, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, 4, walked)
-	assert.Equal(t, walked, countSendFolders(files, emptyFolders))
+	count, err := countSendFolders(files, emptyFolders)
+	assert.NoError(t, err)
+	assert.Equal(t, walked, count)
 }
 
 func TestCountSendFolders(t *testing.T) {
@@ -1469,11 +1473,40 @@ func TestCountSendFolders(t *testing.T) {
 		{"loose file", []FileInfo{loose}, nil, 0},
 		{"roots", []FileInfo{{FolderRemote: "."}, {FolderRemote: "/"}, {}}, nil, 0},
 		{"shared ancestors", []FileInfo{loose, nested, {FolderRemote: "top/a/b"}}, []FileInfo{empty}, 4},
+		{"same Unicode folder", []FileInfo{{FolderRemote: "a\u00a0b/"}, {FolderRemote: "a\u00a0b"}}, nil, 1},
 		{"nested file excluded", []FileInfo{loose}, []FileInfo{empty}, 3},
 		{"empty folder excluded", []FileInfo{nested}, nil, 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, countSendFolders(tt.files, tt.folders))
+			count, err := countSendFolders(tt.files, tt.folders)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, count)
+		})
+	}
+}
+
+func TestSendRejectsFoldersMergedBySpaceConversion(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		files, folders []FileInfo
+	}{
+		{"different children", []FileInfo{
+			{FolderRemote: "root/a b/one/", Name: "first"},
+			{FolderRemote: "root/a\u00a0b/two/", Name: "second"},
+		}, nil},
+		{"empty and populated", []FileInfo{{FolderRemote: "a\u202fb/", Name: "first"}}, []FileInfo{{FolderRemote: "a b/"}}},
+		{"two Unicode spaces", nil, []FileInfo{{FolderRemote: "a\u00a0b/"}, {FolderRemote: "a\u3000b/"}}},
+		{"portable aliases", nil, []FileInfo{{FolderRemote: "café A/"}, {FolderRemote: "cafe\u0301\u202fa/"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sender, err := newTestClient(Options{
+				IsSender: true, SharedSecret: "folder-collision-test", DisableLocal: true,
+				DisableClipboard: true, RelayAddress: "127.0.0.1:0",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert.ErrorIs(t, sender.Send(tt.files, tt.folders, 2), receivefs.ErrPathCollision)
 		})
 	}
 }
@@ -3456,5 +3489,69 @@ func TestRunCtx(t *testing.T) {
 		cancel2()
 		wg.Wait()
 		t.Fatal("Test timeout after 5 seconds")
+	}
+}
+
+// macOS puts U+202F before AM/PM in screenshot names, which receivers refuse.
+func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
+	const shot = "Screenshot 2026-12-22 at 9.41.07\u202fAM.png"
+	for _, tt := range []struct {
+		name, send, received string
+		zip                  bool
+	}{
+		{name: "file", send: "my\u00a0shots/" + shot, received: "."},
+		{name: "folder", send: "my\u00a0shots", received: "my shots"},
+		{name: "zipped folder", send: "my\u00a0shots", received: "my shots", zip: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			relay := startTestRelay(t, 2)
+			destination := t.TempDir()
+			t.Chdir(t.TempDir())
+			if err := os.MkdirAll("my\u00a0shots/old\u00a0ones", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile("my\u00a0shots/"+shot, []byte("png"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			linkErr := os.Symlink("old", "my\u00a0shots/link") // needs a privilege on Windows
+			filesInfo, folders, totalFolders, err := GetFilesInfo([]string{tt.send}, tt.zip, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := Options{
+				SharedSecret: "unicode-spaces-transfer", RelayAddress: relay.address, RelayPassword: "pass123",
+				NoPrompt: true, DisableLocal: true, DisableClipboard: true, Curve: "siec",
+			}
+			receiverOptions := options
+			receiverOptions.OutDir = destination
+			options.IsSender, options.RelayPorts, options.Transport = true, slices.Clone(relay.allPorts), TransportRelay
+			sender, err := newTestClient(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receiver, err := newTestClient(receiverOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cancelClients(sender, receiver) })
+			results := make(chan error, 2)
+			go func() { results <- sender.Send(filesInfo, folders, totalFolders) }()
+			go func() { results <- receiver.Receive() }()
+			waitForTransferResults(t, results, 2, 20*time.Second, sender, receiver)
+
+			received := filepath.Join(destination, tt.received)
+			got, err := os.ReadFile(filepath.Join(received, "Screenshot 2026-12-22 at 9.41.07 AM.png"))
+			assert.NoError(t, err)
+			assert.Equal(t, "png", string(got))
+			if tt.received == "." {
+				return
+			}
+			assert.DirExists(t, filepath.Join(received, "old ones"))
+			if linkErr == nil {
+				target, err := os.Readlink(filepath.Join(received, "link"))
+				assert.NoError(t, err)
+				assert.Equal(t, "old", target)
+			}
+		})
 	}
 }
