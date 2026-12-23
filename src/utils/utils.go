@@ -792,18 +792,19 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 	}
 
 	// Second pass: add all other directories and files
-	err = filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(source, func(path string, info os.FileInfo, walkErr error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		if err != nil {
-			log.Error(err)
-			return nil
+		// Walk reports an unreadable directory with its info. That error is
+		// returned further down, so ignored and excluded directories still pass.
+		if info == nil {
+			return walkErr
 		}
 
 		// Skip root directory (we already added it)
 		if path == source {
-			return nil
+			return walkErr
 		}
 
 		if skipDestination {
@@ -867,6 +868,10 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 			}
 		}
 
+		if walkErr != nil {
+			return walkErr
+		}
+
 		if info.IsDir() {
 			// Add directory entry to zip with original modification time
 			header, err := zip.FileInfoHeader(info)
@@ -921,32 +926,28 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if info.Mode().IsRegular() {
 			f1, err := os.Open(path)
 			if err != nil {
-				log.Error(err)
-				return nil
+				return err
 			}
 			defer f1.Close()
 
 			// Create file header with modified time
 			header, err := zip.FileInfoHeader(info)
 			if err != nil {
-				log.Error(err)
-				return nil
+				return err
 			}
 			header.Name = zipPath
 			header.Method = zip.Deflate
 
 			w1, err := writer.CreateHeader(header)
 			if err != nil {
-				log.Error(err)
-				return nil
+				return fmt.Errorf("write file header %q: %w", zipPath, err)
 			}
 
 			if _, copyErr := io.Copy(w1, &contextReader{ctx: ctx, reader: f1}); copyErr != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return ctxErr
 				}
-				log.Error(copyErr)
-				return nil
+				return fmt.Errorf("add file %q: %w", zipPath, copyErr)
 			}
 
 			fmt.Fprintf(os.Stderr, "\r\033[2K")

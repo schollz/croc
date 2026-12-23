@@ -80,6 +80,29 @@ func TestZipDirectoryContextRemovesCanceledArchive(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "canceled zip left %s behind", destination)
 }
 
+func TestZipDirectoryFailsOnUnreadableEntry(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforced file permissions")
+	}
+	for _, unreadable := range []string{"secret.txt", "private"} {
+		t.Run(unreadable, func(t *testing.T) {
+			source := t.TempDir()
+			assert.NoError(t, os.WriteFile(filepath.Join(source, "secret.txt"), []byte("data"), 0o600))
+			assert.NoError(t, os.Mkdir(filepath.Join(source, "private"), 0o700))
+			blocked := filepath.Join(source, unreadable)
+			assert.NoError(t, os.Chmod(blocked, 0))
+			t.Cleanup(func() { os.Chmod(blocked, 0o700) })
+
+			destination := filepath.Join(t.TempDir(), "archive.zip")
+			assert.ErrorIs(t, ZipDirectory(destination, source, nil, nil), os.ErrPermission)
+			assert.NoFileExists(t, destination)
+
+			// An excluded entry is never read, so it does not fail the archive.
+			assert.NoError(t, ZipDirectory(destination, source, nil, []string{unreadable}))
+		})
+	}
+}
+
 func bigFile() {
 	os.WriteFile("bigfile.test", bytes.Repeat([]byte("z"), bigFileSize), 0o666)
 }
