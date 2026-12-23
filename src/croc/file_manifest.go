@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/schollz/croc/v11/src/bundle"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 const (
@@ -115,7 +117,19 @@ func fileInfosForWire(infos []FileInfo) []FileInfo {
 	return wire
 }
 
+// withPlainSpaces copies infos: the sender still opens the names on its disk.
+func withPlainSpaces(infos []FileInfo) []FileInfo {
+	infos = slices.Clone(infos)
+	for i := range infos {
+		infos[i].Name = receivefs.PlainSpaces(infos[i].Name)
+		infos[i].FolderRemote = receivefs.PlainSpaces(infos[i].FolderRemote)
+	}
+	return infos
+}
+
 func (c *Client) sendSenderInfo(info SenderInfo) error {
+	info.FilesToTransfer = withPlainSpaces(info.FilesToTransfer)
+	info.EmptyFoldersToTransfer = withPlainSpaces(info.EmptyFoldersToTransfer)
 	if c.peerChunkedFileInfo {
 		return c.sendChunkedSenderInfo(info)
 	}

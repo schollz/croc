@@ -1653,18 +1653,19 @@ func TestZipDirectoryHonoursExclusions(t *testing.T) {
 		"main.go",
 		"node_modules/pkg.json",
 		".venv/file.py",
+		"my\u00a0notes.txt",
 	} {
 		writeFile(t, src, rel)
 	}
 
 	zipPath := filepath.Join(tmpDir, "src.zip")
-	if err := ZipDirectory(zipPath, src, nil, []string{"node_modules", ".venv"}); err != nil {
+	if err := ZipDirectory(zipPath, src, nil, []string{"node_modules", ".venv", "my\u00a0notes"}); err != nil {
 		t.Fatalf("ZipDirectory: %v", err)
 	}
 
 	members := zipMembers(t, zipPath)
 	for _, name := range members {
-		if strings.Contains(name, "node_modules") || strings.Contains(name, ".venv") {
+		if strings.Contains(name, "node_modules") || strings.Contains(name, ".venv") || strings.Contains(name, "notes") {
 			t.Errorf("excluded path leaked into zip: %s\n  members: %v", name, members)
 		}
 	}

@@ -92,6 +92,19 @@ func TestNormalizeAllowsGitPaths(t *testing.T) {
 	}
 }
 
+func TestPlainSpaces(t *testing.T) {
+	for input, want := range map[string]string{
+		"a\u00a0b\u202fc\u3000d\u2028e": "a b c d e",
+		"two  spaces":                   "two  spaces",
+		"zero\u200bwidth":               "zero\u200bwidth",
+		"latin1 \xe9\u00a0x":            "latin1 \xe9 x",
+	} {
+		if got := PlainSpaces(input); got != want {
+			t.Errorf("PlainSpaces(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestValidateEntriesRejectsPortableCollisions(t *testing.T) {
 	tests := [][]Entry{
 		{{Path: "README", Kind: KindFile}, {Path: "readme", Kind: KindFile}},

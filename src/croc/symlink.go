@@ -28,7 +28,7 @@ func prepareSendSymlinks(ctx context.Context, files []FileInfo) ([]FileInfo, int
 			if err != nil {
 				return nil, skipped, fmt.Errorf("read symlink %q: %w", name, err)
 			}
-			if _, err = receivefs.NormalizeSymlinkTarget(file.FolderRemote, target); err != nil {
+			if _, err = receivefs.NormalizeSymlinkTarget(receivefs.PlainSpaces(file.FolderRemote), target); err != nil {
 				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
 					return nil, skipped, fmt.Errorf("symlink %q: %w", name, err)
 				}

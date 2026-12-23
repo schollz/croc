@@ -777,7 +777,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		if err != nil {
 			log.Error(err)
 		} else {
-			header.Name = baseName + "/" // Trailing slash indicates directory
+			header.Name = receivefs.PlainSpaces(baseName) + "/" // Trailing slash indicates directory
 			header.Method = zip.Store
 			header.Modified = rootInfo.ModTime()
 
@@ -866,6 +866,7 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 				}
 			}
 		}
+		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
 		if info.IsDir() {
 			// Add directory entry to zip with original modification time
