@@ -103,6 +103,42 @@ func TestZipDirectoryFailsOnUnreadableEntry(t *testing.T) {
 	}
 }
 
+func TestZipDirectoryExcludesEntryWhenLstatFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforced file permissions")
+	}
+	source := t.TempDir()
+	writeFile(t, source, "restricted/omit.txt")
+	writeFile(t, source, "keep.txt")
+
+	// Walk can list the directory but cannot stat its children without search permission.
+	dir := filepath.Join(source, "restricted")
+	if err := os.Chmod(dir, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	destination := filepath.Join(source, "archive.zip")
+	assert.ErrorIs(t, ZipDirectory(destination, source, nil, nil), os.ErrPermission)
+	assert.NoFileExists(t, destination)
+
+	for _, tc := range []struct {
+		name              string
+		exclusions, exact []string
+	}{
+		{"exclude", []string{"omit"}, nil},
+		{"exclude-file", nil, []string{"restricted/omit.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "archive.zip")
+			if err := ZipDirectoryWithExactExclusions(dest, source, nil, tc.exclusions, tc.exact); err != nil {
+				t.Fatal(err)
+			}
+			assert.ElementsMatch(t, []string{"archive/", "archive/keep.txt", "archive/restricted/"}, zipMembers(t, dest))
+		})
+	}
+}
+
 func bigFile() {
 	os.WriteFile("bigfile.test", bytes.Repeat([]byte("z"), bigFileSize), 0o666)
 }
