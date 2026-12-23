@@ -897,6 +897,32 @@ func TestSendCodeGenerators(t *testing.T) {
 	}
 }
 
+func TestSendCodeMatchesFallbackRelay(t *testing.T) {
+	fallback := publicrelay.FallbackRelays()
+	pool := append(publicrelay.FallbackRelays(), "5.example:9009", "6.example:9009", "7.example:9009", "8.example:9009", "9.example:9009")
+	for _, relayCount := range []int{4, 5, 9} {
+		relays := pool[:relayCount]
+		for _, letters := range []bool{false, true} {
+			t.Run(fmt.Sprintf("relays=%d/letters=%t", relayCount, letters), func(t *testing.T) {
+				for relayIndex, relay := range relays {
+					for range 50 {
+						code, err := generateSendCode(letters, relayIndex, true, relays)
+						require.NoError(t, err)
+						index, err := codephrase.RelayIndex(code, len(relays))
+						require.NoError(t, err)
+						require.Equal(t, relay, relays[index])
+						if relayIndex < len(fallback) {
+							index, err = codephrase.RelayIndex(code, len(fallback))
+							require.NoError(t, err)
+							require.Equal(t, relay, fallback[index])
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestLettersFlagPreservesSuppliedCode(t *testing.T) {
 	for _, test := range []struct {
 		name, argument, env, remembered, want string

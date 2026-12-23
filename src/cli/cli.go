@@ -433,10 +433,26 @@ func resolveSendSharedSecret(sharedSecret, envSecret string) string {
 
 func generateSendCode(letters bool, relayIndex int, publicRelayMode bool, relays []string) (string, error) {
 	if publicRelayMode {
+		generate := codephrase.GenerateForRelay
 		if letters {
-			return codephrase.GenerateLettersForRelay(relayIndex, len(relays))
+			generate = codephrase.GenerateLettersForRelay
 		}
-		return codephrase.GenerateForRelay(relayIndex, len(relays))
+		// Receivers released before DNS discovery map codes over the fixed
+		// fallback pool. Codes for those relays must satisfy both mappings.
+		fallback := publicrelay.FallbackRelays()
+		for {
+			code, err := generate(relayIndex, len(relays))
+			if err != nil || relayIndex >= len(fallback) || relays[relayIndex] != fallback[relayIndex] {
+				return code, err
+			}
+			fallbackIndex, err := codephrase.RelayIndex(code, len(fallback))
+			if err != nil {
+				return "", err
+			}
+			if fallbackIndex == relayIndex {
+				return code, nil
+			}
+		}
 	}
 	if letters {
 		return codephrase.GenerateLetters()
