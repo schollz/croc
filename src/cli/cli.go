@@ -50,14 +50,19 @@ func RunContext(ctx context.Context) (err error) {
 	runtime.GOMAXPROCS(runtime.NumCPU())
 
 	app := newApp()
+	var events *jsonEvents
 	app.OnParsed = func(c *cli.Context) {
+		if events = startJSONEvents(c); events != nil {
+			return
+		}
 		output, colorEnabled := termui.Output(os.Stderr)
 		showStartupMessage(c, output, colorEnabled, comm.LookupTXTWithProxy)
 	}
 	err = app.RunContext(ctx, os.Args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+		err = ctxErr
 	}
+	events.finish(err)
 	return err
 }
 
@@ -232,6 +237,7 @@ func newApp() *cli.App {
 		&cli.BoolFlag{Name: "rename", Usage: "receive files that already exist under a new name instead of prompting"},
 		&cli.BoolFlag{Name: "testing", Usage: "flag for testing purposes"},
 		&cli.BoolFlag{Name: "quiet", Usage: "disable output except the startup banner and required SAS verification"},
+		&cli.BoolFlag{Name: "json", Usage: "print send, store and receive events to stderr as JSON lines instead of the normal output"},
 		&cli.BoolFlag{Name: "disable-clipboard", Usage: "disable copy to clipboard"},
 		&cli.BoolFlag{Name: "extended-clipboard", Usage: "copy full command with secret as env variable to clipboard"},
 		&cli.BoolFlag{Name: "no-update-check", Usage: "skip the update check on send and receive", EnvVars: []string{"CROC_NO_UPDATE_CHECK"}},
@@ -338,6 +344,9 @@ Do you wish to continue to enable the classic mode? (y/N) `, colorEnabled))
 
 		// if trying to send but forgot send, let the user know
 		if c.Args().Present() && allStringsAreFiles(c.Args().Slice()) {
+			if eventCallback(c) != nil {
+				return errors.New("use 'croc --json send' to send files")
+			}
 			fnames := []string{}
 			for _, fpath := range c.Args().Slice() {
 				_, basename := filepath.Split(fpath)
@@ -795,6 +804,7 @@ func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options
 		Ask:               c.Bool("ask"),
 		Confirm:           c.Bool("confirm"),
 		VerifySAS:         newSASTerminalVerifier(os.Stderr),
+		OnEvent:           eventCallback(c),
 		NoMultiplexing:    c.Bool("no-multi"),
 		RelayPassword:     determinePass(c),
 		WebOrigin:         c.String("web-url"),
@@ -961,6 +971,9 @@ func send(c *cli.Context) (err error) {
 	envSecret := os.Getenv("CROC_SECRET")
 	crocOptions.SharedSecret = resolveSendSharedSecret(crocOptions.SharedSecret, envSecret)
 	if shouldExitForUnixSendCode(runtime.GOOS, c.IsSet("code"), classicInsecureMode, envSecret) {
+		if eventCallback(c) != nil {
+			return errCodeOnCommandLine
+		}
 		fmt.Printf(`On UNIX systems, to send with a custom code phrase,
 you need to set the environmental variable CROC_SECRET:
 
@@ -1024,6 +1037,10 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 	// save the config
 	saveConfig(c, crocOptions)
 	err = cr.Send(minimalFileInfos, emptyFoldersToTransfer, totalNumberFolders)
+	if err == nil && crocOptions.OnEvent != nil && !cr.SuccessfulTransfer {
+		// Answering no to --ask is not an error, but the events need an end.
+		err = errors.New("refused files")
+	}
 	clearBestPublicRelayOnSendError(generatedPublicCode, err)
 	return
 }
@@ -1185,6 +1202,7 @@ func receive(c *cli.Context) (err error) {
 		Ask:               c.Bool("ask"),
 		Confirm:           c.Bool("confirm"),
 		VerifySAS:         newSASTerminalVerifier(os.Stderr),
+		OnEvent:           eventCallback(c),
 		RelayPassword:     determinePass(c),
 		OnlyLocal:         c.Bool("local"),
 		IP:                c.String("ip"),
@@ -1220,6 +1238,9 @@ func receive(c *cli.Context) (err error) {
 	if storeclient.IsStoredValue(crocOptions.SharedSecret) {
 		setDebugLevel(c)
 		if runtime.GOOS != "windows" && !utils.Exists(getClassicConfigFile(true)) {
+			if eventCallback(c) != nil {
+				return errors.New("set CROC_STORE_TOKEN instead of passing a stored-transfer link as an argument")
+			}
 			fmt.Print(`For security, stored-transfer links are not accepted as command-line
 arguments on UNIX systems because their decryption key would be visible in
 the process list.
@@ -1269,12 +1290,18 @@ Run croc with no argument and paste the link at the prompt, or use:
 		commandLineSecret := crocOptions.SharedSecret
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
 		if crocOptions.SharedSecret == "" {
+			if eventCallback(c) != nil {
+				return errCodeOnCommandLine
+			}
 			output, colorEnabled := termui.Output(os.Stdout)
 			fmt.Fprint(output, formatUnixReceiveCodeMessage(commandLineSecret, colorEnabled))
 			return nil
 		}
 	}
 	if crocOptions.SharedSecret == "" {
+		if emit := eventCallback(c); emit != nil {
+			emit(croc.PromptEvent{Type: "prompt", Kind: "code"})
+		}
 		crocOptions.SharedSecret, err = utils.GetInputContext(c.Context, "Enter receive code: ")
 		if err != nil {
 			return fmt.Errorf("could not read receive code: %w", err)

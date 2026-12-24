@@ -544,6 +544,31 @@ To suppress all output (useful for scripts and automation):
 croc --quiet send [filename]
 ```
 
+#### JSON Events
+
+Programs that run `croc` can follow a transfer with `--json`:
+
+```bash
+croc --json --ignore-stdin send [filename]
+CROC_SECRET=code-phrase croc --json --yes --overwrite
+```
+
+It replaces the normal output of sending, storing and receiving with one JSON object per line on stderr:
+
+| `type` | Other fields |
+| --- | --- |
+| `version` | `version`, `role` (`sender` or `receiver`) |
+| `code` | `code`, and `url` for the web receive link |
+| `phase` | `phase` (`hashing`, `connecting`, `transferring` or `complete`), `message` |
+| `progress` | `file`, `bytesTransferred`, `bytesTotal`, `percent`, `speedBps` (average bytes per second) |
+| `prompt` | `kind`: croc waits on stdin for a code phrase (`code`) or for `y` or `n` (`accept`, `send`, `overwrite`, `verify`), with the `name`, `files` or `words` in question |
+| `warning` | `message` |
+| `store` | `url`, `token`, `expiresAt`, `revokeId` |
+| `complete` | `files`, each with `name` and `bytes` |
+| `error` | `code` (`canceled`, `refused`, `peer_failed`, `auth_failed`, `handshake_failed`, `relay_unreachable`, `rate_limited`, `timed_out` or `failed`), `message` |
+
+The last event is `error`, or `complete` followed by the `complete` phase. A sender lists every file it offered in `complete`, because it cannot tell which ones the receiver declined or already had; those and empty files have no `progress`. The other side of a refused transfer gets `peer_failed`. The phase goes back to `connecting` when an interrupted transfer is retried. Ignore types and fields you do not know, as later versions may add some. The `code` and `store` events contain the secrets a recipient needs, so take care where you log them.
+
 #### Self-host Relay
 
 You can run your own relay:

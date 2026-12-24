@@ -137,6 +137,7 @@ func (c *Client) processSASMessage(m message.Message, a *transferAttemptState) e
 		ctx, cancel := context.WithCancel(a.ctx)
 		s.cancel = cancel
 		challenge := SASChallenge{Format: sas.Format, SessionID: hex.EncodeToString(s.sessionID), Words: words}
+		c.emit(PromptEvent{Type: "prompt", Kind: "verify", Words: words[:]})
 		go func() {
 			approved, err := c.Options.VerifySAS(ctx, challenge)
 			select {

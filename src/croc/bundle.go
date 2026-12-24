@@ -808,6 +808,7 @@ func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, i
 	display := c.ensureProgressDisplay(true)
 	sizes := make([]int64, len(indices))
 	done := make([]int64, len(indices))
+	files := c.newBundleFileProgress(indices)
 	current := 0
 	for i, index := range indices {
 		sizes[i] = c.FilesToTransfer[index].Size
@@ -819,7 +820,9 @@ func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, i
 		mu.Lock()
 		defer mu.Unlock()
 		for i := range indices {
-			done[i] += max(int64(0), min(offsets[i]+sizes[i], position+int64(length))-max(offsets[i], position))
+			added := max(int64(0), min(offsets[i]+sizes[i], position+int64(length))-max(offsets[i], position))
+			done[i] += added
+			files[i].add(added)
 		}
 		for current < last && done[current] == sizes[current] {
 			current++

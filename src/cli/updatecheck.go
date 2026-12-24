@@ -278,7 +278,7 @@ func startTransferVersionCheckWithChecker(c *internalcli.Context, checker transf
 }
 
 func writeTransferVersionNotice(c *internalcli.Context, checker transferVersionChecker, result versionCheckResult, always bool) {
-	if c.Bool("quiet") {
+	if c.Bool("quiet") || eventCallback(c) != nil {
 		return
 	}
 	writer := io.Writer(os.Stderr)

@@ -154,6 +154,11 @@ type Options struct {
 	// stdin. It runs on a croc goroutine and must return when ctx ends. An
 	// error other than ctx's counts as no.
 	Prompt func(ctx context.Context, q Question) (bool, error) `json:"-"`
+
+	// OnEvent, when set, receives the transfer's events: CodeEvent, PhaseEvent,
+	// ProgressEvent, PromptEvent, WarningEvent and CompleteEvent values. Calls
+	// come from croc's goroutines, one at a time, and must return quickly.
+	OnEvent func(event any) `json:"-"`
 }
 
 // TransportMode controls how a sender selects the file-data connection after
@@ -211,6 +216,7 @@ type SimpleMessage struct {
 
 // Client holds the state of the croc transfer
 type Client struct {
+	events                          eventState
 	receiveChoices                  map[int]bool
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
@@ -444,6 +450,9 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 	defer func() { err = redact.Error(err, ops.SharedSecret) }()
 	c = new(Client)
 	c.warningOutput = os.Stderr
+	if ops.OnEvent != nil {
+		c.warningOutput = WarningWriter(c.emit)
+	}
 	c.startup.start()
 	c.resetExactHashes()
 	if transport == nil {
@@ -735,6 +744,7 @@ func (c *Client) activeTransferStarted() bool {
 
 func (c *Client) markTransferStarted() {
 	c.transferStarted.Store(true)
+	c.emitPhase("transferring", "transferring files")
 }
 
 func (c *Client) markSenderRouteReady() {
@@ -906,6 +916,7 @@ func (c *Client) transferWithReconnect(connectAttempt func(attempt int) error) e
 		}
 		output, colorEnabled := termui.Output(os.Stderr)
 		fmt.Fprintf(output, "\n%s detected a transfer interruption. %s\n", role, termui.Warning("Retrying securely...", colorEnabled))
+		c.emitPhase("connecting", "reconnecting after an interruption")
 		lastDisconnectErr = lastErr
 		c.closeAttempt()
 	}
@@ -1929,7 +1940,11 @@ func countSendFolders(files, emptyFolders []FileInfo) (int, error) {
 
 // Send sends the selected files and empty folders.
 func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, totalNumberFolders int) (err error) {
-	defer func() { err = c.redactError(err) }()
+	defer func() {
+		if err = c.redactError(err); err == nil {
+			c.emitComplete()
+		}
+	}()
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
@@ -1960,6 +1975,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	c.FilesToTransfer = filesInfo
 	c.tailcat.transferBytes.Store(totalLogicalTransferSize(filesInfo))
 	c.startTailcatPreparation()
+	c.emitPhase("hashing", "hashing files")
 	hashResult := make(chan error, 1)
 	go func() {
 		prepareErr := c.sendCollectFiles(filesInfo)
@@ -2000,6 +2016,8 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	output, colorEnabled := termui.Output(os.Stderr)
 	fmt.Fprint(output, formatSendInstructions(c.Options.SharedSecret, flags.String(), webURL, clipboardNotice, colorEnabled))
+	c.emit(CodeEvent{Type: "code", Code: c.Options.SharedSecret, URL: webURL})
+	c.emitPhase("connecting", "connecting to relay")
 	if c.Options.ShowQrCode && webURL != "" {
 		showReceiveCommandQrCode(webURL)
 	}
@@ -2200,7 +2218,11 @@ func (c *Client) discoverReceivePeers() (discoveries []peerdiscovery.Discovered)
 
 // Receive will receive a file
 func (c *Client) Receive() (err error) {
-	defer func() { err = c.redactError(err) }()
+	defer func() {
+		if err = c.redactError(err); err == nil {
+			c.emitComplete()
+		}
+	}()
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
@@ -2209,6 +2231,7 @@ func (c *Client) Receive() (err error) {
 		return err
 	}
 	defer c.closeReceiveFilesystem()
+	c.emitPhase("connecting", "connecting to relay")
 	// recipient will look for peers first
 	// and continue if it doesn't find any within 100 ms
 	usingLocal := false
@@ -2591,10 +2614,11 @@ func (c *Client) extractReceivedArchives() error {
 		ctx = c.stop.ctx
 	}
 	ctx = c.symlinkWarningContext(ctx)
-	if c.Options.Prompt != nil {
+	if c.Options.Prompt != nil || c.Options.OnEvent != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
-			return choice == "y", err
+			choice = strings.ToLower(choice)
+			return choice == "y" || choice == "yes", err
 		})
 	}
 	root, err := c.receiveFilesystem()
@@ -3667,7 +3691,7 @@ func (c *Client) askReceiveOverwrite(ctx context.Context, root *receivefs.Root, 
 		promptSpacing,
 	)
 	read := receiveOverwriteInput
-	if c.Options.Prompt != nil {
+	if c.Options.Prompt != nil || c.Options.OnEvent != nil {
 		read = func(ctx context.Context, _ string) (string, error) {
 			return c.answer(ctx, Question{Kind: QuestionOverwrite, Name: destination, Required: true})
 		}
@@ -3806,6 +3830,7 @@ func (c *Client) setBar() {
 		c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
 		models.TCP_BUFFER_SIZE/2,
 	)
+	c.beginFileProgress(c.FilesToTransfer[c.FilesToTransferCurrentNum], c.FilesToTransfer[c.FilesToTransferCurrentNum].Size-byteToDo)
 	if byteToDo > 0 {
 		bytesDone := c.FilesToTransfer[c.FilesToTransferCurrentNum].Size - byteToDo
 		log.Debug(byteToDo)
@@ -3936,6 +3961,8 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 		}
 		c.TotalSent += int64(len(data[8:]))
 		c.TotalChunksTransferred++
+		// Counted before another worker can finish the file and begin the next.
+		c.events.file.Load().add(int64(len(data[8:])))
 		finished := c.TotalChunksTransferred == c.CurrentFileChunkCount ||
 			c.TotalSent == c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
 		if finished {
@@ -4087,6 +4114,7 @@ func (c *Client) sendData(i int, dataConn *comm.Comm, fread *os.File, queue *req
 				queue.progress(readingPos, n)
 			} else {
 				c.addProgress(int64(n))
+				queue.file.add(int64(n))
 			}
 			c.mutex.Lock()
 			c.TotalSent += int64(n)
