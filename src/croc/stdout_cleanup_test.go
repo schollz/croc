@@ -189,3 +189,26 @@ func TestStdoutDoesNotDeleteUnwrittenLocalFile(t *testing.T) {
 		})
 	}
 }
+
+func TestStdoutCleanupKeepsTransferError(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("partial.bin", []byte("part"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := overwriteTestClient(t, FileInfo{Name: "partial.bin", FolderRemote: ".", Size: 100, written: true}, Options{
+		HashAlgorithm: defaultHashAlgorithm,
+		NoPrompt:      true,
+		Stdout:        true,
+	})
+	client.stop = newStop(context.Background())
+	client.updateLifecycle(func(state *transferLifecycle) { state.ChannelSecured = true })
+	client.markTransferStarted()
+	client.connection(0).Close()
+
+	if err := client.transfer(); !isTransferDisconnectError(err) {
+		t.Fatalf("transfer error = %v, want a disconnect error", err)
+	}
+	if _, err := os.Stat("partial.bin"); !os.IsNotExist(err) {
+		t.Fatalf("partial file was not removed: %v", err)
+	}
+}

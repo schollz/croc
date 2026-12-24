@@ -2562,8 +2562,11 @@ controlLoop:
 		if rootErr != nil {
 			return rootErr
 		}
-		if err = root.Remove(pathToFile); err != nil {
-			log.Warnf("error removing %s: %v", pathToFile, err)
+		if removeErr := root.Remove(pathToFile); removeErr != nil && !os.IsNotExist(removeErr) {
+			log.Warnf("error removing %s: %v", pathToFile, removeErr)
+			if err == nil {
+				err = removeErr
+			}
 		}
 		fmt.Fprint(os.Stderr, "\n")
 	}
