@@ -2591,7 +2591,9 @@ func (c *Client) extractReceivedArchives() error {
 		ctx = c.stop.ctx
 	}
 	ctx = c.symlinkWarningContext(ctx)
-	if c.Options.Prompt != nil {
+	if c.Options.Overwrite {
+		ctx = utils.WithOverwritePrompt(ctx, func(context.Context, string) (bool, error) { return true, nil })
+	} else if c.Options.Prompt != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
 			return choice == "y", err

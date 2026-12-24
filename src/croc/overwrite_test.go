@@ -316,6 +316,36 @@ func TestDeclinedArchiveIsNotExtracted(t *testing.T) {
 	}
 }
 
+func TestOverwriteReplacesArchiveMembersWithoutPrompt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "folder.zip", map[string]string{"folder/a.txt": "new"})
+	if err := os.Mkdir("folder", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("folder/a.txt", []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := overwriteTestClient(t, FileInfo{Name: "folder.zip", FolderRemote: ".", TempFile: true}, Options{
+		HashAlgorithm: defaultHashAlgorithm,
+		NoPrompt:      true,
+		Overwrite:     true,
+		Prompt: func(_ context.Context, question Question) (bool, error) {
+			t.Errorf("prompted for %q", question.Name)
+			return false, nil
+		},
+	})
+	if err := client.extractReceivedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile("folder/a.txt")
+	if err != nil || string(contents) != "new" {
+		t.Fatalf("extracted contents = %q, %v, want %q", contents, err, "new")
+	}
+	if _, err := os.Stat("folder.zip"); !os.IsNotExist(err) {
+		t.Fatalf("extracted archive was not removed: %v", err)
+	}
+}
+
 // declineOnce answers no to the first overwrite prompt and reports any later
 // prompt, accepting it the way a user changing their mind would.
 func declineOnce(t *testing.T) {
