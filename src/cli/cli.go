@@ -617,6 +617,16 @@ func resolveRelayAddress(c *cli.Context, flag, current, saved string) string {
 	return current
 }
 
+// keepCustomRelayOnly drops the other address family when a custom relay is set,
+// since both addresses are dialed and the default one could answer first.
+func keepCustomRelayOnly(options *croc.Options) {
+	if options.RelayAddress != models.DEFAULT_RELAY {
+		options.RelayAddress6 = ""
+	} else if options.RelayAddress6 != models.DEFAULT_RELAY6 {
+		options.RelayAddress = ""
+	}
+}
+
 func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Options) {
 	applyRememberedBoolFlags(c, options, remembered, rememberedCommonBoolFlags)
 	if !c.IsSet("pass") && remembered.RelayPassword != "" {
@@ -631,8 +641,12 @@ func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Opti
 	if !c.IsSet("multicast") && remembered.MulticastAddress != "" {
 		options.MulticastAddress = remembered.MulticastAddress
 	}
-	options.RelayAddress = resolveRelayAddress(c, "relay", options.RelayAddress, remembered.RelayAddress)
-	options.RelayAddress6 = resolveRelayAddress(c, "relay6", options.RelayAddress6, remembered.RelayAddress6)
+	// A relay given on this command line replaces both remembered addresses.
+	if !c.IsSet("relay") && !c.IsSet("relay6") {
+		options.RelayAddress = resolveRelayAddress(c, "relay", options.RelayAddress, remembered.RelayAddress)
+		options.RelayAddress6 = resolveRelayAddress(c, "relay6", options.RelayAddress6, remembered.RelayAddress6)
+		keepCustomRelayOnly(options)
+	}
 }
 
 func applyRememberedSendOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
@@ -818,11 +832,7 @@ func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options
 		NoUpdateCheck:     c.Bool("no-update-check"),
 		Transport:         transport,
 	}
-	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
-		crocOptions.RelayAddress6 = ""
-	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
-		crocOptions.RelayAddress = ""
-	}
+	keepCustomRelayOnly(&crocOptions)
 	var rememberedOptions croc.Options
 	if !c.Bool("remember") {
 		data, err := os.ReadFile(getSendConfigFile(false))
@@ -1200,11 +1210,7 @@ func receive(c *cli.Context) (err error) {
 		NoUpdateCheck:     c.Bool("no-update-check"),
 		Transport:         croc.TransportAuto,
 	}
-	if crocOptions.RelayAddress != models.DEFAULT_RELAY {
-		crocOptions.RelayAddress6 = ""
-	} else if crocOptions.RelayAddress6 != models.DEFAULT_RELAY6 {
-		crocOptions.RelayAddress = ""
-	}
+	keepCustomRelayOnly(&crocOptions)
 
 	switch c.Args().Len() {
 	case 1:
