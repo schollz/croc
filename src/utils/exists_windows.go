@@ -4,11 +4,10 @@ package utils
 
 import (
 	"errors"
-	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
-const windowsErrorInvalidName syscall.Errno = 123
-
 func isInvalidPathError(err error) bool {
-	return errors.Is(err, windowsErrorInvalidName)
+	return errors.Is(err, windows.ERROR_INVALID_NAME)
 }
