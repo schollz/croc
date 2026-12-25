@@ -946,6 +946,10 @@ func ConnectToTCPServerWithCapabilityContext(ctx context.Context, address, passw
 						c.Close()
 						return nil, "", "", false, ctx.Err()
 					}
+					if err = c.Connection().SetWriteDeadline(time.Time{}); err != nil {
+						c.Close()
+						return nil, "", "", false, err
+					}
 					return c, "", "", true, nil
 				}
 				if err == nil && bytes.Equal(confirmation, []byte("rate limited")) {
@@ -1089,6 +1093,10 @@ func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner s
 		} else {
 			err = fmt.Errorf("relay admission rejected")
 		}
+		log.Debug(err)
+		return
+	}
+	if err = c.Connection().SetWriteDeadline(time.Time{}); err != nil {
 		log.Debug(err)
 		return
 	}

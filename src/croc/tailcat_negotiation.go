@@ -443,7 +443,7 @@ func (c *Client) activateTailcatSender(attempt *transferAttemptState) error {
 		cancel()
 		return c.tailcatError("offer exchange", err, tokenValue)
 	}
-	if err := controlConn.SetWriteDeadline(time.Now().Add(3 * time.Hour)); err != nil {
+	if err := controlConn.SetWriteDeadline(time.Time{}); err != nil {
 		_ = listener.Close()
 		cancel()
 		return c.tailcatError("offer exchange", err, tokenValue)
