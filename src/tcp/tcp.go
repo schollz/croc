@@ -529,7 +529,7 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 	// after this bounded wait and then send the room as before.
 	var earlyRoom []byte
 	if s.fastAdmission != nil && s.banner != "" {
-		earlyDeadline := time.Now().Add(25 * time.Millisecond)
+		earlyDeadline := time.Now().Add(5 * time.Millisecond)
 		if earlyDeadline.After(deadline) {
 			earlyDeadline = deadline
 		}
