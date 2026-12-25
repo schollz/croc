@@ -33,7 +33,7 @@ require (
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gvisor.dev/gvisor v0.0.0-20261207201845-820ace4e285a // Last go-branch snapshot before the netip migration. See internal/tailcat/UPSTREAM.md.
-	tailscale.com v1.106.7
+	tailscale.com v1.106.8
 )
 
 require (
