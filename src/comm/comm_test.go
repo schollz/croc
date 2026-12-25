@@ -321,3 +321,42 @@ func benchmarkFrameWriter(b *testing.B, payloadSize int, write func(net.Conn) er
 		b.Fatal(err)
 	}
 }
+
+func TestReceiveWithHeaderTimeoutLimitPreservesUnreadStreamOnTimeout(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	c := New(clientConn)
+	_, err := c.ReceiveWithHeaderTimeoutLimit(time.Now().Add(20*time.Millisecond), time.Now().Add(time.Second), maxReadMessageSize)
+	assertTimeoutError(t, err)
+
+	go func() {
+		_, _ = New(serverConn).Write([]byte("after-timeout"))
+	}()
+	got, err := c.ReceiveWithDeadline(time.Now().Add(time.Second))
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("after-timeout"), got)
+}
+
+func TestReceiveWithHeaderTimeoutLimitCompletesSplitFrameAfterFirstByteDeadline(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	payload := []byte("split-room")
+	frame := make([]byte, 0, 8+len(payload))
+	frame = append(frame, MAGIC_BYTES...)
+	frame = binary.LittleEndian.AppendUint32(frame, uint32(len(payload)))
+	frame = append(frame, payload...)
+
+	go func() {
+		_, _ = serverConn.Write(frame[:2])
+		time.Sleep(50 * time.Millisecond)
+		_, _ = serverConn.Write(frame[2:])
+	}()
+
+	got, err := New(clientConn).ReceiveWithHeaderTimeoutLimit(time.Now().Add(25*time.Millisecond), time.Now().Add(time.Second), maxReadMessageSize)
+	assert.NoError(t, err)
+	assert.Equal(t, payload, got)
+}

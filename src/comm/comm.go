@@ -261,6 +261,10 @@ func (c *Comm) readWithDeadlineInto(dst []byte, readDeadline time.Time, maxMessa
 		log.Debugf("initial read error: %v", err)
 		return
 	}
+	return c.readFrameBody(dst, header, readDeadline, maxMessageSize)
+}
+
+func (c *Comm) readFrameBody(dst []byte, header [8]byte, readDeadline time.Time, maxMessageSize int) (buf []byte, numBytes int, bs []byte, err error) {
 	if !bytes.Equal(header[:4], MAGIC_BYTES) {
 		err = fmt.Errorf("initial bytes are not magic: %x", header[:4])
 		return
@@ -294,6 +298,33 @@ func (c *Comm) readWithDeadlineInto(dst []byte, readDeadline time.Time, maxMessa
 		log.Debugf("consecutive read error: %v", err)
 		return
 	}
+	return
+}
+
+// ReceiveWithHeaderTimeoutLimit waits until firstByteDeadline for the first
+// byte of a framed message without consuming partial headers on timeout. Once
+// the first byte arrives, the rest of the frame is read using fullDeadline.
+func (c *Comm) ReceiveWithHeaderTimeoutLimit(firstByteDeadline, fullDeadline time.Time, maxMessageSize int) (b []byte, err error) {
+	if maxMessageSize < 0 || uint64(maxMessageSize) > uint64(^uint32(0)) {
+		return nil, fmt.Errorf("invalid maximum message size %d", maxMessageSize)
+	}
+	if err = c.connection.SetReadDeadline(firstByteDeadline); err != nil {
+		return nil, fmt.Errorf("error setting read deadline: %w", err)
+	}
+	var first [1]byte
+	if _, err = io.ReadFull(c.connection, first[:]); err != nil {
+		return nil, err
+	}
+	var header [8]byte
+	header[0] = first[0]
+	if err = c.connection.SetReadDeadline(fullDeadline); err != nil {
+		return nil, fmt.Errorf("error setting read deadline: %w", err)
+	}
+	if _, err = io.ReadFull(c.connection, header[1:]); err != nil {
+		log.Debugf("initial read error: %v", err)
+		return nil, err
+	}
+	b, _, _, err = c.readFrameBody(nil, header, fullDeadline, maxMessageSize)
 	return
 }
 
