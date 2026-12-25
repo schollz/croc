@@ -525,8 +525,14 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 		if cw, ok := c.Connection().(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
-		_ = c.Connection().SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-		_, _ = io.CopyN(io.Discard, c.Connection(), maxHandshakeRoomSize+32)
+		drainDeadline := time.Now().Add(200 * time.Millisecond)
+		if drainDeadline.After(deadline) {
+			drainDeadline = deadline
+		}
+		if time.Until(drainDeadline) > 0 {
+			_ = c.Connection().SetReadDeadline(drainDeadline)
+			_, _ = io.CopyN(io.Discard, c.Connection(), maxHandshakeRoomSize+32)
+		}
 		return handshakeResult{}, passwordErr
 	}
 
