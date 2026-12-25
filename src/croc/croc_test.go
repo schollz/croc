@@ -3555,3 +3555,17 @@ func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
 		})
 	}
 }
+
+func TestGetFilesInfoWildcardWithoutMatch(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	assert.NoError(t, os.WriteFile(file, []byte("a"), 0o600))
+	pattern := filepath.Join(dir, "*.foo")
+
+	_, _, _, err := GetFilesInfo([]string{pattern}, false, false, nil)
+	assert.EqualError(t, err, "no files match "+pattern)
+
+	files, _, _, err := GetFilesInfo([]string{file, pattern}, false, false, nil)
+	assert.NoError(t, err)
+	assert.Len(t, files, 1)
+}
