@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"strings"
 	"sync"
 	"testing"
 
@@ -343,6 +344,35 @@ func TestOverwriteReplacesArchiveMembersWithoutPrompt(t *testing.T) {
 	}
 	if _, err := os.Stat("folder.zip"); !os.IsNotExist(err) {
 		t.Fatalf("extracted archive was not removed: %v", err)
+	}
+}
+
+func TestOverwriteRefusesSymlinkAtArchiveMember(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "folder.zip", map[string]string{"folder/a.txt": "new"})
+	if err := os.Mkdir("folder", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("folder/target.txt", []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target.txt", "folder/a.txt"); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	client := overwriteTestClient(t, FileInfo{Name: "folder.zip", FolderRemote: ".", TempFile: true}, Options{
+		HashAlgorithm: defaultHashAlgorithm,
+		NoPrompt:      true,
+		Overwrite:     true,
+	})
+	err := client.extractReceivedArchives()
+	if err == nil || !strings.Contains(err.Error(), "symlink destination path component") {
+		t.Errorf("extraction error = %v, want the symlink refusal", err)
+	}
+	if target, err := os.Readlink("folder/a.txt"); err != nil || target != "target.txt" {
+		t.Errorf("existing symlink = %q, %v, want target.txt", target, err)
+	}
+	if contents, err := os.ReadFile("folder/target.txt"); err != nil || string(contents) != "old" {
+		t.Errorf("symlink target = %q, %v, want %q", contents, err, "old")
 	}
 }
 
