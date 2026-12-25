@@ -85,7 +85,7 @@ func (w warningWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// eventState is the part of a Client that only Options.OnEvent needs.
+// eventState is what a Client needs to report its events.
 type eventState struct {
 	mu       sync.Mutex
 	phase    string
@@ -171,9 +171,10 @@ func (r *transferRate) perSecond(now time.Time) int64 {
 	return 0
 }
 
-// fileProgress reports one file's ProgressEvents. A nil fileProgress, which is
-// what every transfer without Options.OnEvent has, does nothing.
+// fileProgress counts the bytes of one file. Nothing else counts them: the
+// terminal and Options.OnEvent both show the ProgressEvents it reports.
 type fileProgress struct {
+	terminal func(event ProgressEvent)
 	emit     func(event any)
 	mu       sync.Mutex
 	file     EventFile
@@ -182,31 +183,32 @@ type fileProgress struct {
 	reported time.Time
 }
 
-// beginFileProgress makes file the one that c.events.file counts. The first
-// resumed bytes of it are already there and do not count towards its speed.
+// beginFileProgress makes file the one that c.events.file counts, and shows it
+// on the current progress bar. The first resumed bytes of it are already there
+// and do not count towards its speed.
 func (c *Client) beginFileProgress(file FileInfo, resumed int64) {
-	if c.Options.OnEvent == nil {
-		return
-	}
 	now := time.Now()
+	unit := c.progressUnitSnapshot()
 	c.events.file.Store(&fileProgress{
-		emit: c.emit, file: eventFile(file), done: resumed,
+		terminal: func(event ProgressEvent) { unit.show(event.BytesTransferred) },
+		emit:     c.emit, file: eventFile(file), done: resumed,
 		rate: &transferRate{started: now}, reported: now,
 	})
 }
 
 // newBundleFileProgress returns one fileProgress for each file of a bundle.
 // They share a rate, because a bundle's files are transferred together, and
-// their caller must not use them concurrently.
-func (c *Client) newBundleFileProgress(indices []int) []*fileProgress {
+// their caller must not use them concurrently. terminal also gets the file's
+// position in indices.
+func (c *Client) newBundleFileProgress(indices []int, terminal func(member int, event ProgressEvent)) []*fileProgress {
 	files := make([]*fileProgress, len(indices))
-	if c.Options.OnEvent == nil {
-		return files
-	}
 	now := time.Now()
 	rate := &transferRate{started: now}
 	for i, index := range indices {
-		files[i] = &fileProgress{emit: c.emit, file: eventFile(c.FilesToTransfer[index]), rate: rate, reported: now}
+		files[i] = &fileProgress{
+			terminal: func(event ProgressEvent) { terminal(i, event) },
+			emit:     c.emit, file: eventFile(c.FilesToTransfer[index]), rate: rate, reported: now,
+		}
 	}
 	return files
 }
@@ -227,10 +229,12 @@ func (p *fileProgress) add(delta int64) {
 		return
 	}
 	p.reported = now
-	p.emit(ProgressEvent{
+	event := ProgressEvent{
 		Type: "progress", File: p.file.Name,
 		BytesTransferred: p.done, BytesTotal: p.file.Bytes,
 		Percent:  100 * float64(p.done) / float64(p.file.Bytes),
 		SpeedBps: p.rate.perSecond(now),
-	})
+	}
+	p.terminal(event)
+	p.emit(event)
 }

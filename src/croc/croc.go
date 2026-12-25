@@ -32,7 +32,6 @@ import (
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/pake/v3"
 	"github.com/schollz/peerdiscovery"
-	"github.com/schollz/progressbar/v3"
 	"github.com/skip2/go-qrcode"
 	"golang.org/x/time/rate"
 
@@ -308,7 +307,7 @@ type Client struct {
 	localRelayPort string
 
 	barMu              sync.RWMutex
-	bar                *progressbar.ProgressBar
+	progressUnit       *progressUnit
 	progressDisplay    *transferProgressDisplay
 	longestFilename    int
 	firstSend          bool
@@ -3823,23 +3822,21 @@ func (c *Client) setBar() {
 	c.setProgressBar(c.newProgressBar(
 		c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
 		formatDescription(description),
-		100*time.Millisecond,
+		progressBarThrottle,
 	))
 	byteToDo := utils.ChunkRangesBytes(
 		c.CurrentFileChunkRanges,
 		c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
 		models.TCP_BUFFER_SIZE/2,
 	)
-	c.beginFileProgress(c.FilesToTransfer[c.FilesToTransferCurrentNum], c.FilesToTransfer[c.FilesToTransferCurrentNum].Size-byteToDo)
 	if byteToDo > 0 {
 		bytesDone := c.FilesToTransfer[c.FilesToTransferCurrentNum].Size - byteToDo
 		log.Debug(byteToDo)
 		log.Debug(c.FilesToTransfer[c.FilesToTransferCurrentNum].Size)
 		log.Debug(bytesDone)
-		if bytesDone > 0 {
-			c.addProgress(bytesDone)
-		}
+		c.addProgress(bytesDone) // Also without any: the bar measures its speed from here.
 	}
+	c.beginFileProgress(c.FilesToTransfer[c.FilesToTransferCurrentNum], c.FilesToTransfer[c.FilesToTransferCurrentNum].Size-byteToDo)
 }
 
 func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemptState) {
@@ -3970,7 +3967,6 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 		}
 		c.receiveMutex.Unlock()
 
-		c.addProgress(int64(len(data[8:])))
 		if finished {
 			log.Debug("finished receiving!")
 			if err = receiveFile.Close(); err != nil {
@@ -4113,7 +4109,6 @@ func (c *Client) sendData(i int, dataConn *comm.Comm, fread *os.File, queue *req
 			if queue.progress != nil {
 				queue.progress(readingPos, n)
 			} else {
-				c.addProgress(int64(n))
 				queue.file.add(int64(n))
 			}
 			c.mutex.Lock()

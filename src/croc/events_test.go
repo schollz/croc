@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/schollz/progressbar/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -191,12 +191,46 @@ func TestQuestionEvents(t *testing.T) {
 	}, lines)
 }
 
-func TestTransfersWithoutEventsCountNothing(t *testing.T) {
-	c := &Client{FilesToTransfer: []FileInfo{{Name: "a.txt", Size: 3}}}
-	c.beginFileProgress(c.FilesToTransfer[0], 0)
-	require.Nil(t, c.events.file.Load())
-	require.False(t, slices.ContainsFunc(c.newBundleFileProgress([]int{0}), func(p *fileProgress) bool { return p != nil }))
-	c.events.file.Load().add(3)
-	c.emitPhase("transferring", "")
-	require.Empty(t, c.events.phase)
+func TestTerminalShowsProgressEvents(t *testing.T) {
+	var log eventLog
+	c := &Client{Options: Options{OnEvent: log.add}}
+	bar := c.newProgressBar(100, "a.bin", 0)
+	c.setProgressBar(bar)
+	c.addProgress(40)
+	c.beginFileProgress(FileInfo{Name: "a.bin", Size: 100}, 40)
+	file := c.events.file.Load()
+
+	// The bar waits for the next event, like every other reader of them.
+	file.add(5)
+	require.Empty(t, log.events)
+	require.EqualValues(t, 40, bar.State().CurrentBytes)
+
+	file.reported = file.reported.Add(-progressEventInterval)
+	file.add(10)
+	file.add(45)
+	for i, want := range []int64{55, 100} {
+		require.Equal(t, want, eventsOf[ProgressEvent](&log)[i].BytesTransferred)
+	}
+	require.EqualValues(t, 100, bar.State().CurrentBytes)
+	c.finishProgress()
+	require.Equal(t, 1, c.finishedNum)
+}
+
+func TestLateProgressLeavesNextFileAlone(t *testing.T) {
+	c := new(Client)
+	begin := func(name string) *progressbar.ProgressBar {
+		bar := c.newProgressBar(100, name, 0)
+		c.setProgressBar(bar)
+		c.beginFileProgress(FileInfo{Name: name, Size: 100}, 0)
+		return bar
+	}
+	first := begin("first.bin")
+	late := c.events.file.Load()
+	late.add(60)
+	c.finishProgress()
+	second := begin("second.bin")
+	late.add(40)
+	require.EqualValues(t, 100, first.State().CurrentBytes)
+	require.Zero(t, second.State().CurrentBytes)
+	require.Equal(t, 1, c.finishedNum)
 }
