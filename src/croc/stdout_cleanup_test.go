@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -210,5 +211,98 @@ func TestStdoutCleanupKeepsTransferError(t *testing.T) {
 	}
 	if _, err := os.Stat("partial.bin"); !os.IsNotExist(err) {
 		t.Fatalf("partial file was not removed: %v", err)
+	}
+}
+
+func TestStdoutPrintsOnceWhenConnectionDropsAfterPrinting(t *testing.T) {
+	// More than a pipe holds, so printing is still blocked when the connection drops.
+	payload := strings.Repeat("printed only once\n", 50_000)
+	for _, tc := range []struct {
+		name, file    string
+		text, archive bool
+	}{
+		{name: "file", file: "payload.txt"},
+		{name: "text", file: "croc-stdin-payload", text: true},
+		{name: "archive", file: "folder.zip", archive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			receiveDir := t.TempDir()
+			if tc.archive {
+				writeTestZip(t, tc.file, map[string]string{"folder/payload.txt": payload})
+			} else if err := os.WriteFile(tc.file, []byte(payload), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			filesInfo, emptyFolders, totalNumberFolders, err := GetFilesInfo([]string{tc.file}, false, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			filesInfo[0].TempFile = tc.archive
+
+			controlPort, stopRelay := startReconnectRelay(t)
+			defer stopRelay()
+			options := Options{
+				IsSender:       true,
+				SharedSecret:   fmt.Sprintf("8124-stdoutonce-%d", time.Now().UnixNano()),
+				RelayAddress:   net.JoinHostPort("127.0.0.1", controlPort),
+				RelayPassword:  "pass123",
+				NoPrompt:       true,
+				DisableLocal:   true,
+				Curve:          "ed25519",
+				NoCompress:     true,
+				NoMultiplexing: true,
+				SendingText:    tc.text,
+			}
+			sender, err := newTestClient(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options.IsSender, options.SendingText = false, false
+			options.Stdout, options.OutDir = !tc.text, receiveDir
+			receiver, err := newTestClient(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			stdout, stdoutWriter, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalStdout := os.Stdout
+			os.Stdout = stdoutWriter
+			t.Cleanup(func() {
+				os.Stdout = originalStdout
+				_ = stdoutWriter.Close()
+			})
+			printed := make(chan string, 1)
+			go func() {
+				first := make([]byte, 1)
+				_, _ = io.ReadFull(stdout, first)
+				sender.connection(0).Close()
+				rest, _ := io.ReadAll(stdout)
+				printed <- string(first) + string(rest)
+			}()
+
+			results := make(chan error, 2)
+			go func() { results <- sender.Send(filesInfo, emptyFolders, totalNumberFolders) }()
+			go func() {
+				if err := waitHashed(sender); err != nil {
+					results <- err
+					return
+				}
+				results <- receiver.Receive()
+			}()
+			waitForTransferResults(t, results, 2, 20*time.Second, sender, receiver)
+			_ = stdoutWriter.Close()
+
+			if got := strings.Count(<-printed, payload); got != 1 {
+				t.Errorf("payload printed %d times, want 1", got)
+			}
+			if tc.archive {
+				if got, err := os.ReadFile(filepath.Join(receiveDir, "folder", "payload.txt")); err != nil || string(got) != payload {
+					t.Errorf("extracted %d bytes, %v, want %d", len(got), err, len(payload))
+				}
+			}
+		})
 	}
 }
