@@ -531,7 +531,7 @@ func TestRenameReconnectReorderedFiles(t *testing.T) {
 		if data, err := os.ReadFile(file.Name); err != nil || string(data) != "mine" {
 			t.Fatalf("%s changed after reordering: %d bytes, err %v", file.Name, len(data), err)
 		}
-		if !client.receiverWroteFile(i) {
+		if !client.FilesToTransfer[i].written {
 			t.Fatalf("lost track of the partial file for %s", file.Name)
 		}
 	}

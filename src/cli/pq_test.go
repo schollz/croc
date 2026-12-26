@@ -23,7 +23,7 @@ func TestPAKEModeDefaultRememberedAndExplicit(t *testing.T) {
 				options := croc.Options{PAKE: pakekey.Mode(ctx.String("pake"))}
 				remembered := croc.Options{PAKE: test.remembered}
 				if receive {
-					applyRememberedReceiveOptions(ctx, &options, remembered)
+					applyRememberedCommonOptions(ctx, &options, &remembered)
 				} else {
 					applyRememberedSendOptions(ctx, &options, remembered)
 				}
@@ -93,7 +93,7 @@ func TestExplicitCurveSelectsSPAKE2(t *testing.T) {
 				app.Action = func(ctx *cli.Context) error {
 					options := croc.Options{PAKE: pakekey.Mode(ctx.String("pake")), Curve: ctx.String("curve")}
 					if receive {
-						applyRememberedReceiveOptions(ctx, &options, test.remembered)
+						applyRememberedCommonOptions(ctx, &options, &test.remembered)
 					} else {
 						applyRememberedSendOptions(ctx, &options, test.remembered)
 					}

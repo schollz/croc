@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -579,14 +580,22 @@ func TestMarkedArchiveRequiresCompleteValidationBeforeExtraction(t *testing.T) {
 		"safe.txt":       "safe",
 		"../escaped.txt": "escape",
 	})
-	client := &Client{FilesToTransfer: []FileInfo{{
-		Name: "candidate.zip", FolderRemote: ".", TempFile: true,
-	}}}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{
+		FilesToTransfer: []FileInfo{{Name: "candidate.zip", FolderRemote: ".", TempFile: true}},
+		stdoutStages:    map[string]os.FileInfo{"candidate.zip": info},
+	}
 	defer client.closeReceiveFilesystem()
 
-	err := client.extractReceivedArchives()
+	err = client.extractReceivedArchives()
 	if !errors.Is(err, receivefs.ErrUnsafePath) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("extraction error = %v", err)
+	}
+	if err := client.cleanupStdoutFiles(); err != nil {
+		t.Fatal(err)
 	}
 	if _, statErr := os.Stat(archivePath); statErr != nil {
 		t.Fatalf("rejected archive was not retained: %v", statErr)
@@ -2761,26 +2770,50 @@ func TestReconnectFallsBackToRememberedRelay(t *testing.T) {
 }
 
 func TestSenderWaitsPastAlternateRouteTimeoutAfterRouteIsReady(t *testing.T) {
-	c := &Client{
-		stop:                    newStop(context.Background()),
-		senderRouteReady:        make(chan struct{}),
-		senderRouteWaitOverride: 30 * time.Millisecond,
+	synctest.Test(t, func(t *testing.T) {
+		c := &Client{stop: newStop(t.Context()), senderRouteReady: make(chan struct{})}
+		results := make(chan senderRouteResult, 1)
+		go func() {
+			time.Sleep(time.Millisecond)
+			c.markSenderRouteReady()
+			time.Sleep(defaultAlternateSenderRouteTimeout)
+			results <- senderRouteResult{ready: true}
+		}()
+		err := c.waitForAlternateSenderRoute(results, senderRouteResult{err: io.EOF})
+		assert.NoError(t, err)
+	})
+}
+
+func TestSenderRejectsConflictingRoutes(t *testing.T) {
+	_, err := New(Options{IsSender: true, OnlyLocal: true, DisableLocal: true, SharedSecret: "conflicting-routes"})
+	assert.ErrorContains(t, err, "--local and --no-local")
+}
+
+func TestSenderRouteReturnsOriginalResult(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		options Options
+		first   senderRouteResult
+	}{
+		{"ready route failed", Options{}, senderRouteResult{ready: true, err: io.EOF}},
+		{"local only", Options{OnlyLocal: true}, senderRouteResult{err: io.EOF}},
+		{"external only", Options{DisableLocal: true}, senderRouteResult{err: io.EOF}},
+		{"fatal handshake", Options{}, senderRouteResult{err: errors.New("could not secure channel")}},
+		{"success", Options{}, senderRouteResult{ready: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := &Client{Options: test.options, stop: newStop(t.Context()), senderRouteReady: make(chan struct{})}
+				if test.first.ready {
+					c.markSenderRouteReady()
+				}
+				// No other route will send a result.
+				start := time.Now()
+				assert.ErrorIs(t, c.waitForAlternateSenderRoute(nil, test.first), test.first.err)
+				assert.Zero(t, time.Since(start))
+			})
+		})
 	}
-	errchan := make(chan senderRouteResult, 1)
-	originalErr := fmt.Errorf("losing route EOF")
-
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		c.markSenderRouteReady()
-		time.Sleep(60 * time.Millisecond)
-		errchan <- senderRouteResult{}
-	}()
-
-	start := time.Now()
-	err := c.waitForAlternateSenderRoute(errchan, senderRouteResult{err: originalErr})
-
-	assert.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond)
 }
 
 func TestReconnectResumesControlDrop(t *testing.T) {
@@ -3574,29 +3607,5 @@ func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
 				assert.Equal(t, "old", target)
 			}
 		})
-	}
-}
-
-func TestSenderDoesNotHangAfterReadyRouteFails(t *testing.T) {
-	c := &Client{
-		stop:             newStop(context.Background()),
-		senderRouteReady: make(chan struct{}),
-	}
-	c.markSenderRouteReady()
-
-	wantErr := errors.New("receiver disconnected mid-handshake")
-	errchan := make(chan senderRouteResult, 1) // no alternate route ever sends on errchan
-	done := make(chan error, 1)
-	go func() {
-		done <- c.waitForAlternateSenderRoute(errchan, senderRouteResult{err: wantErr, ready: true})
-	}()
-
-	select {
-	case err := <-done:
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("got %v, want %v", err, wantErr)
-		}
-	case <-time.After(300 * time.Millisecond):
-		t.Fatal("waitForAlternateSenderRoute hung after ready route failed")
 	}
 }
