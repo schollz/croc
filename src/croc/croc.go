@@ -3983,8 +3983,12 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 					attempt.report(closeErr)
 					return
 				}
-				_, printErr := fmt.Print(string(b))
-				c.FilesToTransfer[c.FilesToTransferCurrentNum].printed = printErr == nil
+				// Do not acknowledge a file that did not reach stdout.
+				if _, err = fmt.Print(string(b)); err != nil {
+					attempt.report(fmt.Errorf("write to stdout: %w", err))
+					return
+				}
+				c.FilesToTransfer[c.FilesToTransferCurrentNum].printed = true
 			}
 			log.Debug("sending close-sender")
 			err = message.Send(c.connection(0), c.Key, message.Message{
