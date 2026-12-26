@@ -1103,8 +1103,23 @@ func parseGitIgnorePattern(line string) (gitIgnorePattern, bool) {
 	return p, true
 }
 
-// normalizeGitGlob translates gitignore character-class syntax ([!...], leading
-// ] or literal -) into path.Match syntax.
+var posixCharClasses = map[string]string{
+	"alnum":  "0-9A-Za-z",
+	"alpha":  "A-Za-z",
+	"blank":  " \t",
+	"cntrl":  "\x00-\x1f\x7f",
+	"digit":  "0-9",
+	"graph":  "!-~",
+	"lower":  "a-z",
+	"print":  " -~",
+	"punct":  "!-/:-@[-`{-~",
+	"space":  "\t-\r ",
+	"upper":  "A-Z",
+	"xdigit": "0-9A-Fa-f",
+}
+
+// normalizeGitGlob translates gitignore character-class syntax ([!...], POSIX
+// classes like [:digit:], leading ] or literal -) into path.Match syntax.
 func normalizeGitGlob(s string) string {
 	if !strings.ContainsRune(s, '[') {
 		return s
@@ -1136,6 +1151,24 @@ func normalizeGitGlob(s string) string {
 				break
 			}
 			first = false
+			if rs[i] == '[' && i+1 < len(rs) && rs[i+1] == ':' {
+				end := -1
+				for j := i + 2; j+1 < len(rs); j++ {
+					if rs[j] == ':' && rs[j+1] == ']' {
+						end = j
+						break
+					}
+				}
+				if end >= 0 {
+					expanded, ok := posixCharClasses[string(rs[i+2:end])]
+					if !ok {
+						return "["
+					}
+					b.WriteString(expanded)
+					i = end + 1
+					continue
+				}
+			}
 			i = atom(i, true)
 			if i+2 < len(rs) && rs[i+1] == '-' && rs[i+2] != ']' {
 				b.WriteByte('-')

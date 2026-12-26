@@ -1999,12 +1999,19 @@ func TestGitIgnorePatternMatching(t *testing.T) {
 	check([]string{
 		"# c", " #lead", "\\#h", "\\!b", "tr\\   \r", "pl   \r",
 		"a?c", "f[0-9]", "g[!0-9]", "h[]a]", "k[-a]", "m[a-]", "foo(1)+$b", "bad[c", "end\\",
+		"report[[:digit:]]", "non[[:digit:]_]", "inv[![:digit:]]", "cls[[:alpha:]][[:xdigit:]]",
+		"mix[[:digit:]-z]", "p[[:punct:]]", "badcls[[:unknown:]]", "lit[:digit:]",
 	}, []tc{
 		{"# c", false, false}, {" #lead", false, true}, {"#h", false, true}, {"!b", false, true},
 		{"tr ", false, true}, {"tr", false, false}, {"pl", false, true}, {"abc", false, true},
 		{"ac", false, false}, {"f5", false, true}, {"fx", false, false}, {"gx", false, true},
 		{"g5", false, false}, {"h]", false, true}, {"ha", false, true}, {"k-", false, true},
 		{"m-", false, true}, {"foo(1)+$b", false, true}, {"bad[c", false, false}, {"end\\", false, false},
+		{"report1", false, true}, {"reporta", false, false}, {"report12", false, false},
+		{"non_", false, true}, {"non7", false, true}, {"inv1", false, false}, {"inva", false, true},
+		{"clsaF", false, true}, {"cls1F", false, false}, {"mix5", false, true}, {"mix-", false, true},
+		{"mixz", false, true}, {"mixb", false, false}, {"p-", false, true}, {"p]", false, true},
+		{"pa", false, false}, {"badcls:", false, false}, {"litd", false, true}, {"lit1", false, false},
 	})
 
 	root := t.TempDir()
