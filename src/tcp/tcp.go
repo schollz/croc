@@ -533,7 +533,7 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 		if earlyDeadline.After(deadline) {
 			earlyDeadline = deadline
 		}
-		earlyRoom, err = c.ReceiveWithDeadlineLimit(earlyDeadline, maxHandshakeRoomSize)
+		earlyRoom, err = c.ReceiveWithHeaderTimeoutLimit(earlyDeadline, deadline, maxHandshakeRoomSize)
 		if err != nil {
 			if netErr, ok := err.(net.Error); !ok || !netErr.Timeout() {
 				return handshakeResult{}, err
