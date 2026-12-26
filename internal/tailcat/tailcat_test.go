@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -480,7 +482,22 @@ func TestClientPingRetriesUntilPeerReady(t *testing.T) {
 		t.Fatal("no region 1 in derpmap")
 	}
 
-	srv := &Server{Logf: mkLogger(t, "server"), Region: reg}
+	baseSrvLog := mkLogger(t, "server")
+	rejected := make(chan struct{})
+	var rejectOnce sync.Once
+	var clientKey atomic.Pointer[key.NodePublic]
+	srv := &Server{
+		Logf: func(format string, args ...any) {
+			if strings.HasPrefix(format, "ignoring meow from ") {
+				msg := fmt.Sprintf(format, args...)
+				if k := clientKey.Load(); k != nil && strings.Contains(msg, "ignoring meow from "+k.String()+": not in allowedClients") {
+					rejectOnce.Do(func() { close(rejected) })
+				}
+			}
+			baseSrvLog(format, args...)
+		},
+		Region: reg,
+	}
 	t.Cleanup(func() { srv.Close() })
 	srv.AddAllowedClient(key.NewNode().Public())
 	if err := srv.Start(); err != nil {
@@ -489,15 +506,27 @@ func TestClientPingRetriesUntilPeerReady(t *testing.T) {
 
 	cli := &Client{Server: srv.ConnBlob(), Logf: mkLogger(t, "client")}
 	t.Cleanup(func() { cli.Close() })
+	ck := cli.PublicKey()
+	clientKey.Store(&ck)
 	WaitForDERPForTest(t, srv, cli)
-
-	time.AfterFunc(150*time.Millisecond, func() {
-		srv.AddAllowedClient(cli.PublicKey())
-	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := cli.Ping(ctx); err != nil {
+	pingDone := make(chan error, 1)
+	go func() {
+		_, err := cli.Ping(ctx)
+		pingDone <- err
+	}()
+
+	select {
+	case <-rejected:
+	case err := <-pingDone:
+		t.Fatalf("Ping finished before server rejected the first meow: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for server to reject first meow: %v", ctx.Err())
+	}
+	srv.AddAllowedClient(ck)
+	if err := <-pingDone; err != nil {
 		t.Fatalf("Ping did not recover after retry: %v", err)
 	}
 }
