@@ -377,6 +377,7 @@ type FileInfo struct {
 	// can inherit a destination from a previous attempt.
 	offeredName     string
 	written         bool
+	printed         bool
 	completedBefore bool
 }
 
@@ -2575,8 +2576,11 @@ controlLoop:
 		if rootErr != nil {
 			return rootErr
 		}
-		if err = root.Remove(pathToFile); err != nil {
-			log.Warnf("error removing %s: %v", pathToFile, err)
+		if removeErr := root.Remove(pathToFile); removeErr != nil && !os.IsNotExist(removeErr) {
+			log.Warnf("error removing %s: %v", pathToFile, removeErr)
+			if err == nil {
+				err = removeErr
+			}
 		}
 		fmt.Fprint(os.Stderr, "\n")
 	}
@@ -2765,10 +2769,12 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 			c.longestFilename = len(fi.Name)
 		}
 		if strings.HasPrefix(fi.Name, "croc-stdin-") && c.Options.SendingText {
-			c.FilesToTransfer[i].Name, err = utils.RandomFileName()
+			var name string
+			name, err = utils.RandomFileName()
 			if err != nil {
 				return
 			}
+			c.FilesToTransfer[i].renameDestination(name)
 		}
 	}
 	// check the totalSize does not exceed disk space
@@ -3966,7 +3972,8 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 			} else {
 				log.Debugf("Successful closing %s", receiveFile.Name())
 			}
-			if c.Options.Stdout || c.Options.SendingText {
+			// An archive printed before a reconnect is only received again to extract it.
+			if (c.Options.Stdout || c.Options.SendingText) && !c.FilesToTransfer[c.FilesToTransferCurrentNum].completedBefore {
 				pathToFile := path.Join(
 					c.FilesToTransfer[c.FilesToTransferCurrentNum].FolderRemote,
 					c.FilesToTransfer[c.FilesToTransferCurrentNum].Name,
@@ -3991,7 +3998,12 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 					attempt.report(closeErr)
 					return
 				}
-				fmt.Print(string(b))
+				// Do not acknowledge a file that did not reach stdout.
+				if _, err = fmt.Print(string(b)); err != nil {
+					attempt.report(fmt.Errorf("write to stdout: %w", err))
+					return
+				}
+				c.FilesToTransfer[c.FilesToTransferCurrentNum].printed = true
 			}
 			log.Debug("sending close-sender")
 			err = message.Send(c.connection(0), c.Key, message.Message{

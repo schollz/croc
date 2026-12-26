@@ -25,6 +25,12 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 	if c.progressiveHashActive() && !file.Prepared {
 		return receiveDecision{pending: true}, nil
 	}
+	// The staging file of --stdout is gone after a disconnect. Do not request it
+	// again, except for an archive, which still has to be extracted.
+	if c.Options.Stdout && file.completedBefore && !file.TempFile {
+		c.FilesHasFinished[index] = struct{}{}
+		return receiveDecision{}, nil
+	}
 	root, err := c.receiveFilesystem()
 	if err != nil {
 		return receiveDecision{}, err
