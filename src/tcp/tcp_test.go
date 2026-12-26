@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/crypt"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/pake/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1056,4 +1058,84 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, got)
+}
+
+func TestBadPasswordSurvivesPipelinedRoomFrame(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		_ = RunWithListener(listener, "server-secret", WithBanner("12345"), WithLogLevel("error"))
+	}()
+
+	conn, err := comm.NewConnection(listener.Addr().String(), 5*time.Second)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	A, err := pake.InitCurve(weakKey, 0, "siec")
+	require.NoError(t, err)
+	require.NoError(t, conn.Send(A.Bytes()))
+	Bbytes, err := conn.Receive()
+	require.NoError(t, err)
+	require.NoError(t, A.Update(Bbytes))
+	strongKey, err := A.SessionKey()
+	require.NoError(t, err)
+	cryptKey, salt, err := crypt.New(strongKey, nil)
+	require.NoError(t, err)
+	require.NoError(t, conn.Send(salt))
+
+	badPassEnc, err := crypt.Encrypt([]byte("pass123"), cryptKey)
+	require.NoError(t, err)
+	roomEnc, err := crypt.Encrypt([]byte("my-room"), cryptKey)
+	require.NoError(t, err)
+	require.NoError(t, conn.Send(badPassEnc))
+	require.NoError(t, conn.Send(roomEnc))
+
+	respEnc, err := conn.Receive()
+	require.NoError(t, err)
+	resp, err := crypt.Decrypt(respEnc, cryptKey)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bad password"), resp)
+}
+
+func TestBadPasswordDrainRespectsHandshakeDeadline(t *testing.T) {
+	srvConn, cliConn := net.Pipe()
+	defer srvConn.Close()
+	defer cliConn.Close()
+
+	// Complete the server handshake against a client that never closes or sends room bytes.
+	c := comm.New(srvConn)
+	s := &server{password: "server-secret"}
+	deadline := time.Now().Add(60 * time.Millisecond)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.clientHandshake(c, deadline, deadline)
+		done <- err
+	}()
+
+	cli := comm.New(cliConn)
+	A, err := pake.InitCurve(weakKey, 0, "siec")
+	require.NoError(t, err)
+	require.NoError(t, cli.Send(A.Bytes()))
+	Bbytes, err := cli.Receive()
+	require.NoError(t, err)
+	require.NoError(t, A.Update(Bbytes))
+	strongKey, err := A.SessionKey()
+	require.NoError(t, err)
+	cryptKey, salt, err := crypt.New(strongKey, nil)
+	require.NoError(t, err)
+	require.NoError(t, cli.Send(salt))
+	badPassEnc, err := crypt.Encrypt([]byte("pass123"), cryptKey)
+	require.NoError(t, err)
+	require.NoError(t, cli.Send(badPassEnc))
+
+	respEnc, err := cli.Receive()
+	require.NoError(t, err)
+	resp, err := crypt.Decrypt(respEnc, cryptKey)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("bad password"), resp)
+
+	err = <-done
+	require.ErrorContains(t, err, "bad password")
+	assert.Less(t, time.Since(deadline), 120*time.Millisecond)
 }

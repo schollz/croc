@@ -520,6 +520,19 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 		if sendErr := send(enc); sendErr != nil {
 			return handshakeResult{}, fmt.Errorf("send error: %w", sendErr)
 		}
+		// Half-close write and drain any already-pipelined room frame so TCP sends FIN
+		// after "bad password" instead of resetting the socket with unread recv data.
+		if cw, ok := c.Connection().(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		drainDeadline := time.Now().Add(200 * time.Millisecond)
+		if drainDeadline.After(deadline) {
+			drainDeadline = deadline
+		}
+		if time.Until(drainDeadline) > 0 {
+			_ = c.Connection().SetReadDeadline(drainDeadline)
+			_, _ = io.CopyN(io.Discard, c.Connection(), maxHandshakeRoomSize+32)
+		}
 		return handshakeResult{}, passwordErr
 	}
 
