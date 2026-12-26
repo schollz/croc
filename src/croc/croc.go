@@ -1577,6 +1577,19 @@ type senderRouteResult struct {
 	ready bool
 }
 
+func (c *Client) runReadySenderRoute() senderRouteResult {
+	c.markSenderRouteReady()
+	return senderRouteResult{
+		err: c.transferWithReconnect(func(attempt int) error {
+			if attempt == 0 {
+				return nil
+			}
+			return c.senderReconnectRelayAttempt(attempt)
+		}),
+		ready: true,
+	}
+}
+
 func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 	timer := time.NewTimer(500 * time.Millisecond)
 	select {
@@ -1638,16 +1651,7 @@ func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 		log.Debug("no multiplexing")
 		c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
 	}
-	c.markSenderRouteReady()
-	errchan <- senderRouteResult{
-		err: c.transferWithReconnect(func(attempt int) error {
-			if attempt == 0 {
-				return nil
-			}
-			return c.senderReconnectRelayAttempt(attempt)
-		}),
-		ready: true,
-	}
+	errchan <- c.runReadySenderRoute()
 }
 
 func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
@@ -2072,16 +2076,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 				c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
 			}
 			log.Debug("exchanged header message")
-			c.markSenderRouteReady()
-			errchan <- senderRouteResult{
-				err: c.transferWithReconnect(func(attempt int) error {
-					if attempt == 0 {
-						return nil
-					}
-					return c.senderReconnectRelayAttempt(attempt)
-				}),
-				ready: true,
-			}
+			errchan <- c.runReadySenderRoute()
 		}()
 	} else {
 		c.markExternalIPReady()
