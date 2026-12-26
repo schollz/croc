@@ -1158,7 +1158,8 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 
 func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
 	applyRememberedCommonOptions(c, options, &remembered)
-	if options.SharedSecret == "" {
+	// CROC_SECRET is filled in by receive and takes precedence over a saved code.
+	if options.SharedSecret == "" && os.Getenv("CROC_SECRET") == "" {
 		options.SharedSecret = remembered.SharedSecret
 	}
 }
@@ -1245,6 +1246,8 @@ Run croc with no argument and paste the link at the prompt, or use:
 
 	// load options here
 	setDebugLevel(c)
+	// A remembered code is not in the process list, unlike one given here.
+	codeFromArgs := crocOptions.SharedSecret != ""
 
 	doRemember := c.Bool("remember")
 	configFile, err := getReceiveConfigFile(doRemember)
@@ -1271,7 +1274,7 @@ Run croc with no argument and paste the link at the prompt, or use:
 	}
 	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if runtime.GOOS != "windows" && crocOptions.SharedSecret != "" && receiveLink == nil && !classicInsecureMode {
+	} else if runtime.GOOS != "windows" && codeFromArgs && receiveLink == nil && !classicInsecureMode {
 		commandLineSecret := crocOptions.SharedSecret
 		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
 		if crocOptions.SharedSecret == "" {
