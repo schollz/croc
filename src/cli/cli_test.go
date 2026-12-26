@@ -1861,12 +1861,34 @@ func TestReceiveUsesRememberedSecret(t *testing.T) {
 	t.Setenv("CROC_CONFIG_DIR", configDir)
 	t.Setenv("CROC_SECRET", "")
 	t.Setenv("CROC_STORE_TOKEN", "")
-	saved, err := json.Marshal(croc.Options{SharedSecret: "saved-code", RelayAddress: "non-default: 127.0.0.1:1"})
+	relay, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer relay.Close()
+	dialed := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := relay.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+			select {
+			case dialed <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	saved, err := json.Marshal(croc.Options{SharedSecret: "saved-code", RelayAddress: "non-default: " + relay.Addr().String()})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "receive.json"), saved, 0o600))
 
-	// Nothing listens on the relay, so getting as far as dialing it is an error.
+	// The relay hangs up at once, so the receive fails after dialing it.
 	t.Chdir(t.TempDir())
 	err = newApp().Run([]string{"croc", "--ignore-stdin", "--no-update-check"})
 	require.Error(t, err)
+	select {
+	case <-dialed:
+	case <-time.After(time.Second):
+		t.Fatalf("relay was not dialed: %v", err)
+	}
 }
