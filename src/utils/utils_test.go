@@ -1875,3 +1875,7 @@ func TestChunkRangesToChunksIgnoresTrailingStart(t *testing.T) {
 	assert.Equal(t, []int64{0, 10}, ChunkRangesToChunks([]int64{10, 0, 2, 30}))
 	assert.Empty(t, ChunkRangesToChunks([]int64{10, 30}))
 }
+
+func TestExistsReturnsFalseForReceiveURL(t *testing.T) {
+	assert.False(t, Exists("http://localhost:12345/?code=carroll-fitted-jam"))
+}
