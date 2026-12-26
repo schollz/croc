@@ -1170,6 +1170,10 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 			paths = append(paths, fname)
 		}
 	}
+	if len(fnames) > 0 && len(paths) == 0 {
+		err = fmt.Errorf("no files match %s", strings.Join(fnames, " "))
+		return
+	}
 	ignoredPaths := make(map[string]bool)
 	if ignoreGit {
 		if err = ctx.Err(); err != nil {
