@@ -1572,13 +1572,18 @@ func (c *Client) broadcastOnLocalNetwork(useipv6 bool) {
 	}
 }
 
-func (c *Client) transferOverLocalRelay(errchan chan<- error) {
+type senderRouteResult struct {
+	err   error
+	ready bool
+}
+
+func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 	timer := time.NewTimer(500 * time.Millisecond)
 	select {
 	case <-timer.C:
 	case <-c.stop.ctx.Done():
 		timer.Stop()
-		errchan <- c.stop.ctx.Err()
+		errchan <- senderRouteResult{err: c.stop.ctx.Err()}
 		return
 	}
 	log.Debug("establishing connection")
@@ -1594,7 +1599,7 @@ func (c *Client) transferOverLocalRelay(errchan chan<- error) {
 		err = fmt.Errorf("could not connect to 127.0.0.1:%s: %w", c.localRelayPort, err)
 		log.Debug(err)
 		if c.Options.OnlyLocal || c.stop.ctx.Err() != nil {
-			errchan <- err
+			errchan <- senderRouteResult{err: err}
 		}
 		// Otherwise this is not fatal because the external relay is still racing.
 		return
@@ -1605,15 +1610,15 @@ func (c *Client) transferOverLocalRelay(errchan chan<- error) {
 	log.Debugf("local connection established: %+v", conn)
 	for {
 		if err := c.ctxErr(); err != nil {
-			errchan <- err
+			errchan <- senderRouteResult{err: err}
 			return
 		}
 		data, receiveErr := conn.Receive()
 		if receiveErr != nil {
 			if ctxErr := c.stop.ctx.Err(); ctxErr != nil {
-				errchan <- ctxErr
+				errchan <- senderRouteResult{err: ctxErr}
 			} else if c.Options.OnlyLocal {
-				errchan <- receiveErr
+				errchan <- senderRouteResult{err: receiveErr}
 			}
 			return
 		}
@@ -1634,12 +1639,15 @@ func (c *Client) transferOverLocalRelay(errchan chan<- error) {
 		c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
 	}
 	c.markSenderRouteReady()
-	errchan <- c.transferWithReconnect(func(attempt int) error {
-		if attempt == 0 {
-			return nil
-		}
-		return c.senderReconnectRelayAttempt(attempt)
-	})
+	errchan <- senderRouteResult{
+		err: c.transferWithReconnect(func(attempt int) error {
+			if attempt == 0 {
+				return nil
+			}
+			return c.senderReconnectRelayAttempt(attempt)
+		}),
+		ready: true,
+	}
 }
 
 func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
@@ -1805,7 +1813,11 @@ func isFatalSenderRouteError(err error) bool {
 		strings.Contains(errString, "message authentication failed")
 }
 
-func (c *Client) waitForAlternateSenderRoute(errchan <-chan error, originalErr error) error {
+func (c *Client) waitForAlternateSenderRoute(errchan <-chan senderRouteResult, original senderRouteResult) error {
+	if original.ready {
+		return original.err
+	}
+	log.Debugf("waiting for alternate sender route after: %v", c.redactError(original.err))
 	wait := c.senderRouteWaitOverride
 	if wait <= 0 {
 		wait = defaultAlternateSenderRouteTimeout
@@ -1816,16 +1828,16 @@ func (c *Client) waitForAlternateSenderRoute(errchan <-chan error, originalErr e
 	select {
 	case <-c.senderRouteReady:
 		select {
-		case err := <-errchan:
-			return err
+		case res := <-errchan:
+			return res.err
 		case <-c.stop.ctx.Done():
 			return c.stop.ctx.Err()
 		}
-	case err := <-errchan:
-		return err
+	case res := <-errchan:
+		return res.err
 	case <-timeout.C:
 		log.Debug("timed out waiting for alternate sender route")
-		return originalErr
+		return original.err
 	case <-c.stop.ctx.Done():
 		return c.stop.ctx.Err()
 	}
@@ -2013,11 +2025,11 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	// c.spinner.Start()
 	// create channel for quitting
 	// connect to the relay for messaging
-	errchan := make(chan error, 1)
+	errchan := make(chan senderRouteResult, 1)
 
 	if !c.Options.DisableLocal {
 		// add two things to the error channel
-		errchan = make(chan error, 2)
+		errchan = make(chan senderRouteResult, 2)
 		if err := c.setupLocalRelay(); err != nil {
 			return fmt.Errorf("start local relay: %w", err)
 		}
@@ -2035,7 +2047,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			if routeErr != nil {
 				routeErr = fmt.Errorf("%w: could not connect to %s: %v", ErrRelayConnection, c.Options.RelayAddress, routeErr)
 				log.Debug(routeErr)
-				errchan <- routeErr
+				errchan <- senderRouteResult{err: routeErr}
 				return
 			}
 			log.Debugf("banner: %s", route.banner)
@@ -2048,7 +2060,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			c.ExternalIP = route.externalIP
 			c.markExternalIPReady()
 			if routeErr = c.senderWaitForHandshake(route.connection); routeErr != nil {
-				errchan <- routeErr
+				errchan <- senderRouteResult{err: routeErr}
 				return
 			}
 
@@ -2061,25 +2073,30 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			}
 			log.Debug("exchanged header message")
 			c.markSenderRouteReady()
-			errchan <- c.transferWithReconnect(func(attempt int) error {
-				if attempt == 0 {
-					return nil
-				}
-				return c.senderReconnectRelayAttempt(attempt)
-			})
+			errchan <- senderRouteResult{
+				err: c.transferWithReconnect(func(attempt int) error {
+					if attempt == 0 {
+						return nil
+					}
+					return c.senderReconnectRelayAttempt(attempt)
+				}),
+				ready: true,
+			}
 		}()
 	} else {
 		c.markExternalIPReady()
 	}
 
+	var res senderRouteResult
 	select {
 	case err = <-hashResult:
 		if err != nil {
 			return err
 		}
-		err = <-errchan
-	case err = <-errchan:
+		res = <-errchan
+	case res = <-errchan:
 	}
+	err = res.err
 	if err == nil {
 		return // no error
 	} else {
@@ -2092,8 +2109,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		if isFatalSenderRouteError(err) {
 			return err
 		}
-		log.Debugf("waiting for alternate sender route after: %v", c.redactError(err))
-		err = c.waitForAlternateSenderRoute(errchan, err)
+		err = c.waitForAlternateSenderRoute(errchan, res)
 	}
 	return err
 }
