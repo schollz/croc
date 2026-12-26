@@ -26,6 +26,11 @@ var HttpProxy = ""
 var MAGIC_BYTES = []byte("croc")
 
 const maxReadMessageSize = 64 * 1024 * 1024
+const defaultTimeout = 3 * time.Hour
+
+// ErrFirstByteTimeout indicates that the optional first-byte wait expired
+// without consuming any part of a frame. The stream is safe to read again.
+var ErrFirstByteTimeout = errors.New("timed out waiting for first frame byte")
 
 // ErrMessageTooLarge indicates that a framed message exceeds the allocation
 // limit accepted by croc peers.
@@ -166,20 +171,13 @@ func dialProxyContext(ctx context.Context, dialer proxy.Dialer, network, address
 	}
 }
 
-// New returns a new comm
+// New sets an initial deadline for both directions. Reads only update the
+// read deadline. Long-lived connections clear the write deadline after setup.
 func New(c net.Conn) *Comm {
-	if err := c.SetReadDeadline(time.Now().Add(3 * time.Hour)); err != nil {
-		log.Warnf("error setting read deadline: %v", err)
+	if err := c.SetDeadline(time.Now().Add(defaultTimeout)); err != nil {
+		log.Warnf("error setting connection deadline: %v", err)
 	}
-	if err := c.SetDeadline(time.Now().Add(3 * time.Hour)); err != nil {
-		log.Warnf("error setting overall deadline: %v", err)
-	}
-	if err := c.SetWriteDeadline(time.Now().Add(3 * time.Hour)); err != nil {
-		log.Errorf("error setting write deadline: %v", err)
-	}
-	comm := new(Comm)
-	comm.connection = c
-	return comm
+	return &Comm{connection: c}
 }
 
 // Connection returns the net.Conn connection
@@ -232,34 +230,37 @@ func validateMessageSize(size, maxMessageSize int) error {
 }
 
 func (c *Comm) Read() (buf []byte, numBytes int, bs []byte, err error) {
-	return c.readWithDeadlineInto(nil, time.Now().Add(3*time.Hour), maxReadMessageSize)
+	buf, numBytes, err = c.readFrame(nil, time.Time{}, time.Now().Add(defaultTimeout), maxReadMessageSize)
+	return
 }
 
-func (c *Comm) readWithDeadline(readDeadline time.Time) (buf []byte, numBytes int, bs []byte, err error) {
-	return c.readWithDeadlineInto(nil, readDeadline, maxReadMessageSize)
-}
-
-func (c *Comm) readWithDeadlineInto(dst []byte, readDeadline time.Time, maxMessageSize int) (buf []byte, numBytes int, bs []byte, err error) {
+func (c *Comm) readFrame(dst []byte, firstByteDeadline, readDeadline time.Time, maxMessageSize int) (buf []byte, numBytes int, err error) {
 	if maxMessageSize < 0 || uint64(maxMessageSize) > uint64(^uint32(0)) {
-		return nil, 0, nil, fmt.Errorf("invalid maximum message size %d", maxMessageSize)
-	}
-	// Clear stale connection deadlines before applying the deadline for this
-	// read. The previous ordering cleared the read deadline immediately after
-	// setting it, leaving header reads unbounded.
-	if err = c.connection.SetDeadline(time.Time{}); err != nil {
-		err = fmt.Errorf("failed to clear deadline: %w", err)
-		return
-	}
-	if err = c.connection.SetReadDeadline(readDeadline); err != nil {
-		err = fmt.Errorf("error setting read deadline: %w", err)
-		return
+		return nil, 0, fmt.Errorf("invalid maximum message size %d", maxMessageSize)
 	}
 
 	var header [8]byte
-	_, err = io.ReadFull(c.connection, header[:])
-	if err != nil {
+	remaining := header[:]
+	// Only split the header read when the caller has a shorter first-byte window.
+	if !firstByteDeadline.IsZero() && (readDeadline.IsZero() || firstByteDeadline.Before(readDeadline)) {
+		if err := c.connection.SetReadDeadline(firstByteDeadline); err != nil {
+			return nil, 0, fmt.Errorf("error setting first byte deadline: %w", err)
+		}
+		if _, err := io.ReadFull(c.connection, header[:1]); err != nil {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				return nil, 0, fmt.Errorf("%w: %w", ErrFirstByteTimeout, err)
+			}
+			return nil, 0, err
+		}
+		remaining = header[1:]
+	}
+	if err := c.connection.SetReadDeadline(readDeadline); err != nil {
+		return nil, 0, fmt.Errorf("error setting read deadline: %w", err)
+	}
+	if _, err := io.ReadFull(c.connection, remaining); err != nil {
 		log.Debugf("initial read error: %v", err)
-		return
+		return nil, 0, err
 	}
 	if !bytes.Equal(header[:4], MAGIC_BYTES) {
 		err = fmt.Errorf("initial bytes are not magic: %x", header[:4])
@@ -297,6 +298,14 @@ func (c *Comm) readWithDeadlineInto(dst []byte, readDeadline time.Time, maxMessa
 	return
 }
 
+// ReceiveWithHeaderTimeoutLimit applies fullDeadline to the entire frame.
+// A shorter firstByteDeadline can return ErrFirstByteTimeout before the frame
+// starts. Any timeout after that first byte is a failed frame read.
+func (c *Comm) ReceiveWithHeaderTimeoutLimit(firstByteDeadline, fullDeadline time.Time, maxMessageSize int) (b []byte, err error) {
+	b, _, err = c.readFrame(nil, firstByteDeadline, fullDeadline, maxMessageSize)
+	return
+}
+
 // Send a message
 func (c *Comm) Send(message []byte) (err error) {
 	_, err = c.Write(message)
@@ -312,21 +321,20 @@ func (c *Comm) Receive() (b []byte, err error) {
 // ReceiveInto receives a framed message, reusing dst when it has enough
 // capacity. Callers must finish using the returned bytes before the next call.
 func (c *Comm) ReceiveInto(dst []byte) (b []byte, err error) {
-	b, _, _, err = c.readWithDeadlineInto(dst, time.Now().Add(3*time.Hour), maxReadMessageSize)
+	b, _, err = c.readFrame(dst, time.Time{}, time.Now().Add(defaultTimeout), maxReadMessageSize)
 	return
 }
 
 // ReceiveWithDeadline receives one framed message without allowing any part
 // of the read to extend beyond the supplied absolute deadline.
 func (c *Comm) ReceiveWithDeadline(deadline time.Time) (b []byte, err error) {
-	b, _, _, err = c.readWithDeadline(deadline)
-	return
+	return c.ReceiveWithDeadlineLimit(deadline, maxReadMessageSize)
 }
 
 // ReceiveWithDeadlineLimit receives one framed message without allowing any
 // part of the read to extend beyond deadline or allocating more than maxSize
 // bytes for the message body.
 func (c *Comm) ReceiveWithDeadlineLimit(deadline time.Time, maxSize int) (b []byte, err error) {
-	b, _, _, err = c.readWithDeadlineInto(nil, deadline, maxSize)
+	b, _, err = c.readFrame(nil, time.Time{}, deadline, maxSize)
 	return
 }

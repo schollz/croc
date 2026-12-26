@@ -1612,6 +1612,45 @@ func loadTestSendOptions(t *testing.T, remembered *croc.Options, args ...string)
 	return options, err
 }
 
+func TestRememberedRelayAddresses(t *testing.T) {
+	unsetEnv(t, "CROC_RELAY")
+	unsetEnv(t, "CROC_RELAY6")
+	ipv4 := croc.Options{RelayAddress: "non-default: relay.example:9009", RelayAddress6: "default"}
+	ipv6 := croc.Options{RelayAddress: "default", RelayAddress6: "non-default: [2001:db8::1]:9009"}
+	for _, test := range []struct {
+		name                  string
+		saved                 croc.Options
+		args                  []string
+		wantRelay, wantRelay6 string
+	}{
+		{"defaults", croc.Options{RelayAddress: "default", RelayAddress6: "default"}, nil, models.DEFAULT_RELAY, models.DEFAULT_RELAY6},
+		{"remembered relay", ipv4, nil, "relay.example:9009", ""},
+		{"remembered relay6", ipv6, nil, "", "[2001:db8::1]:9009"},
+		{"explicit default relay over remembered relay6", ipv6, []string{"--relay=" + models.DEFAULT_RELAY}, models.DEFAULT_RELAY, models.DEFAULT_RELAY6},
+		{"explicit default relay6 over remembered relay", ipv4, []string{"--relay6=" + models.DEFAULT_RELAY6}, models.DEFAULT_RELAY, models.DEFAULT_RELAY6},
+		{"explicit relay over remembered relay6", ipv6, []string{"--relay=other.example:9009"}, "other.example:9009", ""},
+		{"explicit relay6 over remembered relay", ipv4, []string{"--relay6=[2001:db8::2]:9009"}, "", "[2001:db8::2]:9009"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options, err := loadTestSendOptions(t, &test.saved, append(test.args, "send")...)
+			require.NoError(t, err)
+			require.Equal(t, test.wantRelay, options.RelayAddress)
+			require.Equal(t, test.wantRelay6, options.RelayAddress6)
+
+			app := newApp()
+			app.Action = func(ctx *cli.Context) error {
+				options = croc.Options{RelayAddress: ctx.String("relay"), RelayAddress6: ctx.String("relay6")}
+				keepCustomRelayOnly(&options)
+				applyRememberedReceiveOptions(ctx, &options, test.saved)
+				return nil
+			}
+			require.NoError(t, app.Run(append([]string{"croc"}, test.args...)))
+			require.Equal(t, test.wantRelay, options.RelayAddress)
+			require.Equal(t, test.wantRelay6, options.RelayAddress6)
+		})
+	}
+}
+
 func TestRememberedSendPorts(t *testing.T) {
 	saved := &croc.Options{RelayPorts: []string{"19100", "19101"}}
 	defaults := []string{"9009", "9010", "9011", "9012", "9013"}

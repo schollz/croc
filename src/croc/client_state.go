@@ -3,6 +3,7 @@ package croc
 import (
 	"context"
 	"net"
+	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/progressbar/v3"
@@ -145,6 +146,7 @@ func (c *Client) replaceDataConnections(raw []net.Conn) {
 	}
 	for i, connection := range raw {
 		c.conn[i+1] = comm.New(connection)
+		_ = connection.SetWriteDeadline(time.Time{})
 	}
 }
 

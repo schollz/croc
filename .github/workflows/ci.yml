@@ -87,6 +87,9 @@ jobs:
       matrix:
         os: [macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -101,14 +104,21 @@ jobs:
       - name: Test portable path, redaction, and PAKE primitives
         run: go test ./src/receivefs ./src/redact ./src/pakekey
 
+      - name: Test receive links and remembered relay selection
+        run: |
+          go test ./src/utils -run '^TestExistsReturnsFalseForReceiveURL$'
+          go test ./src/cli -run '^Test(ReceiveLinkProxy|ReceiveBrowserLinkInputs|RememberedRelayAddresses)$'
+
       - name: Test archive and marked-file regressions
-        run: go test ./src/utils -run 'Test(ZipDirectorySymlink|UnzipDirectory|RemoveMarkedFiles|ValidFileName)'
+        run: |
+          go test ./src/croc -run '^TestOverwrite(ReplacesArchiveMembersWithoutPrompt|RefusesSymlinkAtArchiveMember)$'
+          go test ./src/utils -run 'Test(ZipDirectorySymlink|UnzipDirectory|RemoveMarkedFiles|ValidFileName)'
 
       - name: Test stored receive regressions
         run: go test ./src/storecrypto ./src/storeclient -run 'Test(ValidateManifest|Stored|Receive)'
 
       - name: Test relay admission regressions
-        run: go test ./src/tcp -run 'Test(AdmissionLimiter|RoomDenials|RelayAdmissionLimits|CanonicalSource|WithAdmissionLimits|ConnectToTCPServerControlContext|PendingHandshake|FirstMessage|HandshakeOptions|EstablishedTransfer|ServerCancellation)'
+        run: go test ./src/tcp -run 'Test(AdmissionLimiter|RoomDenials|RelayAdmissionLimits|CanonicalSource|WithAdmissionLimits|ConnectToTCPServerControlContext|PendingHandshake|FirstMessage|HandshakeOptions|HandshakeClearsInitialWriteDeadline|BadPassword|EstablishedTransfer|ServerCancellation)'
 
       - name: Test reserved relay listener lifecycle
         run: |
@@ -118,7 +128,7 @@ jobs:
       - name: Test SSH sharing protocol and lifecycle regressions
         run: |
           go test ./src/sshshare
-          go test ./src/comm -run 'Test(ReceiveWithDeadlineLimit|NewConnectionContext)'
+          go test ./src/comm -run 'Test(ReceiveWithDeadlineLimit|ReceiveWithHeaderTimeoutLimit|ReadWithDeadlineDoesNotClearWriteDeadline|NewConnectionContext)'
           go test ./src/message -run 'TestDecodeWithLimit'
 
       - name: Test malicious peer and historical protocol regressions
@@ -153,7 +163,7 @@ jobs:
         run: go test -race ./src/utils -run 'Test(UnzipDirectory|RemoveMarkedFiles)'
 
       - name: Race-test relay admission
-        run: go test -race ./src/tcp -run 'Test(AdmissionLimiter|RoomDenials|RelayAdmissionLimits|CanonicalSource|WithAdmissionLimits|ConnectToTCPServerControlContext|PendingHandshake|FirstMessage|HandshakeOptions|EstablishedTransfer|ServerCancellation)'
+        run: go test -race ./src/tcp -run 'Test(AdmissionLimiter|RoomDenials|RelayAdmissionLimits|CanonicalSource|WithAdmissionLimits|ConnectToTCPServerControlContext|PendingHandshake|FirstMessage|HandshakeOptions|HandshakeClearsInitialWriteDeadline|BadPassword|EstablishedTransfer|ServerCancellation)'
 
       - name: Race-test reserved relay listener lifecycle
         run: |
@@ -163,7 +173,7 @@ jobs:
       - name: Race-test SSH sharing protocol and lifecycle
         run: |
           go test -race ./src/sshshare
-          go test -race ./src/comm -run 'Test(ReceiveWithDeadlineLimit|NewConnectionContext)'
+          go test -race ./src/comm -run 'Test(ReceiveWithDeadlineLimit|ReceiveWithHeaderTimeoutLimit|ReadWithDeadlineDoesNotClearWriteDeadline|NewConnectionContext)'
           go test -race ./src/message -run 'Test(DecodeWithLimit|Bundle)'
 
       - name: Race-test Croc and Tailcat transport lifecycle

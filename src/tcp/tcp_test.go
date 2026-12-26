@@ -365,6 +365,33 @@ func TestPendingHandshakeDeadlineClosesIdleAndPartialConnections(t *testing.T) {
 	}
 }
 
+type recordingWriteDeadlineConn struct {
+	net.Conn
+	lastWriteDeadline time.Time
+	writeDeadlineSet  bool
+}
+
+func (c *recordingWriteDeadlineConn) SetWriteDeadline(t time.Time) error {
+	c.lastWriteDeadline = t
+	c.writeDeadlineSet = true
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func TestHandshakeClearsInitialWriteDeadline(t *testing.T) {
+	_, address, stop := startConfiguredTestServer(t)
+	defer stop()
+	rawConn, err := net.DialTimeout("tcp", address, 5*time.Second)
+	require.NoError(t, err)
+	tracked := &recordingWriteDeadlineConn{Conn: rawConn}
+	c := comm.New(tracked)
+	defer c.Close()
+
+	_, _, _, err = HandshakeTCPServerCapability(c, "pass123", "room-deadline-clear")
+	require.NoError(t, err)
+	assert.True(t, tracked.writeDeadlineSet)
+	assert.True(t, tracked.lastWriteDeadline.IsZero(), "expected write deadline cleared after handshake, got %v", tracked.lastWriteDeadline)
+}
+
 func TestEstablishedTransferOutlivesHandshakeDeadline(t *testing.T) {
 	_, address, stopServer := startConfiguredTestServer(t,
 		WithHandshakeTimeout(500*time.Millisecond),

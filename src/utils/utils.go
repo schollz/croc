@@ -90,7 +90,7 @@ func GetConfigDir(requireValidPath bool) (homedir string, err error) {
 // Exists reports whether the named file or directory exists.
 func Exists(name string) bool {
 	if _, err := os.Stat(name); err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || isInvalidPathError(err) {
 			return false
 		}
 	}

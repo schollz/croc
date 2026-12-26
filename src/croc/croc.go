@@ -1160,26 +1160,28 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	// fnames: the relative/absolute paths of files/folders that will be transferred
-	totalNumberFolders = 0
 	var paths []string
 	for _, fname := range fnames {
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		// Support wildcard
-		if strings.Contains(fname, "*") {
-			matches, errGlob := filepath.Glob(fname)
-			if errGlob != nil {
-				err = errGlob
-				return
-			}
-			paths = append(paths, matches...)
-			continue
-		} else {
+		if !strings.Contains(fname, "*") {
 			paths = append(paths, fname)
+			continue
 		}
+		matches, globErr := filepath.Glob(fname)
+		if globErr != nil {
+			err = globErr
+			return
+		}
+		paths = append(paths, matches...)
 	}
+	// An unmatched wildcard is fine if another argument supplied a path.
+	if len(fnames) > 0 && len(paths) == 0 {
+		err = fmt.Errorf("no files match %s", strings.Join(fnames, " "))
+		return
+	}
+
 	ignoredPaths := make(map[string]bool)
 	if ignoreGit {
 		if err = ctx.Err(); err != nil {
@@ -2613,7 +2615,9 @@ func (c *Client) extractReceivedArchives() error {
 		ctx = c.stop.ctx
 	}
 	ctx = c.symlinkWarningContext(ctx)
-	if c.Options.Prompt != nil || c.Options.OnEvent != nil {
+	if c.Options.Overwrite {
+		ctx = utils.WithOverwritePrompt(ctx, func(context.Context, string) (bool, error) { return true, nil })
+	} else if c.Options.Prompt != nil || c.Options.OnEvent != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
 			choice = strings.ToLower(choice)

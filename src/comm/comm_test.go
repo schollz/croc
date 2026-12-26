@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	log "github.com/schollz/croc/v11/src/logger"
@@ -188,6 +189,27 @@ func TestReceiveAllowsLargeMessage(t *testing.T) {
 	assert.GreaterOrEqual(t, messageBodyReadTimeout, time.Minute)
 }
 
+func TestReadWithDeadlineDoesNotClearWriteDeadline(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	c := New(clientConn)
+	assert.NoError(t, clientConn.SetWriteDeadline(time.Now().Add(-time.Second)))
+
+	go func() {
+		_, _ = New(serverConn).Write([]byte("ping"))
+	}()
+	msg, err := c.ReceiveWithDeadline(time.Now().Add(time.Second))
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("ping"), msg)
+
+	// If the read cleared the deadline, the write will succeed instead of hanging.
+	go io.Copy(io.Discard, serverConn)
+	_, err = clientConn.Write([]byte("blocked"))
+	assertTimeoutError(t, err)
+}
+
 func TestReceiveWithDeadlineTimesOutWhileReadingHeader(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()
@@ -319,5 +341,50 @@ func benchmarkFrameWriter(b *testing.B, payloadSize int, write func(net.Conn) er
 	listener.Close()
 	if err = <-done; err != nil {
 		b.Fatal(err)
+	}
+}
+
+func TestReceiveWithHeaderTimeoutLimitPreservesUnreadStreamOnTimeout(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	c := New(clientConn)
+	_, err := c.ReceiveWithHeaderTimeoutLimit(time.Now().Add(-time.Second), time.Now().Add(time.Second), maxReadMessageSize)
+	assert.ErrorIs(t, err, ErrFirstByteTimeout)
+
+	go func() {
+		_, _ = New(serverConn).Write([]byte("after-timeout"))
+	}()
+	got, err := c.ReceiveWithDeadline(time.Now().Add(time.Second))
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("after-timeout"), got)
+}
+
+func TestReceiveWithHeaderTimeoutLimitFrameDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		prefix    []byte
+		firstWait time.Duration
+	}{
+		{"shorter full deadline", nil, 2 * time.Second},
+		{"partial header", MAGIC_BYTES[:2], time.Millisecond},
+		{"missing body", binary.LittleEndian.AppendUint32([]byte("croc"), 1), time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				defer local.Close()
+				defer peer.Close()
+				if tc.prefix != nil {
+					go peer.Write(tc.prefix)
+				}
+				start := time.Now()
+				_, err := New(local).ReceiveWithHeaderTimeoutLimit(start.Add(tc.firstWait), start.Add(time.Second), maxReadMessageSize)
+				assertTimeoutError(t, err)
+				assert.NotErrorIs(t, err, ErrFirstByteTimeout)
+				assert.Equal(t, time.Second, time.Since(start))
+			})
+		})
 	}
 }
