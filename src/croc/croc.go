@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/denisbrodbeck/machineid"
-	ignore "github.com/sabhiram/go-gitignore"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/pake/v3"
 	"github.com/schollz/peerdiscovery"
@@ -1058,11 +1057,235 @@ func (c *Client) closeReceiveFilesystem() {
 	}
 }
 
-// helper function to walk each subfolder and parses against an ignore file.
-// returns a hashmap Key: Absolute filepath, Value: boolean (true=ignore)
-func gitWalk(ctx context.Context, dir string, gitObj *ignore.GitIgnore, files map[string]bool) error {
-	var ignoredDir bool
-	var current string
+type gitIgnorePattern struct {
+	negate, dirOnly bool
+	segs            []string
+}
+
+func parseGitIgnorePattern(line string) (gitIgnorePattern, bool) {
+	line = strings.TrimRight(line, "\r")
+	if line == "" || line[0] == '#' {
+		return gitIgnorePattern{}, false
+	}
+	// Strip unescaped trailing ASCII spaces per gitignore(5).
+	for len(line) > 0 && line[len(line)-1] == ' ' {
+		bs := 0
+		for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+			bs++
+		}
+		if bs%2 == 1 {
+			break
+		}
+		line = line[:len(line)-1]
+	}
+	var p gitIgnorePattern
+	line, p.negate = strings.CutPrefix(line, "!")
+	line, p.dirOnly = strings.CutSuffix(line, "/")
+	if line == "" {
+		return gitIgnorePattern{}, false
+	}
+	if !strings.Contains(line, "/") {
+		line = "**/" + line
+	} else if line = strings.TrimPrefix(line, "/"); line == "" {
+		return gitIgnorePattern{}, false
+	}
+	for seg := range strings.SplitSeq(line, "/") {
+		if seg == "**" && len(p.segs) > 0 && p.segs[len(p.segs)-1] == "**" {
+			continue
+		}
+		p.segs = append(p.segs, normalizeGitGlob(seg))
+	}
+	if len(p.segs) > 0 && p.segs[len(p.segs)-1] == "**" {
+		// Trailing /** matches entries strictly inside the prefix, not the prefix itself.
+		p.segs[len(p.segs)-1] = "*"
+		p.segs = append(p.segs, "**")
+	}
+	return p, true
+}
+
+// normalizeGitGlob translates gitignore character-class syntax ([!...], leading
+// ] or literal -) into path.Match syntax.
+func normalizeGitGlob(s string) string {
+	if !strings.ContainsRune(s, '[') {
+		return s
+	}
+	rs, b := []rune(s), strings.Builder{}
+	atom := func(i int, esc bool) int {
+		if rs[i] == '\\' && i+1 < len(rs) {
+			b.WriteByte('\\')
+			i++
+		} else if esc && (rs[i] == ']' || rs[i] == '-') {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(rs[i])
+		return i
+	}
+	for i := 0; i < len(rs); i++ {
+		if rs[i] != '[' {
+			i = atom(i, false)
+			continue
+		}
+		b.WriteByte('[')
+		if i++; i < len(rs) && (rs[i] == '!' || rs[i] == '^') {
+			b.WriteByte('^')
+			i++
+		}
+		for first := true; i < len(rs); i++ {
+			if !first && rs[i] == ']' {
+				b.WriteByte(']')
+				break
+			}
+			first = false
+			i = atom(i, true)
+			if i+2 < len(rs) && rs[i+1] == '-' && rs[i+2] != ']' {
+				b.WriteByte('-')
+				i = atom(i+2, true)
+			}
+		}
+	}
+	return b.String()
+}
+
+func matchSegments(pSegs, tSegs []string) bool {
+	pi, ti, starP, starT := 0, 0, -1, 0
+	for ti < len(tSegs) {
+		if pi < len(pSegs) && pSegs[pi] == "**" {
+			starP, starT = pi, ti
+			pi++
+			continue
+		}
+		if pi < len(pSegs) {
+			if ok, _ := path.Match(pSegs[pi], tSegs[ti]); ok {
+				pi++
+				ti++
+				continue
+			}
+		}
+		if starP < 0 {
+			return false
+		}
+		starT++
+		ti, pi = starT, starP+1
+	}
+	for pi < len(pSegs) && pSegs[pi] == "**" {
+		pi++
+	}
+	return pi == len(pSegs)
+}
+
+type gitIgnoreRule struct {
+	dir      string
+	patterns []gitIgnorePattern
+}
+
+func (r *gitIgnoreRule) apply(absPath string, isDir, ignored bool) bool {
+	relPath, err := filepath.Rel(r.dir, absPath)
+	if err != nil || relPath == "." || relPath == ".." || strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) {
+		return ignored
+	}
+	segs := strings.Split(filepath.ToSlash(relPath), "/")
+	for _, p := range r.patterns {
+		if (!p.dirOnly || isDir) && p.negate == ignored && matchSegments(p.segs, segs) {
+			ignored = !p.negate
+		}
+	}
+	return ignored
+}
+
+func gitRulesMatch(rules []*gitIgnoreRule, absPath string, isDir bool) bool {
+	ignored := false
+	for _, rule := range rules {
+		ignored = rule.apply(absPath, isDir, ignored)
+	}
+	return ignored
+}
+
+type gitIgnoreCache struct {
+	rules   map[string]*gitIgnoreRule
+	gitDirs map[string]bool
+}
+
+func (c *gitIgnoreCache) ruleFor(dir string) (*gitIgnoreRule, error) {
+	if rule, ok := c.rules[dir]; ok {
+		return rule, nil
+	}
+	ignorePath := filepath.Join(dir, ".gitignore")
+	var rule *gitIgnoreRule
+	if info, err := os.Stat(ignorePath); err == nil && !info.IsDir() {
+		data, err := os.ReadFile(ignorePath)
+		if err != nil {
+			return nil, err
+		}
+		var patterns []gitIgnorePattern
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if p, ok := parseGitIgnorePattern(line); ok {
+				patterns = append(patterns, p)
+			}
+		}
+		if len(patterns) > 0 {
+			rule = &gitIgnoreRule{dir: dir, patterns: patterns}
+		}
+	}
+	c.rules[dir] = rule
+	return rule, nil
+}
+
+func (c *gitIgnoreCache) hasGitMarker(dir string) bool {
+	if has, ok := c.gitDirs[dir]; ok {
+		return has
+	}
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	c.gitDirs[dir] = err == nil
+	return err == nil
+}
+
+// ancestorDirs returns directories strictly above abs (outermost first) up to
+// the nearest enclosing .git root, or bounded to cwd outside any git repo.
+func (c *gitIgnoreCache) ancestorDirs(abs, cwd string) []string {
+	var dirs []string
+	for cur := filepath.Dir(abs); cur != abs; cur = filepath.Dir(cur) {
+		dirs = append(dirs, cur)
+		if c.hasGitMarker(cur) {
+			slices.Reverse(dirs)
+			return dirs
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	idx := slices.Index(dirs, cwd)
+	if idx < 0 {
+		return nil
+	}
+	dirs = dirs[:idx+1]
+	slices.Reverse(dirs)
+	return dirs
+}
+
+func (c *gitIgnoreCache) ancestorRules(abs, cwd string) ([]*gitIgnoreRule, bool, error) {
+	var rules []*gitIgnoreRule
+	for _, dir := range c.ancestorDirs(abs, cwd) {
+		if len(rules) > 0 && gitRulesMatch(rules, dir, true) {
+			return nil, true, nil
+		}
+		rule, err := c.ruleFor(dir)
+		if err != nil {
+			return nil, false, err
+		}
+		if rule != nil {
+			rules = append(rules, rule)
+		}
+	}
+	return rules, false, nil
+}
+
+func gitWalk(ctx context.Context, dir string, active []*gitIgnoreRule, cache *gitIgnoreCache, files map[string]bool) error {
+	type frame struct {
+		dir   string
+		saved []*gitIgnoreRule
+	}
+	var frames []frame
+
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -1070,46 +1293,40 @@ func gitWalk(ctx context.Context, dir string, gitObj *ignore.GitIgnore, files ma
 		if err != nil {
 			return err
 		}
-		if isChild(current, path) && ignoredDir {
+		for len(frames) > 0 && !isChild(frames[len(frames)-1].dir, path) {
+			active = frames[len(frames)-1].saved
+			frames = frames[:len(frames)-1]
+		}
+		if path != dir && gitRulesMatch(active, path, info.IsDir()) {
 			files[path] = true
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if info.IsDir() && filepath.Base(path) == filepath.Base(dir) {
-			ignoredDir = false // Skip applying ignore rules for root directory
+		if !info.IsDir() {
 			return nil
 		}
-		// Match the path relative to the .gitignore rather than the base name,
-		// so patterns such as "/dist" and "docs/generated/" behave as in git.
-		relPath, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			relPath = info.Name()
+		reset := path != dir && cache.hasGitMarker(path)
+		rule, ruleErr := cache.ruleFor(path)
+		if ruleErr != nil {
+			return ruleErr
 		}
-		if gitObj.MatchesPath(gitIgnorePath(relPath, info.IsDir())) {
-			files[path] = true
-			ignoredDir = true
-			current = path
-			return nil
-		} else {
-			files[path] = false
-			ignoredDir = false
-			return nil
+		if reset || rule != nil {
+			frames = append(frames, frame{dir: path, saved: active})
+			if reset {
+				active = nil
+			}
+			if rule != nil {
+				active = append(active[:len(active):len(active)], rule)
+			}
 		}
+		return nil
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Errorf("filepath error")
 	}
 	return err
-}
-
-// gitIgnorePath returns path in the form .gitignore patterns match against:
-// forward slashes, plus a trailing slash for a directory so that directory
-// patterns such as "node_modules/" match it.
-func gitIgnorePath(path string, isDir bool) string {
-	path = filepath.ToSlash(path)
-	if isDir && !strings.HasSuffix(path, "/") {
-		path += "/"
-	}
-	return path
 }
 
 func isChild(parentPath, childPath string) bool {
@@ -1177,44 +1394,42 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		wd, wdErr := os.Stat(".gitignore")
-		if wdErr == nil {
-			gitIgnore, gitErr := ignore.CompileIgnoreFile(wd.Name())
-			if gitErr == nil {
-				for _, path := range paths {
-					abs, absErr := filepath.Abs(path)
-					if absErr != nil {
-						err = absErr
-						return
-					}
-					info, statErr := os.Stat(path)
-					if gitIgnore.MatchesPath(gitIgnorePath(filepath.Clean(path), statErr == nil && info.IsDir())) {
-						ignoredPaths[abs] = true
-					}
-				}
-			}
+		cache := gitIgnoreCache{rules: map[string]*gitIgnoreRule{}, gitDirs: map[string]bool{}}
+		cwd, _ := os.Getwd()
+		if cwd != "" {
+			cwd = filepath.Clean(cwd)
 		}
-		for _, path := range paths {
+		for _, p := range paths {
 			if err = ctx.Err(); err != nil {
 				return
 			}
-			abs, absErr := filepath.Abs(path)
-			if absErr != nil {
-				err = absErr
+			var abs string
+			if abs, err = filepath.Abs(p); err != nil {
 				return
 			}
-			file, fileErr := os.Stat(path)
-			if fileErr == nil && file.IsDir() {
-				_, subErr := os.Stat(filepath.Join(path, ".gitignore"))
-				if subErr == nil {
-					gitObj, gitObjErr := ignore.CompileIgnoreFile(filepath.Join(path, ".gitignore"))
-					if gitObjErr != nil {
-						err = gitObjErr
-						return
-					}
-					if err = gitWalk(ctx, abs, gitObj, ignoredPaths); err != nil {
-						return
-					}
+			info, statErr := os.Lstat(p)
+			if statErr != nil {
+				continue
+			}
+			isDir := info.IsDir()
+			isRepoRoot := isDir && cache.hasGitMarker(abs)
+			var ancestors []*gitIgnoreRule
+			if !(isRepoRoot && abs == cwd) {
+				var ancestorIgnored bool
+				if ancestors, ancestorIgnored, err = cache.ancestorRules(abs, cwd); err != nil {
+					return
+				}
+				if ancestorIgnored || gitRulesMatch(ancestors, abs, isDir) {
+					ignoredPaths[abs] = true
+					continue
+				}
+			}
+			if isDir {
+				if isRepoRoot {
+					ancestors = nil
+				}
+				if err = gitWalk(ctx, abs, ancestors, &cache, ignoredPaths); err != nil {
+					return
 				}
 			}
 		}
