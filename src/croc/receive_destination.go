@@ -53,7 +53,7 @@ func (c *Client) retainReceiveDestinations() {
 		c.receiveDestinations[file.receiveIdentity()] = receiveDestination{
 			name:      file.Name,
 			written:   file.written,
-			completed: completed || file.completedBefore,
+			completed: completed || file.completedBefore || file.printed,
 		}
 	}
 }
@@ -82,7 +82,8 @@ func (c *Client) restoreDestinations(files []FileInfo) error {
 			continue
 		}
 		file.written, file.completedBefore = dest.written, dest.completed
-		if file.Name != dest.name {
+		// Every text offer gets a new temporary name.
+		if file.Name != dest.name && !c.Options.SendingText {
 			file.renameDestination(dest.name)
 			renamed = true
 		}
