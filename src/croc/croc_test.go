@@ -1309,30 +1309,29 @@ func TestCrocSymlink(t *testing.T) {
 	assert.Equal(t, resolvedTarget, resolvedLink)
 }
 func TestCrocIgnoreGit(t *testing.T) {
-	log.SetLevel("trace")
-	defer os.Remove(".gitignore")
-	time.Sleep(300 * time.Millisecond)
-
-	time.Sleep(1 * time.Second)
-	file, err := os.Create(".gitignore")
-	if err != nil {
-		log.Errorf("error creating file")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"LICENSE", "croc.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
 	}
-	_, err = file.WriteString("LICENSE")
-	if err != nil {
-		log.Errorf("error writing to file")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("LICENSE\n"), 0o644); err != nil {
+		t.Fatalf("write .gitignore: %v", err)
 	}
-	time.Sleep(1 * time.Second)
-	// due to how files are ignored in this function, all we have to do to test is make sure LICENSE doesn't get included in FilesInfo.
-	filesInfo, _, _, errGet := GetFilesInfo([]string{"../../LICENSE", ".gitignore", "croc.go"}, false, true, []string{})
+	filesInfo, _, _, errGet := GetFilesInfo([]string{"LICENSE", ".gitignore", "croc.go"}, false, true, []string{})
 	if errGet != nil {
-		t.Errorf("failed to get minimal info: %v", errGet)
+		t.Fatalf("failed to get minimal info: %v", errGet)
 	}
+	var got []string
 	for _, file := range filesInfo {
 		if strings.Contains(file.Name, "LICENSE") {
 			t.Errorf("test failed, should ignore LICENSE")
 		}
+		got = append(got, file.Name)
 	}
+	slices.Sort(got)
+	assert.Equal(t, []string{".gitignore", "croc.go"}, got)
 }
 
 func TestGetFilesInfoUnmatchedWildcards(t *testing.T) {
@@ -1809,6 +1808,222 @@ func TestGetFilesInfoGitIgnoredTopLevelFolder(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(src, "node_modules.zip"))
 		})
 	}
+}
+
+// TestGetFilesInfoNestedGitIgnore verifies hierarchical .gitignore rules,
+// negation/re-ignore, sibling/cwd isolation, and .git repository boundaries
+// (regression test for https://github.com/schollz/croc/issues/1555).
+func TestGetFilesInfoNestedGitIgnore(t *testing.T) {
+	collect := func(t *testing.T, cwd string, args []string, zipfolder bool) []string {
+		t.Helper()
+		t.Chdir(cwd)
+		infos, _, _, err := GetFilesInfo(args, zipfolder, true, nil)
+		if err != nil {
+			t.Fatalf("GetFilesInfo(%v, zip=%v): %v", args, zipfolder, err)
+		}
+		var got []string
+		if !zipfolder {
+			for _, fi := range infos {
+				got = append(got, fi.FolderRemote+fi.Name)
+			}
+		} else if len(infos) > 0 {
+			zp := filepath.Join(infos[0].FolderSource, infos[0].Name)
+			defer os.Remove(zp)
+			zr, err := zip.OpenReader(zp)
+			if err != nil {
+				t.Fatalf("open zip: %v", err)
+			}
+			defer zr.Close()
+			for _, f := range zr.File {
+				if !f.FileInfo().IsDir() {
+					got = append(got, f.Name)
+				}
+			}
+		}
+		slices.Sort(got)
+		return got
+	}
+
+	type query struct {
+		name, chdir string
+		args, want  []string
+		zip         bool
+	}
+	fixtures := []struct {
+		name    string
+		rules   map[string]string
+		files   []string
+		queries []query
+	}{
+		{
+			name: "hierarchy_negation_and_patterns",
+			rules: map[string]string{
+				"proj/.gitignore":         "*.log\ndist/\nignored/\nproj/\na/*\n!a/keep\ndocs/gen/\n",
+				"proj/web/.gitignore":     ".env\n!keep.log\n!dist/\n",
+				"proj/web/sub/.gitignore": "keep.log\n",
+				"proj/same/.gitignore":    "out\n.env\n!out\n",
+				"proj/ignored/.gitignore": "!sub/\n!keep\n",
+			},
+			files: []string{
+				"proj/r.log", "proj/main.go", "proj/dist/d", "proj/a/d", "proj/a/keep", "proj/a/sub/d",
+				"proj/other/a/keep", "proj/docs/gen/api", "proj/docs/guide", "proj/sub/docs/gen/keep",
+				"proj/web/.env", "proj/web/d.log", "proj/web/keep.log", "proj/web/dist/.env",
+				"proj/web/dist/d.log", "proj/web/dist/ok", "proj/web/sub/keep.log", "proj/web/sub/ok",
+				"proj/same/out/.env", "proj/same/out/ok", "proj/ignored/keep", "proj/ignored/sub/keep",
+				"proj/sub/proj/d", "proj/sub/keep",
+			},
+			queries: []query{
+				{name: "root", chdir: ".", args: []string{"proj"}, zip: true, want: []string{
+					"proj/.gitignore", "proj/a/keep", "proj/docs/guide", "proj/main.go", "proj/other/a/keep",
+					"proj/same/.gitignore", "proj/same/out/ok", "proj/sub/docs/gen/keep", "proj/sub/keep",
+					"proj/web/.gitignore", "proj/web/dist/ok", "proj/web/keep.log", "proj/web/sub/.gitignore", "proj/web/sub/ok",
+				}},
+				{name: "subfolder", chdir: "proj", args: []string{"web"}, zip: true, want: []string{"web/.gitignore", "web/dist/ok", "web/keep.log", "web/sub/.gitignore", "web/sub/ok"}},
+				{name: "ignored_parent", chdir: "proj", args: []string{"ignored/sub"}, zip: true},
+				{name: "single_files", chdir: "proj", args: []string{"web/.env", "web/d.log", "web/keep.log", "web/dist/ok"}, want: []string{"./keep.log", "./ok"}},
+			},
+		},
+		{
+			name: "nested_without_root_and_cwd_isolation",
+			rules: map[string]string{
+				"home/.gitignore":          "*\nwork/\n",
+				"home/work/web/.gitignore": ".env\nnode_modules/\n/dist\napi/\n*.txt\n",
+				"home/work/api/.gitignore": "*.tmp\n",
+			},
+			files: []string{
+				"home/work/.env", "home/work/dist/root", "home/work/notes.txt",
+				"home/work/web/.env", "home/work/web/app.js", "home/work/web/drop.txt",
+				"home/work/web/node_modules/pkg/i.js", "home/work/web/dist/drop", "home/work/web/sub/dist/ok",
+				"home/work/web2/.env", "home/work/web-extra/.env", "home/work/api/s.go", "home/work/api/d.tmp",
+			},
+			queries: []query{
+				{name: "stray_parent_and_nested", chdir: "home/work", args: []string{"."}, zip: true, want: []string{
+					"work/.env", "work/api/.gitignore", "work/api/s.go", "work/dist/root", "work/notes.txt",
+					"work/web-extra/.env", "work/web/.gitignore", "work/web/app.js", "work/web/sub/dist/ok", "work/web2/.env",
+				}},
+				{name: "sibling_files", chdir: "home/work/web", args: []string{"../api", "../notes.txt"}, want: []string{"./notes.txt", "api/.gitignore", "api/s.go"}},
+				{name: "sibling_dir_zip", chdir: "home/work/web", args: []string{"../api"}, zip: true, want: []string{"api/.gitignore", "api/s.go"}},
+				{name: "dotdot_parent", chdir: "home/work/web", args: []string{".."}, zip: true, want: []string{
+					"work/.env", "work/api/.gitignore", "work/api/s.go", "work/dist/root", "work/notes.txt",
+					"work/web-extra/.env", "work/web/.gitignore", "work/web/app.js", "work/web/sub/dist/ok", "work/web2/.env",
+				}},
+			},
+		},
+		{
+			name: "git_repo_boundaries",
+			rules: map[string]string{
+				"outer/.gitignore":      "*.secret\nvendor_repo/\n",
+				"outer/repo/.gitignore": "*.tmp\n",
+				"outer/web/.gitignore":  "*\napi/\n*.txt\n",
+			},
+			files: []string{
+				"outer/.git", "outer/main.go", "outer/top.secret", "outer/notes.txt",
+				"outer/bare/.git", "outer/bare/keep.secret",
+				"outer/repo/.git", "outer/repo/sub/a.secret", "outer/repo/sub/b.tmp",
+				"outer/vendor_repo/.git", "outer/vendor_repo/v.go",
+				"outer/web/keep.js", "outer/api/s.go", "outer/api/d.secret", "outer/zzz/d.secret", "outer/zzz/ok",
+			},
+			queries: []query{
+				{name: "walk_outer", chdir: ".", args: []string{"outer"}, zip: true, want: []string{
+					"outer/.git", "outer/.gitignore", "outer/api/s.go", "outer/bare/.git", "outer/bare/keep.secret",
+					"outer/main.go", "outer/notes.txt", "outer/repo/.git", "outer/repo/.gitignore", "outer/repo/sub/a.secret", "outer/zzz/ok",
+				}},
+				{name: "nested_repo_sub", chdir: "outer/repo", args: []string{"sub"}, zip: true, want: []string{"sub/a.secret"}},
+				{name: "ignored_nested_repo", chdir: "outer", args: []string{"vendor_repo"}, zip: true},
+				{name: "wildcard_outer", chdir: "outer", args: []string{"*"}, want: []string{
+					"./.git", "./.gitignore", "./main.go", "./notes.txt", "api/s.go", "bare/.git", "bare/keep.secret",
+					"repo/.git", "repo/.gitignore", "repo/sub/a.secret", "zzz/ok",
+				}},
+				{name: "dot_repo_subdir", chdir: "outer/api", args: []string{"."}, want: []string{"api/s.go"}},
+				{name: "sibling_shared_repo", chdir: "outer/web", args: []string{"../api", "../notes.txt", "../top.secret"}, want: []string{"./notes.txt", "api/s.go"}},
+				{name: "dot_nested_repo_root", chdir: "outer/vendor_repo", args: []string{"."}, want: []string{"vendor_repo/.git", "vendor_repo/v.go"}},
+			},
+		},
+	}
+
+	for _, fx := range fixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, body string) {
+				p := filepath.Join(root, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for rel, body := range fx.rules {
+				write(rel, body)
+			}
+			for _, rel := range fx.files {
+				write(rel, "x")
+			}
+			for _, q := range fx.queries {
+				for _, z := range []bool{false, true} {
+					if z && !q.zip {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/zip=%v", q.name, z), func(t *testing.T) {
+						assert.Equal(t, q.want, collect(t, filepath.Join(root, filepath.FromSlash(q.chdir)), q.args, z))
+					})
+				}
+			}
+		})
+	}
+}
+
+func TestGitIgnorePatternMatching(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "repo")
+	type tc struct {
+		rel         string
+		isDir, want bool
+	}
+	check := func(lines []string, cases []tc) {
+		var patterns []gitIgnorePattern
+		for _, l := range lines {
+			if p, ok := parseGitIgnorePattern(l); ok {
+				patterns = append(patterns, p)
+			}
+		}
+		rule := &gitIgnoreRule{dir: dir, patterns: patterns}
+		for _, c := range cases {
+			assert.Equalf(t, c.want, rule.apply(filepath.Join(dir, filepath.FromSlash(c.rel)), c.isDir, false), "%s (dir=%v)", c.rel, c.isDir)
+		}
+	}
+	check([]string{"**/foo", "abc/**", "!abc/keep.txt", "a/**/b", "deep/**/"}, []tc{
+		{"foo", false, true}, {"x/y/foo", true, true}, {"abc", true, false}, {"abc/drop", false, true},
+		{"abc/keep.txt", false, false}, {"abc/s/f", false, true}, {"a/b", false, true}, {"a/x/y/b", false, true},
+		{"x/a/b", false, false}, {"deep", true, false}, {"deep/f", false, false}, {"deep/s", true, true},
+	})
+	check([]string{
+		"# c", " #lead", "\\#h", "\\!b", "tr\\   \r", "pl   \r",
+		"a?c", "f[0-9]", "g[!0-9]", "h[]a]", "k[-a]", "m[a-]", "foo(1)+$b", "bad[c", "end\\",
+		"report[[:digit:]]", "non[[:digit:]_]", "inv[![:digit:]]", "cls[[:alpha:]][[:xdigit:]]",
+		"mix[[:digit:]-z]", "p[[:punct:]]", "badcls[[:unknown:]]", "lit[:digit:]",
+	}, []tc{
+		{"# c", false, false}, {" #lead", false, true}, {"#h", false, true}, {"!b", false, true},
+		{"tr ", false, true}, {"tr", false, false}, {"pl", false, true}, {"abc", false, true},
+		{"ac", false, false}, {"f5", false, true}, {"fx", false, false}, {"gx", false, true},
+		{"g5", false, false}, {"h]", false, true}, {"ha", false, true}, {"k-", false, true},
+		{"m-", false, true}, {"foo(1)+$b", false, true}, {"bad[c", false, false}, {"end\\", false, false},
+		{"report1", false, true}, {"reporta", false, false}, {"report12", false, false},
+		{"non_", false, true}, {"non7", false, true}, {"inv1", false, false}, {"inva", false, true},
+		{"clsaF", false, true}, {"cls1F", false, false}, {"mix5", false, true}, {"mix-", false, true},
+		{"mixz", false, true}, {"mixb", false, false}, {"p-", false, true}, {"p]", false, true},
+		{"pa", false, false}, {"badcls:", false, false}, {"litd", false, true}, {"lit1", false, false},
+	})
+
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	target := filepath.Join(work, "sub", "f")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := gitIgnoreCache{gitDirs: map[string]bool{}}
+	assert.Equal(t, []string{work, filepath.Join(work, "sub")}, cache.ancestorDirs(target, work))
+	assert.Empty(t, cache.ancestorDirs(work, work))
+	assert.Empty(t, cache.ancestorDirs(filepath.Join(root, "other", "f"), work))
 }
 
 // TestIsChild guards the gitignore walk helper. A directory or file whose
