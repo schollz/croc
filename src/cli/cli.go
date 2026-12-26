@@ -610,8 +610,8 @@ func applyRememberedBoolFlags(c *cli.Context, options, remembered *croc.Options,
 	}
 }
 
-func resolveRelayAddress(c *cli.Context, flag, current, saved string) string {
-	if address, ok := strings.CutPrefix(saved, "non-default:"); ok && !c.IsSet(flag) {
+func resolveRelayAddress(current, saved string) string {
+	if address, ok := strings.CutPrefix(saved, "non-default:"); ok {
 		return strings.TrimSpace(address)
 	}
 	return current
@@ -643,8 +643,8 @@ func applyRememberedCommonOptions(c *cli.Context, options, remembered *croc.Opti
 	}
 	// A relay given on this command line replaces both remembered addresses.
 	if !c.IsSet("relay") && !c.IsSet("relay6") {
-		options.RelayAddress = resolveRelayAddress(c, "relay", options.RelayAddress, remembered.RelayAddress)
-		options.RelayAddress6 = resolveRelayAddress(c, "relay6", options.RelayAddress6, remembered.RelayAddress6)
+		options.RelayAddress = resolveRelayAddress(options.RelayAddress, remembered.RelayAddress)
+		options.RelayAddress6 = resolveRelayAddress(options.RelayAddress6, remembered.RelayAddress6)
 		keepCustomRelayOnly(options)
 	}
 }

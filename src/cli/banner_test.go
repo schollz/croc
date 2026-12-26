@@ -149,7 +149,7 @@ func TestStartupMessagePolicy(t *testing.T) {
 
 		require.NoError(t, os.WriteFile(receive, []byte(`{"RelayAddress6":"non-default: [::1]:9009"}`), 0600))
 		check(t, "--help", true, "", "")
-		check(t, "--relay "+models.DEFAULT_RELAY+" --help", true, "", "")
+		check(t, "--relay "+models.DEFAULT_RELAY+" --help", false, "", "")
 		t.Setenv("CROC_RELAY6", models.DEFAULT_RELAY6)
 		check(t, "--help", false, "", "")
 	})

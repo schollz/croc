@@ -65,7 +65,7 @@ func skipStartupMessage(c *cli.Context) bool {
 	if c.String("relay") != models.DEFAULT_RELAY || c.String("relay6") != models.DEFAULT_RELAY6 {
 		return true
 	}
-	if c.Bool("remember") || (c.IsSet("relay") && c.IsSet("relay6")) {
+	if c.Bool("remember") || c.IsSet("relay") || c.IsSet("relay6") {
 		return false
 	}
 	// The banner precedes the normal transfer option loading.
@@ -83,8 +83,8 @@ func skipStartupMessage(c *cli.Context) bool {
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		return false
 	}
-	return resolveRelayAddress(c, "relay", models.DEFAULT_RELAY, saved.RelayAddress) != models.DEFAULT_RELAY ||
-		resolveRelayAddress(c, "relay6", models.DEFAULT_RELAY6, saved.RelayAddress6) != models.DEFAULT_RELAY6
+	return resolveRelayAddress(models.DEFAULT_RELAY, saved.RelayAddress) != models.DEFAULT_RELAY ||
+		resolveRelayAddress(models.DEFAULT_RELAY6, saved.RelayAddress6) != models.DEFAULT_RELAY6
 }
 
 func writeStartupMessage(out io.Writer, color bool, lines []string) {
