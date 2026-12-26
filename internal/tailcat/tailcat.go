@@ -245,6 +245,13 @@ func (b *locoBackend) Close() error {
 	if e, ok := b.sys.Engine.GetOK(); ok {
 		e.Close()
 	}
+	b.mu.Lock()
+	ns := b.ns
+	b.ns = nil
+	b.mu.Unlock()
+	if ns != nil {
+		_ = ns.Close()
+	}
 	if m, ok := b.sys.NetMon.GetOK(); ok {
 		m.Close()
 	}
@@ -342,8 +349,10 @@ func (s *Server) Start() error {
 	return s.StartContext(context.Background())
 }
 
-// StartContext is like Start, but bounds DERP-map discovery with ctx.
-// Once startup succeeds, the server remains active until Close is called.
+// StartContext is like Start, but bounds DERP-map discovery and initial DERP
+// readiness with ctx (falling back to defaultDERPReadyWait when ctx has no
+// deadline). Once startup succeeds, the server remains active until Close is
+// called.
 func (s *Server) StartContext(ctx context.Context) error {
 	if s.lb != nil {
 		return errors.New("tailcat: Server.Start called twice")
@@ -470,7 +479,45 @@ func (s *Server) StartContext(ctx context.Context) error {
 
 	s.lb = lb
 	sys.Engine.Get().SetFilter(s.buildFilter())
-	return lb.Start()
+	if err := lb.Start(); err != nil {
+		_ = lb.Close()
+		s.lb = nil
+		return err
+	}
+	if err := waitForDERP(ctx, lb, defaultDERPReadyWait); err != nil {
+		_ = lb.Close()
+		s.lb = nil
+		return err
+	}
+	return nil
+}
+
+const defaultDERPReadyWait = 15 * time.Second
+
+func waitForDERP(ctx context.Context, lb *locoBackend, fallbackTimeout time.Duration) error {
+	regionID := lb.derpRegionID()
+	if regionID == 0 {
+		return nil
+	}
+	ht := lb.sys.HealthTracker.Get()
+	if ht == nil || !ht.GetDERPRegionReceivedTime(regionID).IsZero() {
+		return nil
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, fallbackTimeout)
+		defer cancel()
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for ht.GetDERPRegionReceivedTime(regionID).IsZero() {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for DERP region %d: %w", regionID, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	return nil
 }
 
 var allTCPPorts = filter.PortRange{First: 0, Last: 65535}
@@ -1637,8 +1684,13 @@ func (c *Client) Ping(ctx context.Context) (PingResult, error) {
 	return res, err
 }
 
-// ping sends a single meow ping and waits for the meowed ack. The
-// client must be started.
+const (
+	meowRetryInitial = 250 * time.Millisecond
+	meowRetryMax     = time.Second
+)
+
+// ping sends a meow ping (retrying with exponential backoff until acknowledged
+// or ctx expires) and waits for the meowed ack. The client must be started.
 func (c *Client) ping(ctx context.Context) (PingResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -1651,19 +1703,41 @@ func (c *Client) ping(ctx context.Context) (PingResult, error) {
 	derpRegion := c.lb.derpRegionID()
 	pkt := EncodeMeowPing(c.lb.pub, mc.DiscoPublicKey())
 
-	sent, err := mc.SendDERPPacketTo(dstNode, derpRegion, pkt)
-	if err != nil {
-		return zero, fmt.Errorf("sending meow: %w", err)
-	}
-	if !sent {
-		return zero, fmt.Errorf("meow not sent")
+	sendPing := func() error {
+		sent, err := mc.SendDERPPacketTo(dstNode, derpRegion, pkt)
+		if err != nil {
+			return fmt.Errorf("sending meow: %w", err)
+		}
+		if !sent {
+			return fmt.Errorf("meow not sent")
+		}
+		return nil
 	}
 
-	select {
-	case <-c.meowWait:
-		return PingResult{time.Since(t0)}, nil
-	case <-ctx.Done():
-		return zero, ctx.Err()
+	if err := sendPing(); err != nil {
+		return zero, err
+	}
+
+	delay := meowRetryInitial
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-c.meowWait:
+			return PingResult{time.Since(t0)}, nil
+		case <-timer.C:
+			if err := sendPing(); err != nil {
+				// magicsock.errDropDerpPacket is unexported; if an earlier meow
+				// is already in flight, keep waiting for its ack or ctx.Done().
+				if !strings.Contains(err.Error(), "too many DERP packets queued") {
+					return zero, err
+				}
+			}
+			delay = min(delay*2, meowRetryMax)
+			timer.Reset(delay)
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		}
 	}
 }
 
