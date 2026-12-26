@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,8 +16,11 @@ import (
 //
 // Rules are loaded hierarchically from regular `.gitignore` files from the
 // enclosing `.git` boundary (or cwd when outside any git repository) down to
-// each visited directory. Symlinked `.gitignore` files are skipped, and a
-// single leading UTF-8 BOM is stripped before parsing lines, matching git.
+// each visited directory, keeping parent rules active across nested `.git`
+// repositories (matching `git check-ignore` from the parent repository).
+// Symlinked `.gitignore` files are skipped, a single leading UTF-8 BOM is
+// stripped before parsing lines, and segment wildcards (`*`, `?`, `[...]`,
+// `**`/`***`) match raw bytes to align with git's `wildmatch`.
 //
 // Intentional differences from `git check-ignore`:
 //   - Case sensitivity (`core.ignorecase=true`): croc does not read `.git/config`
@@ -78,10 +80,13 @@ func parseGitIgnorePattern(line string) (gitIgnorePattern, bool) {
 		return gitIgnorePattern{}, false
 	}
 	for seg := range strings.SplitSeq(line, "/") {
-		if seg == "**" && len(p.segs) > 0 && p.segs[len(p.segs)-1] == "**" {
-			continue
+		if isDoubleStarSeg(seg) {
+			seg = "**"
+			if len(p.segs) > 0 && p.segs[len(p.segs)-1] == "**" {
+				continue
+			}
 		}
-		p.segs = append(p.segs, normalizeGitGlob(seg))
+		p.segs = append(p.segs, seg)
 	}
 	if len(p.segs) > 0 && p.segs[len(p.segs)-1] == "**" {
 		// Trailing /** matches entries strictly inside the prefix, not the prefix itself.
@@ -91,80 +96,154 @@ func parseGitIgnorePattern(line string) (gitIgnorePattern, bool) {
 	return p, true
 }
 
-var posixCharClasses = map[string]string{
-	"alnum":  "0-9A-Za-z",
-	"alpha":  "A-Za-z",
-	"blank":  " \t",
-	"cntrl":  "\x00-\x1f\x7f",
-	"digit":  "0-9",
-	"graph":  "!-~",
-	"lower":  "a-z",
-	"print":  " -~",
-	"punct":  "!-/:-@[-`{-~",
-	"space":  "\t-\r ",
-	"upper":  "A-Z",
-	"xdigit": "0-9A-Fa-f",
+func isDoubleStarSeg(seg string) bool {
+	return len(seg) >= 2 && strings.Trim(seg, "*") == ""
 }
 
-// normalizeGitGlob translates gitignore character-class syntax ([!...], POSIX
-// classes like [:digit:], leading ] or literal -) into path.Match syntax.
-func normalizeGitGlob(s string) string {
-	if !strings.ContainsRune(s, '[') {
-		return s
+func matchPOSIXClass(class string, b byte) (matched, valid bool) {
+	switch class {
+	case "alnum":
+		return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z'), true
+	case "alpha":
+		return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z'), true
+	case "blank":
+		return b == ' ' || b == '\t', true
+	case "cntrl":
+		return b <= 0x1f || b == 0x7f, true
+	case "digit":
+		return b >= '0' && b <= '9', true
+	case "graph":
+		return b >= '!' && b <= '~', true
+	case "lower":
+		return b >= 'a' && b <= 'z', true
+	case "print":
+		return b >= ' ' && b <= '~', true
+	case "punct":
+		return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~'), true
+	case "space":
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r', true
+	case "upper":
+		return b >= 'A' && b <= 'Z', true
+	case "xdigit":
+		return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'F') || (b >= 'a' && b <= 'f'), true
+	default:
+		return false, false
 	}
-	rs, b := []rune(s), strings.Builder{}
-	atom := func(i int, esc bool) int {
-		if rs[i] == '\\' && i+1 < len(rs) {
-			b.WriteByte('\\')
-			i++
-		} else if esc && (rs[i] == ']' || rs[i] == '-') {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(rs[i])
-		return i
+}
+
+func matchGitCharClass(pat string, pi int, b byte) (matched bool, next int, ok bool) {
+	pi++ // skip '['
+	negated := false
+	if pi < len(pat) && (pat[pi] == '!' || pat[pi] == '^') {
+		negated = true
+		pi++
 	}
-	for i := 0; i < len(rs); i++ {
-		if rs[i] != '[' {
-			i = atom(i, false)
-			continue
-		}
-		b.WriteByte('[')
-		if i++; i < len(rs) && (rs[i] == '!' || rs[i] == '^') {
-			b.WriteByte('^')
-			i++
-		}
-		for first := true; i < len(rs); i++ {
-			if !first && rs[i] == ']' {
-				b.WriteByte(']')
-				break
+	for first := true; pi < len(pat); {
+		if !first && pat[pi] == ']' {
+			if negated {
+				matched = !matched
 			}
-			first = false
-			if rs[i] == '[' && i+1 < len(rs) && rs[i+1] == ':' {
-				end := -1
-				for j := i + 2; j+1 < len(rs); j++ {
-					if rs[j] == ':' && rs[j+1] == ']' {
-						end = j
-						break
-					}
+			return matched, pi + 1, true
+		}
+		first = false
+		if pat[pi] == '[' && pi+1 < len(pat) && pat[pi+1] == ':' {
+			if end := strings.Index(pat[pi+2:], ":]"); end >= 0 {
+				m, valid := matchPOSIXClass(pat[pi+2:pi+2+end], b)
+				if !valid {
+					return false, 0, false
 				}
-				if end >= 0 {
-					expanded, ok := posixCharClasses[string(rs[i+2:end])]
-					if !ok {
-						return "["
-					}
-					b.WriteString(expanded)
-					i = end + 1
+				if m {
+					matched = true
+				}
+				pi += 2 + end + 2
+				continue
+			}
+		}
+		lo := pat[pi]
+		if lo == '\\' {
+			pi++
+			if pi >= len(pat) {
+				return false, 0, false
+			}
+			lo = pat[pi]
+		}
+		pi++
+		if b == lo {
+			matched = true
+		}
+		if pi+1 < len(pat) && pat[pi] == '-' && pat[pi+1] != ']' {
+			pi++ // skip '-'
+			hi := pat[pi]
+			if hi == '\\' {
+				pi++
+				if pi >= len(pat) {
+					return false, 0, false
+				}
+				hi = pat[pi]
+			}
+			pi++
+			if b >= lo && b <= hi {
+				matched = true
+			}
+		}
+	}
+	return false, 0, false
+}
+
+// matchGitSegment matches a single path segment byte-by-byte using git's
+// wildmatch rules (so `?` and `[...]` match a single byte, not a UTF-8 rune).
+func matchGitSegment(pat, name string) bool {
+	pi, ni, starP, starN := 0, 0, -1, 0
+	for ni < len(name) {
+		if pi < len(pat) {
+			switch pat[pi] {
+			case '*':
+				for pi < len(pat) && pat[pi] == '*' {
+					pi++
+				}
+				starP, starN = pi, ni
+				continue
+			case '?':
+				pi++
+				ni++
+				continue
+			case '[':
+				matched, next, ok := matchGitCharClass(pat, pi, name[ni])
+				if !ok {
+					return false
+				}
+				if matched {
+					pi = next
+					ni++
+					continue
+				}
+			case '\\':
+				if pi+1 >= len(pat) {
+					return false
+				}
+				if pat[pi+1] == name[ni] {
+					pi += 2
+					ni++
+					continue
+				}
+			default:
+				if pat[pi] == name[ni] {
+					pi++
+					ni++
 					continue
 				}
 			}
-			i = atom(i, true)
-			if i+2 < len(rs) && rs[i+1] == '-' && rs[i+2] != ']' {
-				b.WriteByte('-')
-				i = atom(i+2, true)
-			}
 		}
+		if starP < 0 {
+			return false
+		}
+		starN++
+		ni, pi = starN, starP
 	}
-	return b.String()
+	for pi < len(pat) && pat[pi] == '*' {
+		pi++
+	}
+	return pi == len(pat)
 }
 
 func matchSegments(pSegs, tSegs []string) bool {
@@ -175,12 +254,10 @@ func matchSegments(pSegs, tSegs []string) bool {
 			pi++
 			continue
 		}
-		if pi < len(pSegs) {
-			if ok, _ := path.Match(pSegs[pi], tSegs[ti]); ok {
-				pi++
-				ti++
-				continue
-			}
+		if pi < len(pSegs) && matchGitSegment(pSegs[pi], tSegs[ti]) {
+			pi++
+			ti++
+			continue
 		}
 		if starP < 0 {
 			return false
@@ -257,12 +334,17 @@ func (c *gitIgnoreCache) hasGitMarker(dir string) bool {
 }
 
 // ancestorDirs returns directories strictly above abs (outermost first) up to
-// the nearest enclosing .git root, or bounded to cwd outside any git repo.
+// the nearest enclosing .git root at or above cwd (when abs is under cwd), or
+// bounded to cwd outside any git repo.
 func (c *gitIgnoreCache) ancestorDirs(abs, cwd string) []string {
 	var dirs []string
+	underCwd := cwd != "" && isChild(cwd, abs)
 	for cur := filepath.Dir(abs); cur != abs; cur = filepath.Dir(cur) {
 		dirs = append(dirs, cur)
-		if c.hasGitMarker(cur) {
+		// Keep climbing past nested .git directories strictly below cwd so
+		// parent rules stay active for paths targeting nested repositories.
+		nestedBelowCwd := underCwd && cur != cwd && isChild(cwd, cur)
+		if !nestedBelowCwd && c.hasGitMarker(cur) {
 			slices.Reverse(dirs)
 			return dirs
 		}
@@ -332,9 +414,6 @@ func collectGitIgnoredPaths(ctx context.Context, paths []string) (map[string]boo
 			}
 		}
 		if isDir {
-			if isRepoRoot {
-				ancestors = nil
-			}
 			if err = gitWalk(ctx, abs, ancestors, &cache, ignoredPaths); err != nil {
 				return nil, err
 			}
@@ -371,19 +450,13 @@ func gitWalk(ctx context.Context, dir string, active []*gitIgnoreRule, cache *gi
 		if !info.IsDir() {
 			return nil
 		}
-		reset := path != dir && cache.hasGitMarker(path)
 		rule, ruleErr := cache.ruleFor(path)
 		if ruleErr != nil {
 			return ruleErr
 		}
-		if reset || rule != nil {
+		if rule != nil {
 			frames = append(frames, frame{dir: path, saved: active})
-			if reset {
-				active = nil
-			}
-			if rule != nil {
-				active = append(active[:len(active):len(active)], rule)
-			}
+			active = append(active[:len(active):len(active)], rule)
 		}
 		return nil
 	})

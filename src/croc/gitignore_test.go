@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,27 +116,31 @@ func TestGetFilesInfoNestedGitIgnore(t *testing.T) {
 		{
 			name: "git_repo_boundaries",
 			rules: map[string]string{
-				"outer/.gitignore":      "*.secret\nvendor_repo/\n",
+				"outer/.gitignore":      ".env\n*.secret\nvendor_repo/\n",
 				"outer/repo/.gitignore": "*.tmp\n",
 				"outer/web/.gitignore":  "*\napi/\n*.txt\n",
 			},
 			files: []string{
 				"outer/.git", "outer/main.go", "outer/top.secret", "outer/notes.txt",
-				"outer/bare/.git", "outer/bare/keep.secret",
-				"outer/repo/.git", "outer/repo/sub/a.secret", "outer/repo/sub/b.tmp",
+				"outer/bare/.git", "outer/bare/.env", "outer/bare/keep.secret", "outer/bare/keep.txt",
+				"outer/repo/.git", "outer/repo/sub/.env", "outer/repo/sub/a.secret", "outer/repo/sub/b.tmp", "outer/repo/sub/ok.txt",
 				"outer/vendor_repo/.git", "outer/vendor_repo/v.go",
 				"outer/web/keep.js", "outer/api/s.go", "outer/api/d.secret", "outer/zzz/d.secret", "outer/zzz/ok",
 			},
 			queries: []query{
 				{name: "walk_outer", chdir: ".", args: []string{"outer"}, zip: true, want: []string{
-					"outer/.git", "outer/.gitignore", "outer/api/s.go", "outer/bare/.git", "outer/bare/keep.secret",
-					"outer/main.go", "outer/notes.txt", "outer/repo/.git", "outer/repo/.gitignore", "outer/repo/sub/a.secret", "outer/zzz/ok",
+					"outer/.git", "outer/.gitignore", "outer/api/s.go", "outer/bare/.git", "outer/bare/keep.txt",
+					"outer/main.go", "outer/notes.txt", "outer/repo/.git", "outer/repo/.gitignore", "outer/repo/sub/ok.txt", "outer/zzz/ok",
 				}},
-				{name: "nested_repo_sub", chdir: "outer/repo", args: []string{"sub"}, zip: true, want: []string{"sub/a.secret"}},
+				{name: "nested_repo_arg", chdir: "outer", args: []string{"repo"}, zip: true, want: []string{
+					"repo/.git", "repo/.gitignore", "repo/sub/ok.txt",
+				}},
+				{name: "nested_repo_file", chdir: "outer", args: []string{"repo/sub/.env", "repo/sub/ok.txt"}, want: []string{"./ok.txt"}},
+				{name: "nested_repo_sub", chdir: "outer/repo", args: []string{"sub"}, zip: true, want: []string{"sub/.env", "sub/a.secret", "sub/ok.txt"}},
 				{name: "ignored_nested_repo", chdir: "outer", args: []string{"vendor_repo"}, zip: true},
 				{name: "wildcard_outer", chdir: "outer", args: []string{"*"}, want: []string{
-					"./.git", "./.gitignore", "./main.go", "./notes.txt", "api/s.go", "bare/.git", "bare/keep.secret",
-					"repo/.git", "repo/.gitignore", "repo/sub/a.secret", "zzz/ok",
+					"./.git", "./.gitignore", "./main.go", "./notes.txt", "api/s.go", "bare/.git", "bare/keep.txt",
+					"repo/.git", "repo/.gitignore", "repo/sub/ok.txt", "zzz/ok",
 				}},
 				{name: "dot_repo_subdir", chdir: "outer/api", args: []string{"."}, want: []string{"api/s.go"}},
 				{name: "sibling_shared_repo", chdir: "outer/web", args: []string{"../api", "../notes.txt", "../top.secret"}, want: []string{"./notes.txt", "api/s.go"}},
@@ -194,16 +199,18 @@ func TestGitIgnorePatternMatching(t *testing.T) {
 			assert.Equalf(t, c.want, rule.apply(filepath.Join(dir, filepath.FromSlash(c.rel)), c.isDir, false), "%s (dir=%v)", c.rel, c.isDir)
 		}
 	}
-	check([]string{"**/foo", "abc/**", "!abc/keep.txt", "a/**/b", "deep/**/"}, []tc{
+	check([]string{"**/foo", "abc/**", "!abc/keep.txt", "a/**/b", "deep/**/", "foo/***/bar"}, []tc{
 		{"foo", false, true}, {"x/y/foo", true, true}, {"abc", true, false}, {"abc/drop", false, true},
 		{"abc/keep.txt", false, false}, {"abc/s/f", false, true}, {"a/b", false, true}, {"a/x/y/b", false, true},
 		{"x/a/b", false, false}, {"deep", true, false}, {"deep/f", false, false}, {"deep/s", true, true},
+		{"foo/bar", false, true}, {"foo/one/bar", false, true}, {"foo/one/two/bar", false, true}, {"x/foo/one/two/bar", false, false},
 	})
 	check([]string{
 		"# c", " #lead", "\\#h", "\\!b", "tr\\   \r", "pl   \r",
 		"a?c", "f[0-9]", "g[!0-9]", "h[]a]", "k[-a]", "m[a-]", "foo(1)+$b", "bad[c", "end\\",
 		"report[[:digit:]]", "non[[:digit:]_]", "inv[![:digit:]]", "cls[[:alpha:]][[:xdigit:]]",
 		"mix[[:digit:]-z]", "p[[:punct:]]", "badcls[[:unknown:]]", "lit[:digit:]",
+		"secret-??.txt", "single-?.txt",
 	}, []tc{
 		{"# c", false, false}, {" #lead", false, true}, {"#h", false, true}, {"!b", false, true},
 		{"tr ", false, true}, {"tr", false, false}, {"pl", false, true}, {"abc", false, true},
@@ -215,6 +222,8 @@ func TestGitIgnorePatternMatching(t *testing.T) {
 		{"clsaF", false, true}, {"cls1F", false, false}, {"mix5", false, true}, {"mix-", false, true},
 		{"mixz", false, true}, {"mixb", false, false}, {"p-", false, true}, {"p]", false, true},
 		{"pa", false, false}, {"badcls:", false, false}, {"litd", false, true}, {"lit1", false, false},
+		{"secret-ø.txt", false, true}, {"secret-ab.txt", false, true}, {"secret-a.txt", false, false},
+		{"single-ø.txt", false, false}, {"single-a.txt", false, true},
 	})
 
 	bomRule := &gitIgnoreRule{dir: dir, patterns: parseGitIgnorePatterns([]byte("\xef\xbb\xbf.env\r\n*.log\r\n"))}
@@ -277,24 +286,48 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 		return false
 	}
 
-	crocIncluded := func(t *testing.T, dir string) map[string]bool {
+	crocIncluded := func(t *testing.T, dir string, args []string, zipfolder bool) map[string]bool {
 		t.Helper()
 		t.Chdir(dir)
-		infos, _, _, err := GetFilesInfo([]string{"."}, false, true, nil)
+		infos, _, _, err := GetFilesInfo(args, zipfolder, true, nil)
 		if err != nil {
-			t.Fatalf("GetFilesInfo: %v", err)
+			t.Fatalf("GetFilesInfo(%v, zip=%v): %v", args, zipfolder, err)
 		}
 		included := make(map[string]bool, len(infos))
+		if !zipfolder {
+			for _, fi := range infos {
+				abs, err := filepath.Abs(filepath.Join(fi.FolderSource, fi.Name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rel, err := filepath.Rel(dir, abs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				included[filepath.ToSlash(rel)] = true
+			}
+			return included
+		}
 		for _, fi := range infos {
-			abs, err := filepath.Abs(filepath.Join(fi.FolderSource, fi.Name))
+			zp := filepath.Join(fi.FolderSource, fi.Name)
+			zr, err := zip.OpenReader(zp)
 			if err != nil {
-				t.Fatal(err)
+				_ = os.Remove(zp)
+				t.Fatalf("open zip %s: %v", zp, err)
 			}
-			rel, err := filepath.Rel(dir, abs)
-			if err != nil {
-				t.Fatal(err)
+			rootPrefix := strings.TrimSuffix(fi.Name, ".zip") + "/"
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() {
+					continue
+				}
+				rel := strings.TrimPrefix(f.Name, rootPrefix)
+				if len(args) == 1 && args[0] != "." {
+					rel = filepath.ToSlash(filepath.Join(args[0], filepath.FromSlash(rel)))
+				}
+				included[rel] = true
 			}
-			included[filepath.ToSlash(rel)] = true
+			_ = zr.Close()
+			_ = os.Remove(zp)
 		}
 		return included
 	}
@@ -336,7 +369,7 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 		for _, rel := range []string{".env", "a.secret", "keep.txt"} {
 			writeFile(t, rootRepo, rel, []byte("x"))
 		}
-		included := crocIncluded(t, rootRepo)
+		included := crocIncluded(t, rootRepo, []string{"."}, false)
 		for _, rel := range []string{".env", "a.secret", "keep.txt"} {
 			gitIgnored := gitCheckIgnore(t, rootRepo, rel)
 			crocIgnored := !included[rel]
@@ -359,7 +392,7 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 		if err := os.Symlink("../does_not_exist", filepath.Join(nestedRepo, "dangling", ".gitignore")); err != nil {
 			t.Fatal(err)
 		}
-		included = crocIncluded(t, nestedRepo)
+		included = crocIncluded(t, nestedRepo, []string{"."}, false)
 		for _, tc := range []struct {
 			rel  string
 			want bool
@@ -398,12 +431,103 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 		for _, tc := range cases {
 			writeFile(t, repo, tc.rel, []byte("x"))
 		}
-		included := crocIncluded(t, repo)
+		included := crocIncluded(t, repo, []string{"."}, false)
 		for _, tc := range cases {
 			gitIgnored := gitCheckIgnore(t, repo, tc.rel)
 			crocIgnored := !included[tc.rel]
 			assert.Equalf(t, tc.want, gitIgnored, "git check-ignore %s", tc.rel)
 			assert.Equalf(t, gitIgnored, crocIgnored, "mismatch vs git check-ignore for %s", tc.rel)
+		}
+	})
+
+	t.Run("nested_repo_parent_rules", func(t *testing.T) {
+		repo := initRepo(t, false)
+		writeFile(t, repo, ".gitignore", []byte(".env\n*.log\n"))
+		for _, subName := range []string{"sub", "sub2"} {
+			subDir := filepath.Join(repo, subName)
+			if err := os.MkdirAll(subDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, subDir, "init", "-q")
+		}
+		writeFile(t, repo, "sub2/.gitignore", []byte("*.tmp\n!keep.log\n"))
+		cases := []struct {
+			rel  string
+			want bool
+		}{
+			{".env", true},
+			{"root.txt", false},
+			{"sub/.env", true},
+			{"sub/drop.log", true},
+			{"sub/keep.txt", false},
+			{"sub2/.env", true},
+			{"sub2/a.tmp", true},
+			{"sub2/drop.log", true},
+			{"sub2/keep.log", false},
+			{"sub2/ok.txt", false},
+		}
+		for _, tc := range cases {
+			writeFile(t, repo, tc.rel, []byte("x"))
+		}
+		for _, zipfolder := range []bool{false, true} {
+			t.Run(fmt.Sprintf("root/zip=%v", zipfolder), func(t *testing.T) {
+				included := crocIncluded(t, repo, []string{"."}, zipfolder)
+				for _, tc := range cases {
+					gitIgnored := gitCheckIgnore(t, repo, tc.rel)
+					crocIgnored := !included[tc.rel]
+					assert.Equalf(t, tc.want, gitIgnored, "git check-ignore %s", tc.rel)
+					assert.Equalf(t, gitIgnored, crocIgnored, "mismatch vs git check-ignore for %s (zip=%v)", tc.rel, zipfolder)
+				}
+			})
+			t.Run(fmt.Sprintf("sub_arg/zip=%v", zipfolder), func(t *testing.T) {
+				included := crocIncluded(t, repo, []string{"sub"}, zipfolder)
+				for _, tc := range cases {
+					if !strings.HasPrefix(tc.rel, "sub/") {
+						continue
+					}
+					gitIgnored := gitCheckIgnore(t, repo, tc.rel)
+					crocIgnored := !included[tc.rel]
+					assert.Equalf(t, tc.want, gitIgnored, "git check-ignore %s", tc.rel)
+					assert.Equalf(t, gitIgnored, crocIgnored, "mismatch vs git check-ignore for %s (zip=%v)", tc.rel, zipfolder)
+				}
+			})
+		}
+	})
+
+	t.Run("multistar_and_utf8_byte_wildcards", func(t *testing.T) {
+		repo := initRepo(t, false)
+		writeFile(t, repo, ".gitignore", []byte("foo/***/bar\nsecret-??.txt\nsingle-?.txt\nbyte-[!a-z][!a-z].txt\n"))
+		cases := []struct {
+			rel  string
+			want bool
+		}{
+			{"foo/bar", true},
+			{"foo/one/bar", true},
+			{"foo/one/two/bar", true},
+			{"x/foo/one/two/bar", false},
+			{"secret-ø.txt", true},
+			{"secret-ab.txt", true},
+			{"secret-a.txt", false},
+			{"secret-øa.txt", false},
+			{"single-ø.txt", false},
+			{"single-a.txt", true},
+			{"byte-ø.txt", true},
+			{"byte-12.txt", true},
+			{"byte-ab.txt", false},
+		}
+		for _, tc := range cases {
+			writeFile(t, repo, tc.rel, []byte("x"))
+		}
+		for _, zipfolder := range []bool{false, true} {
+			t.Run(fmt.Sprintf("zip=%v", zipfolder), func(t *testing.T) {
+				included := crocIncluded(t, repo, []string{"."}, zipfolder)
+				for _, tc := range cases {
+					gitIgnored := gitCheckIgnore(t, repo, tc.rel)
+					crocIgnored := !included[tc.rel]
+					assert.Equalf(t, tc.want, gitIgnored, "git check-ignore %s", tc.rel)
+					assert.Equalf(t, gitIgnored, crocIgnored, "mismatch vs git check-ignore for %s (zip=%v)", tc.rel, zipfolder)
+				}
+			})
 		}
 	})
 
@@ -427,7 +551,7 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 		for _, tc := range cases {
 			writeFile(t, repo, tc.rel, []byte("x"))
 		}
-		included := crocIncluded(t, repo)
+		included := crocIncluded(t, repo, []string{"."}, false)
 		for _, tc := range cases {
 			assert.Equalf(t, tc.wantGit, gitCheckIgnore(t, repo, tc.rel), "git check-ignore %s", tc.rel)
 			assert.Equalf(t, tc.wantCroc, !included[tc.rel], "croc ignore %s", tc.rel)
