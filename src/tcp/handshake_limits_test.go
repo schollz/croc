@@ -2,9 +2,11 @@ package tcp
 
 import (
 	"encoding/binary"
+	"io"
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/schollz/croc/v11/src/codephrase"
@@ -221,4 +223,77 @@ func TestPendingHandshakeMessageLimitsAllowValidFrames(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPendingHandshakeSplitRoomHeader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, result := startHandshakeTestPeer(t, "pass", true)
+		key, salt := handshakeTestKey(t, client, 8)
+		require.NoError(t, client.Send(salt))
+		room, err := crypt.Encrypt([]byte("split-room"), key)
+		require.NoError(t, err)
+		frame := append(handshakeTestHeader(len(room)), room...)
+
+		// Deliver two header bytes with the password and the rest after
+		// the early room window, but well within the handshake deadline.
+		sendHandshakeTestPassword(t, client, key, "pass", frame[:2])
+		time.Sleep(35 * time.Millisecond)
+		_, err = client.Connection().Write(frame[2:])
+		require.NoError(t, err)
+		_, err = client.ReceiveWithDeadline(time.Now().Add(time.Second))
+		require.NoError(t, err)
+		got := <-result
+		require.NoError(t, got.err)
+		require.Equal(t, "split-room", got.room)
+	})
+}
+
+func checkBadPasswordReply(t *testing.T, client *comm.Comm, pipeline bool) {
+	t.Helper()
+	key, salt := handshakeTestKey(t, client, 8)
+	require.NoError(t, client.Send(salt))
+	var following []byte
+	if pipeline {
+		room, err := crypt.Encrypt([]byte("my-room"), key)
+		require.NoError(t, err)
+		following = append(handshakeTestHeader(len(room)), room...)
+	}
+	sendHandshakeTestPassword(t, client, key, "wrong-password", following)
+	reply, err := client.ReceiveWithDeadline(time.Now().Add(2 * time.Second))
+	require.NoError(t, err)
+	message, err := crypt.Decrypt(reply, key)
+	require.NoError(t, err)
+	require.Equal(t, "bad password", string(message))
+}
+
+func TestBadPasswordSurvivesPipelinedRoomFrame(t *testing.T) {
+	_, address, stop := startConfiguredTestServer(t)
+	defer stop()
+	client, err := comm.NewConnection(address, 5*time.Second)
+	require.NoError(t, err)
+	defer client.Close()
+	checkBadPasswordReply(t, client, true)
+
+	// A reset can arrive after the rejection itself was read successfully.
+	_, err = client.ReceiveWithDeadline(time.Now().Add(2 * time.Second))
+	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestBadPasswordDrainRespectsHandshakeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer local.Close()
+		defer peer.Close()
+		s := &server{password: "server-secret"}
+		deadline := time.Now().Add(60 * time.Millisecond)
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.clientHandshake(comm.New(local), deadline, deadline)
+			done <- err
+		}()
+		// The peer sends no room and stays open until the drain expires.
+		checkBadPasswordReply(t, comm.New(peer), false)
+		require.ErrorContains(t, <-done, "bad password")
+		require.Equal(t, deadline, time.Now())
+	})
 }
