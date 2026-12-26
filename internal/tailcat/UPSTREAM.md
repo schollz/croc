@@ -55,7 +55,7 @@ The patched networking source hashes are listed below.
 ```text
 b35b0c74dd88209210756d72e0c9413b8f53078cdf8c57d7cf3b569336fa6af3  tailcat.go
 6db28d7ab032ac35e399468b328a74cfc563066bcc256d8883041cb3cfcceab4  wire.go
-749cf062c79f531b02b6891dcbcf5fce1e8b1b1286e95a3755c49a2538424a0b  pickregion.go
+62bb66697a3376f30732703b33bc85560011d101a3f07d0abb5460a438471d92  pickregion.go
 9c188c59c09aa67ab5d96d2c95eeeadc46e5e6258a9ef52a648d87464fe6e91b  pickregion_js.go
 ```
 

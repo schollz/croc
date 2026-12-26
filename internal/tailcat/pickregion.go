@@ -22,8 +22,15 @@ import (
 // nil error) if the netcheck report contained no usable region
 // latencies.
 func PickBestRegion(ctx context.Context, dm *tailcfg.DERPMap) (regionID tailcfg.DERPRegionID, err error) {
+	return pickBestRegionWithNetMon(ctx, dm, netmon.NewStatic())
+}
+
+func pickBestRegionWithNetMon(ctx context.Context, dm *tailcfg.DERPMap, netMon *netmon.Monitor) (regionID tailcfg.DERPRegionID, err error) {
+	if netMon == nil || netMon.InterfaceState() == nil {
+		return 0, nil
+	}
 	nc := &netcheck.Client{
-		NetMon:  netmon.NewStatic(),
+		NetMon:  netMon,
 		Verbose: Verbose,
 		Logf:    logger.Discard,
 	}
