@@ -1835,3 +1835,38 @@ func TestFilterExcluded(t *testing.T) {
 	_, err := filterExcluded(ctx, []croc.FileInfo{first}, []string{"x"})
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestApplyRememberedReceiveSecretYieldsToEnvironment(t *testing.T) {
+	for _, test := range []struct{ name, env, want string }{
+		// receive fills an empty secret from CROC_SECRET afterwards
+		{name: "environment", env: "current-code", want: ""},
+		{name: "remembered", want: "saved-code"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("CROC_SECRET", test.env)
+			app := newApp()
+			var options croc.Options
+			app.Action = func(ctx *cli.Context) error {
+				applyRememberedReceiveOptions(ctx, &options, croc.Options{SharedSecret: "saved-code"})
+				return nil
+			}
+			require.NoError(t, app.Run([]string{"croc"}))
+			require.Equal(t, test.want, options.SharedSecret)
+		})
+	}
+}
+
+func TestReceiveUsesRememberedSecret(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CROC_CONFIG_DIR", configDir)
+	t.Setenv("CROC_SECRET", "")
+	t.Setenv("CROC_STORE_TOKEN", "")
+	saved, err := json.Marshal(croc.Options{SharedSecret: "saved-code", RelayAddress: "non-default: 127.0.0.1:1"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "receive.json"), saved, 0o600))
+
+	// Nothing listens on the relay, so getting as far as dialing it is an error.
+	t.Chdir(t.TempDir())
+	err = newApp().Run([]string{"croc", "--ignore-stdin", "--no-update-check"})
+	require.Error(t, err)
+}
