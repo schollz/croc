@@ -1150,30 +1150,28 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	// fnames: the relative/absolute paths of files/folders that will be transferred
-	totalNumberFolders = 0
 	var paths []string
 	for _, fname := range fnames {
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		// Support wildcard
-		if strings.Contains(fname, "*") {
-			matches, errGlob := filepath.Glob(fname)
-			if errGlob != nil {
-				err = errGlob
-				return
-			}
-			paths = append(paths, matches...)
-			continue
-		} else {
+		if !strings.Contains(fname, "*") {
 			paths = append(paths, fname)
+			continue
 		}
+		matches, globErr := filepath.Glob(fname)
+		if globErr != nil {
+			err = globErr
+			return
+		}
+		paths = append(paths, matches...)
 	}
+	// An unmatched wildcard is fine if another argument supplied a path.
 	if len(fnames) > 0 && len(paths) == 0 {
 		err = fmt.Errorf("no files match %s", strings.Join(fnames, " "))
 		return
 	}
+
 	ignoredPaths := make(map[string]bool)
 	if ignoreGit {
 		if err = ctx.Err(); err != nil {

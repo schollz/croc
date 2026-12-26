@@ -1335,6 +1335,27 @@ func TestCrocIgnoreGit(t *testing.T) {
 	}
 }
 
+func TestGetFilesInfoUnmatchedWildcards(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("a.txt", []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, err := GetFilesInfo([]string{"*.foo"}, false, false, nil)
+	assert.EqualError(t, err, "no files match *.foo")
+
+	_, _, _, err = GetFilesInfo([]string{"*.foo", "*.bar"}, false, false, nil)
+	assert.EqualError(t, err, "no files match *.foo *.bar")
+
+	for _, args := range [][]string{{"a.txt", "*.foo"}, {"*.foo", "*.txt"}} {
+		files, _, _, err := GetFilesInfo(args, false, false, nil)
+		assert.NoError(t, err, "args: %q", args)
+		if assert.Len(t, files, 1, "args: %q", args) {
+			assert.Equal(t, "a.txt", files[0].Name)
+		}
+	}
+}
+
 // TestGetFilesInfoZipFolderHonoursFilters covers the integration between
 // GetFilesInfo and ZipDirectory when zipfolder=true. Regression test for
 // https://github.com/schollz/croc/issues/1087: --exclude and --git were
@@ -3554,18 +3575,4 @@ func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestGetFilesInfoWildcardWithoutMatch(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "a.txt")
-	assert.NoError(t, os.WriteFile(file, []byte("a"), 0o600))
-	pattern := filepath.Join(dir, "*.foo")
-
-	_, _, _, err := GetFilesInfo([]string{pattern}, false, false, nil)
-	assert.EqualError(t, err, "no files match "+pattern)
-
-	files, _, _, err := GetFilesInfo([]string{file, pattern}, false, false, nil)
-	assert.NoError(t, err)
-	assert.Len(t, files, 1)
 }
