@@ -2766,18 +2766,18 @@ func TestSenderWaitsPastAlternateRouteTimeoutAfterRouteIsReady(t *testing.T) {
 		senderRouteReady:        make(chan struct{}),
 		senderRouteWaitOverride: 30 * time.Millisecond,
 	}
-	errchan := make(chan error, 1)
+	errchan := make(chan senderRouteResult, 1)
 	originalErr := fmt.Errorf("losing route EOF")
 
 	go func() {
 		time.Sleep(10 * time.Millisecond)
 		c.markSenderRouteReady()
 		time.Sleep(60 * time.Millisecond)
-		errchan <- nil
+		errchan <- senderRouteResult{}
 	}()
 
 	start := time.Now()
-	err := c.waitForAlternateSenderRoute(errchan, originalErr)
+	err := c.waitForAlternateSenderRoute(errchan, senderRouteResult{err: originalErr})
 
 	assert.NoError(t, err)
 	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond)
@@ -3574,5 +3574,29 @@ func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
 				assert.Equal(t, "old", target)
 			}
 		})
+	}
+}
+
+func TestSenderDoesNotHangAfterReadyRouteFails(t *testing.T) {
+	c := &Client{
+		stop:             newStop(context.Background()),
+		senderRouteReady: make(chan struct{}),
+	}
+	c.markSenderRouteReady()
+
+	wantErr := errors.New("receiver disconnected mid-handshake")
+	errchan := make(chan senderRouteResult, 1) // no alternate route ever sends on errchan
+	done := make(chan error, 1)
+	go func() {
+		done <- c.waitForAlternateSenderRoute(errchan, senderRouteResult{err: wantErr, ready: true})
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("got %v, want %v", err, wantErr)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("waitForAlternateSenderRoute hung after ready route failed")
 	}
 }
