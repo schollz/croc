@@ -12,16 +12,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"go4.org/mem"
+	"tailscale.com/health"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tstest/integration"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/util/eventbus"
 	"tailscale.com/wgengine/filter"
 )
 
@@ -401,5 +405,128 @@ func TestFetchDERPMapMemoryCache(t *testing.T) {
 	}
 	if n := fetches.Load(); n != 1 {
 		t.Errorf("fetches = %d; want 1", n)
+	}
+}
+
+func TestServerStartWaitsForDERPReadyAndCleansUpOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	dm := integration.RunDERPAndSTUN(t, mkLogger(t, "derpstun"), "127.0.0.1")
+	reg := dm.Regions[1]
+	if reg == nil {
+		t.Fatal("no region 1 in derpmap")
+	}
+
+	srv := &Server{Logf: mkLogger(t, "server"), Region: reg}
+	t.Cleanup(func() { srv.Close() })
+	if err := srv.Start(); err != nil {
+		t.Fatalf("server Start: %v", err)
+	}
+	if srv.lb.sys.HealthTracker.Get().GetDERPRegionReceivedTime(srv.lb.derpRegionID()).IsZero() {
+		t.Fatal("Server.Start returned before DERP connection became ready")
+	}
+
+	cli := &Client{Server: srv.ConnBlob(), Logf: mkLogger(t, "client")}
+	t.Cleanup(func() { cli.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := cli.Ping(ctx); err != nil {
+		t.Fatalf("Ping immediately after Server.Start failed: %v", err)
+	}
+
+	badReg := &tailcfg.DERPRegion{
+		RegionID: 999,
+		Nodes: []*tailcfg.DERPNode{{
+			Name:     "999a",
+			RegionID: 999,
+			HostName: "127.0.0.1",
+			DERPPort: 1,
+			IPv4:     "127.0.0.1",
+		}},
+	}
+	badSrv := &Server{Logf: mkLogger(t, "bad-server"), Region: badReg}
+	t.Cleanup(func() { badSrv.Close() })
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer timeoutCancel()
+	if err := badSrv.StartContext(timeoutCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("StartContext(unreachable) = %v; want context deadline exceeded", err)
+	}
+	if badSrv.lb != nil {
+		t.Fatal("StartContext failure left non-nil locoBackend")
+	}
+}
+
+func TestWaitForDERPFallbackTimeoutWhenNoDeadline(t *testing.T) {
+	t.Parallel()
+
+	lb := newLocoBackend(key.NewNode())
+	lb.dm = &tailcfg.DERPMap{
+		Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
+			999: {RegionID: 999},
+		},
+	}
+	lb.sys.Set(health.NewTracker(eventbus.New()))
+
+	err := waitForDERP(context.Background(), lb, 80*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForDERP(no deadline) = %v; want context deadline exceeded", err)
+	}
+}
+
+func TestClientPingRetriesUntilPeerReady(t *testing.T) {
+	t.Parallel()
+
+	dm := integration.RunDERPAndSTUN(t, mkLogger(t, "derpstun"), "127.0.0.1")
+	reg := dm.Regions[1]
+	if reg == nil {
+		t.Fatal("no region 1 in derpmap")
+	}
+
+	baseSrvLog := mkLogger(t, "server")
+	rejected := make(chan struct{})
+	var rejectOnce sync.Once
+	var clientKey atomic.Pointer[key.NodePublic]
+	srv := &Server{
+		Logf: func(format string, args ...any) {
+			if strings.HasPrefix(format, "ignoring meow from ") {
+				msg := fmt.Sprintf(format, args...)
+				if k := clientKey.Load(); k != nil && strings.Contains(msg, "ignoring meow from "+k.String()+": not in allowedClients") {
+					rejectOnce.Do(func() { close(rejected) })
+				}
+			}
+			baseSrvLog(format, args...)
+		},
+		Region: reg,
+	}
+	t.Cleanup(func() { srv.Close() })
+	srv.AddAllowedClient(key.NewNode().Public())
+	if err := srv.Start(); err != nil {
+		t.Fatalf("server Start: %v", err)
+	}
+
+	cli := &Client{Server: srv.ConnBlob(), Logf: mkLogger(t, "client")}
+	t.Cleanup(func() { cli.Close() })
+	ck := cli.PublicKey()
+	clientKey.Store(&ck)
+	WaitForDERPForTest(t, srv, cli)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pingDone := make(chan error, 1)
+	go func() {
+		_, err := cli.Ping(ctx)
+		pingDone <- err
+	}()
+
+	select {
+	case <-rejected:
+	case err := <-pingDone:
+		t.Fatalf("Ping finished before server rejected the first meow: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for server to reject first meow: %v", ctx.Err())
+	}
+	srv.AddAllowedClient(ck)
+	if err := <-pingDone; err != nil {
+		t.Fatalf("Ping did not recover after retry: %v", err)
 	}
 }
