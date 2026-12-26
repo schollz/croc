@@ -591,11 +591,17 @@ func (s *Server) DrainTCP(ctx context.Context) error {
 	if s.lb == nil {
 		return nil
 	}
+	s.lb.mu.Lock()
+	ns := s.lb.ns
+	s.lb.mu.Unlock()
+	if ns == nil {
+		return nil
+	}
 	// Wait blocks until the endpoint is fully closed (EventHUp).
 	// Non-TCP endpoints return immediately. A waiter goroutine may
 	// outlive an early ctx cancellation; it exits with the process
 	// or when its endpoint eventually closes.
-	for _, ep := range tcpipStackOf(s.lb.ns).RegisteredEndpoints() {
+	for _, ep := range tcpipStackOf(ns).RegisteredEndpoints() {
 		done := make(chan struct{})
 		go func() {
 			ep.Wait()
@@ -1827,13 +1833,19 @@ func (c *Client) DialTCP(ctx context.Context, ap netip.AddrPort) (net.Conn, erro
 	if err := c.up(ctx); err != nil {
 		return nil, err
 	}
+	c.lb.mu.Lock()
+	ns := c.lb.ns
+	c.lb.mu.Unlock()
+	if ns == nil {
+		return nil, net.ErrClosed
+	}
 	if ap.Addr().Is4() {
 		a := nat64PrefixBytes
 		a4 := ap.Addr().As4()
 		copy(a[12:], a4[:])
 		ap = netip.AddrPortFrom(netip.AddrFrom16(a), ap.Port())
 	}
-	return c.lb.ns.DialContextTCP(ctx, ap)
+	return ns.DialContextTCP(ctx, ap)
 }
 
 func pfxOf(a netip.Addr) netip.Prefix {

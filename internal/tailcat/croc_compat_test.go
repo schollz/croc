@@ -79,6 +79,12 @@ func TestDrainTCPCompatibility(t *testing.T) {
 	if err := s.DrainTCP(ctx); err != nil {
 		t.Fatalf("drain closed connection: %v", err)
 	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close server: %v", err)
+	}
+	if err := s.DrainTCP(ctx); err != nil {
+		t.Fatalf("drain after close: %v", err)
+	}
 }
 
 func TestConnBlobLegacyEmbeddedRegion(t *testing.T) {

@@ -57,7 +57,7 @@ selective compatibility backports do not change the recorded snapshot commit.
 The patched networking source hashes are listed below.
 
 ```text
-d3e4aa7082d2f61e820ea6f238ef3cd1fd3c063bf4b51fedf8602a82660534e1  tailcat.go
+f33c2fe942762c8f43943b6422ec08fe563936203f47a23a8682d0e77f363c63  tailcat.go
 6db28d7ab032ac35e399468b328a74cfc563066bcc256d8883041cb3cfcceab4  wire.go
 749cf062c79f531b02b6891dcbcf5fce1e8b1b1286e95a3755c49a2538424a0b  pickregion.go
 9c188c59c09aa67ab5d96d2c95eeeadc46e5e6258a9ef52a648d87464fe6e91b  pickregion_js.go

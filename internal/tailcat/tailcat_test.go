@@ -135,6 +135,15 @@ func TestTailcat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialTCP = %v, %v", conn, err)
 	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close DialTCP conn: %v", err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("close client: %v", err)
+	}
+	if _, err := c.DialTCP(ctx, netip.MustParseAddrPort("192.0.2.1:123")); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DialTCP after close = %v; want net.ErrClosed", err)
+	}
 
 }
 
