@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1156,12 +1157,22 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 	}
 }
 
-func applyRememberedReceiveOptions(c *cli.Context, options *croc.Options, remembered croc.Options) {
-	applyRememberedCommonOptions(c, options, &remembered)
-	// CROC_SECRET is filled in by receive and takes precedence over a saved code.
-	if options.SharedSecret == "" && os.Getenv("CROC_SECRET") == "" {
-		options.SharedSecret = remembered.SharedSecret
+// Only a bare code passed on the command line is subject to the Unix
+// restriction. Never substitute a saved code for a rejected argument.
+func resolveReceiveSharedSecret(arg, env, saved string, allowBareCode bool) (secret string, showInstructions bool, err error) {
+	if arg == "" {
+		return cmp.Or(env, saved), false, nil
 	}
+	if !allowBareCode {
+		link, _, err := parseReceiveLink(arg)
+		if err != nil {
+			return "", false, err
+		}
+		if link == nil {
+			return env, env == "", nil
+		}
+	}
+	return arg, false, nil
 }
 
 func receive(c *cli.Context) (err error) {
@@ -1246,43 +1257,37 @@ Run croc with no argument and paste the link at the prompt, or use:
 
 	// load options here
 	setDebugLevel(c)
-	// A remembered code is not in the process list, unlike one given here.
-	codeFromArgs := crocOptions.SharedSecret != ""
 
 	doRemember := c.Bool("remember")
 	configFile, err := getReceiveConfigFile(doRemember)
 	if err != nil && doRemember {
 		return
 	}
-	b, errOpen := os.ReadFile(configFile)
-	if errOpen == nil && !doRemember {
-		var rememberedOptions croc.Options
+	var rememberedOptions croc.Options
+	if b, errOpen := os.ReadFile(configFile); errOpen == nil && !doRemember {
 		err = json.Unmarshal(b, &rememberedOptions)
 		if err != nil {
 			log.Error(err)
 			return
 		}
-		applyRememberedReceiveOptions(c, &crocOptions, rememberedOptions)
+		applyRememberedCommonOptions(c, &crocOptions, &rememberedOptions)
 	}
 	if err = validateTransferPakeOptions(c, &crocOptions); err != nil {
 		return err
 	}
-	classicInsecureMode := utils.Exists(getClassicConfigFile(true))
-	receiveLink, _, err := parseReceiveLink(crocOptions.SharedSecret)
+	allowBareCode := runtime.GOOS == "windows" || utils.Exists(getClassicConfigFile(true))
+	secret, showInstructions, err := resolveReceiveSharedSecret(
+		crocOptions.SharedSecret, os.Getenv("CROC_SECRET"), rememberedOptions.SharedSecret, allowBareCode,
+	)
 	if err != nil {
 		return err
 	}
-	if crocOptions.SharedSecret == "" && os.Getenv("CROC_SECRET") != "" {
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-	} else if runtime.GOOS != "windows" && codeFromArgs && receiveLink == nil && !classicInsecureMode {
-		commandLineSecret := crocOptions.SharedSecret
-		crocOptions.SharedSecret = os.Getenv("CROC_SECRET")
-		if crocOptions.SharedSecret == "" {
-			output, colorEnabled := termui.Output(os.Stdout)
-			fmt.Fprint(output, formatUnixReceiveCodeMessage(commandLineSecret, colorEnabled))
-			return nil
-		}
+	if showInstructions {
+		output, colorEnabled := termui.Output(os.Stdout)
+		fmt.Fprint(output, formatUnixReceiveCodeMessage(crocOptions.SharedSecret, colorEnabled))
+		return nil
 	}
+	crocOptions.SharedSecret = secret
 	if crocOptions.SharedSecret == "" {
 		crocOptions.SharedSecret, err = utils.GetInputContext(c.Context, "Enter receive code: ")
 		if err != nil {

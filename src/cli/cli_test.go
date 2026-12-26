@@ -70,7 +70,7 @@ func TestCurveDefaultAndOverrides(t *testing.T) {
 					options := croc.Options{Curve: ctx.String("curve")}
 					remembered := croc.Options{Curve: test.remembered}
 					if receive {
-						applyRememberedReceiveOptions(ctx, &options, remembered)
+						applyRememberedCommonOptions(ctx, &options, &remembered)
 					} else {
 						applyRememberedSendOptions(ctx, &options, remembered)
 					}
@@ -1523,7 +1523,7 @@ func TestApplyRememberedReceiveOptions(t *testing.T) {
 					Confirm: ctx.Bool("confirm"),
 					Quiet:   ctx.Bool("quiet"),
 				}
-				applyRememberedReceiveOptions(ctx, &got, tt.remembered)
+				applyRememberedCommonOptions(ctx, &got, &tt.remembered)
 				return nil
 			}
 			if err := app.Run(tt.args); err != nil {
@@ -1641,7 +1641,7 @@ func TestRememberedRelayAddresses(t *testing.T) {
 			app.Action = func(ctx *cli.Context) error {
 				options = croc.Options{RelayAddress: ctx.String("relay"), RelayAddress6: ctx.String("relay6")}
 				keepCustomRelayOnly(&options)
-				applyRememberedReceiveOptions(ctx, &options, test.saved)
+				applyRememberedCommonOptions(ctx, &options, &test.saved)
 				return nil
 			}
 			require.NoError(t, app.Run(append([]string{"croc"}, test.args...)))
@@ -1754,7 +1754,7 @@ func TestApplyRememberedReceiveOptionsClipboardAndUpdateCheck(t *testing.T) {
 					NoUpdateCheck:     ctx.Bool("no-update-check"),
 					MulticastAddress:  ctx.String("multicast"),
 				}
-				applyRememberedReceiveOptions(ctx, &options, remembered)
+				applyRememberedCommonOptions(ctx, &options, &remembered)
 				if !reflect.DeepEqual(options, test.want) {
 					t.Errorf("got %+v, want %+v", options, test.want)
 				}
@@ -1836,22 +1836,25 @@ func TestFilterExcluded(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestApplyRememberedReceiveSecretYieldsToEnvironment(t *testing.T) {
-	for _, test := range []struct{ name, env, want string }{
-		// receive fills an empty secret from CROC_SECRET afterwards
-		{name: "environment", env: "current-code", want: ""},
-		{name: "remembered", want: "saved-code"},
+func TestResolveReceiveSharedSecret(t *testing.T) {
+	const link = "https://getcroc.com/?code=carroll-fitted-jam"
+	for _, test := range []struct {
+		name, arg, env, saved, want     string
+		allowBareCode, showInstructions bool
+	}{
+		{name: "prompt"},
+		{name: "saved", saved: "old", want: "old"},
+		{name: "environment overrides saved", env: "new", saved: "old", want: "new"},
+		{name: "classic argument", arg: "explicit", env: "new", saved: "old", allowBareCode: true, want: "explicit"},
+		{name: "unix argument", arg: "explicit", saved: "old", showInstructions: true},
+		{name: "unix environment", arg: "explicit", env: "new", saved: "old", want: "new"},
+		{name: "browser link", arg: link, env: "new", saved: "old", want: link},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("CROC_SECRET", test.env)
-			app := newApp()
-			var options croc.Options
-			app.Action = func(ctx *cli.Context) error {
-				applyRememberedReceiveOptions(ctx, &options, croc.Options{SharedSecret: "saved-code"})
-				return nil
-			}
-			require.NoError(t, app.Run([]string{"croc"}))
-			require.Equal(t, test.want, options.SharedSecret)
+			got, instructions, err := resolveReceiveSharedSecret(test.arg, test.env, test.saved, test.allowBareCode)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got)
+			require.Equal(t, test.showInstructions, instructions)
 		})
 	}
 }

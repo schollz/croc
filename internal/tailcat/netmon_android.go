@@ -14,8 +14,8 @@ import (
 // offline so netmon.New still starts cleanly. Importing androidbin also pulls
 // in androiddns, which activates only on android && !cgo builds.
 func init() {
+	fallback := netmon.HookInterfacesFallback.GetOrNil()
 	netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
-		fallback, _ := netmon.HookInterfacesFallback.GetOk()
-		return androidInterfacesOrFallback(net.Interfaces, fallback)
+		return androidInterfacesOrFallback(net.Interfaces, fallback), nil
 	})
 }

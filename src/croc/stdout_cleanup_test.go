@@ -2,6 +2,7 @@ package croc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -196,11 +197,14 @@ func TestStdoutCleanupKeepsTransferError(t *testing.T) {
 	if err := os.WriteFile("partial.bin", []byte("part"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	client := overwriteTestClient(t, FileInfo{Name: "partial.bin", FolderRemote: ".", Size: 100, written: true}, Options{
+	client := overwriteTestClient(t, FileInfo{Name: "partial.bin", FolderRemote: ".", Size: 100}, Options{
 		HashAlgorithm: defaultHashAlgorithm,
 		NoPrompt:      true,
 		Stdout:        true,
 	})
+	if err := client.recipientInitializeFile(); err != nil {
+		t.Fatal(err)
+	}
 	client.stop = newStop(context.Background())
 	client.updateLifecycle(func(state *transferLifecycle) { state.ChannelSecured = true })
 	client.markTransferStarted()
@@ -268,12 +272,8 @@ func TestStdoutPrintsOnceWhenConnectionDropsAfterPrinting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			originalStdout := os.Stdout
-			os.Stdout = stdoutWriter
-			t.Cleanup(func() {
-				os.Stdout = originalStdout
-				_ = stdoutWriter.Close()
-			})
+			t.Cleanup(func() { _ = stdout.Close() })
+			redirectTestStdout(t, stdoutWriter)
 			printed := make(chan string, 1)
 			go func() {
 				first := make([]byte, 1)
@@ -307,69 +307,79 @@ func TestStdoutPrintsOnceWhenConnectionDropsAfterPrinting(t *testing.T) {
 	}
 }
 
-func TestStdoutWriteErrorFailsTransfer(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if err := os.WriteFile("payload.txt", []byte("payload"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	filesInfo, emptyFolders, totalNumberFolders, err := GetFilesInfo([]string{"payload.txt"}, false, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Writing to a file that is open for reading only fails.
-	readOnly, err := os.Open("payload.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	controlPort, stopRelay := startReconnectRelay(t)
-	defer stopRelay()
-	options := Options{
-		IsSender:       true,
-		SharedSecret:   fmt.Sprintf("8124-stdouterror-%d", time.Now().UnixNano()),
-		RelayAddress:   net.JoinHostPort("127.0.0.1", controlPort),
-		RelayPassword:  "pass123",
-		NoPrompt:       true,
-		DisableLocal:   true,
-		Curve:          "ed25519",
-		NoCompress:     true,
-		NoMultiplexing: true,
-	}
-	sender, err := newTestClient(options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	options.IsSender, options.Stdout, options.OutDir = false, true, t.TempDir()
-	receiver, err := newTestClient(options)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	originalStdout := os.Stdout
-	os.Stdout = readOnly
+func redirectTestStdout(t *testing.T, out *os.File) {
+	t.Helper()
+	previous := os.Stdout
+	os.Stdout = out
 	t.Cleanup(func() {
-		os.Stdout = originalStdout
-		_ = readOnly.Close()
+		os.Stdout = previous
+		_ = out.Close()
 	})
+}
 
-	sent, received := make(chan error, 1), make(chan error, 1)
-	go func() { sent <- sender.Send(filesInfo, emptyFolders, totalNumberFolders) }()
-	go func() {
-		if err := waitHashed(sender); err != nil {
-			received <- err
-			return
-		}
-		received <- receiver.Receive()
-	}()
-	for name, result := range map[string]chan error{"sender": sent, "receiver": received} {
-		select {
-		case err := <-result:
-			if err == nil {
-				t.Errorf("%s reported success", name)
-			}
-			t.Logf("%s: %v", name, err)
-		case <-time.After(20 * time.Second):
-			t.Fatalf("%s did not stop", name)
+func TestStdoutWriteErrorFailsTransfer(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "read-only")
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirectTestStdout(t, readOnly)
+	_, first, second := promptTransfer(t, map[string]string{"payload.txt": "payload"}, nil,
+		Options{}, Options{Stdout: true, NoPrompt: true})
+	if first == nil || second == nil {
+		t.Fatalf("both sides should fail: %v, %v", first, second)
+	}
+	if !strings.Contains(errors.Join(first, second).Error(), "write to stdout") {
+		t.Fatalf("missing stdout error: %v, %v", first, second)
+	}
+}
+
+func TestStdoutKeepsReplacement(t *testing.T) {
+	t.Chdir(t.TempDir())
+	client := overwriteTestClient(t, FileInfo{Name: "payload", FolderRemote: ".", Size: 5}, Options{Stdout: true})
+	if err := client.recipientInitializeFile(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CurrentFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename("payload", "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("payload", []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.cleanupStdoutFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile("payload"); err != nil || string(got) != "local" {
+		t.Fatalf("replacement file = %q, %v", got, err)
+	}
+}
+
+func TestStdoutCleansEveryStagedFile(t *testing.T) {
+	out, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirectTestStdout(t, out)
+	files := map[string]string{"a": "first", "b": "second", "empty": "", "same": "keep"}
+	dir, sendErr, receiveErr := promptTransfer(t, files, map[string]string{"same": "keep"}, Options{}, Options{Stdout: true, NoPrompt: true})
+	if sendErr != nil || receiveErr != nil {
+		t.Fatalf("transfer failed: %v, %v", sendErr, receiveErr)
+	}
+	if got, err := os.ReadFile(out.Name()); err != nil || (string(got) != "firstsecond" && string(got) != "secondfirst") {
+		t.Fatalf("stdout = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "same")); err != nil || string(got) != "keep" {
+		t.Fatalf("unchanged file = %q, %v", got, err)
+	}
+	for _, name := range []string{"a", "b", "empty"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("staging file %s still exists: %v", name, err)
 		}
 	}
 }

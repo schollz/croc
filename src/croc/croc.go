@@ -215,6 +215,7 @@ type Client struct {
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
 	receiveDestinations             map[receiveIdentity]receiveDestination
+	stdoutStages                    map[string]os.FileInfo
 	bundles                         bundleClientState
 	Options                         Options
 	Pake                            *pake.Pake
@@ -336,7 +337,6 @@ type Client struct {
 	relayStandbyReady        bool
 	stagedRelayDelayOverride time.Duration
 	stagedSelectionOverride  time.Duration
-	senderRouteWaitOverride  time.Duration
 	localIPLookup            func() ([]string, error)
 	relayDataOpen            func(*transferAttemptState, []int, bool) error
 
@@ -468,6 +468,9 @@ func newClient(ops Options, transport tailcatDataTransport) (c *Client, err erro
 		return nil, errors.New("transport selection is sender-only")
 	}
 	Debug(c.Options.Debug)
+	if c.Options.IsSender && c.Options.OnlyLocal && c.Options.DisableLocal {
+		return nil, errors.New("--local and --no-local cannot be used together")
+	}
 	if c.Options.Transport != TransportAuto && c.Options.OnlyLocal {
 		return nil, errors.New("--transport cannot be combined with --local unless it is auto")
 	}
@@ -1578,7 +1581,22 @@ type senderRouteResult struct {
 	ready bool
 }
 
-func (c *Client) runReadySenderRoute() senderRouteResult {
+// The sender chooses the data ports. A receiver must join every advertised
+// room, including after a reconnect, or it will miss chunks.
+func (c *Client) setRelayPorts(banner string) {
+	if c.Options.IsSender && c.Options.NoMultiplexing {
+		first, _, _ := strings.Cut(banner, ",")
+		c.Options.RelayPorts = []string{first}
+		return
+	}
+	c.Options.RelayPorts = strings.Split(banner, ",")
+}
+
+func (c *Client) runReadySenderRoute(route relayControlResult, local bool) senderRouteResult {
+	c.setRelayControlRoute(route.address, route.capability, local)
+	c.setConnection(0, route.connection)
+	c.setRelayPorts(route.banner)
+	log.Debug("exchanged header message")
 	c.markSenderRouteReady()
 	return senderRouteResult{
 		err: c.transferWithReconnect(func(attempt int) error {
@@ -1591,13 +1609,13 @@ func (c *Client) runReadySenderRoute() senderRouteResult {
 	}
 }
 
-func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
+func (c *Client) transferOverLocalRelay(results chan<- senderRouteResult) {
 	timer := time.NewTimer(500 * time.Millisecond)
 	select {
 	case <-timer.C:
 	case <-c.stop.ctx.Done():
 		timer.Stop()
-		errchan <- senderRouteResult{err: c.stop.ctx.Err()}
+		results <- senderRouteResult{err: c.stop.ctx.Err()}
 		return
 	}
 	log.Debug("establishing connection")
@@ -1613,7 +1631,7 @@ func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 		err = fmt.Errorf("could not connect to 127.0.0.1:%s: %w", c.localRelayPort, err)
 		log.Debug(err)
 		if c.Options.OnlyLocal || c.stop.ctx.Err() != nil {
-			errchan <- senderRouteResult{err: err}
+			results <- senderRouteResult{err: err}
 		}
 		// Otherwise this is not fatal because the external relay is still racing.
 		return
@@ -1624,15 +1642,15 @@ func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 	log.Debugf("local connection established: %+v", conn)
 	for {
 		if err := c.ctxErr(); err != nil {
-			errchan <- senderRouteResult{err: err}
+			results <- senderRouteResult{err: err}
 			return
 		}
 		data, receiveErr := conn.Receive()
 		if receiveErr != nil {
 			if ctxErr := c.stop.ctx.Err(); ctxErr != nil {
-				errchan <- senderRouteResult{err: ctxErr}
+				results <- senderRouteResult{err: ctxErr}
 			} else if c.Options.OnlyLocal {
-				errchan <- senderRouteResult{err: receiveErr}
+				results <- senderRouteResult{err: receiveErr}
 			}
 			return
 		}
@@ -1644,15 +1662,9 @@ func (c *Client) transferOverLocalRelay(errchan chan<- senderRouteResult) {
 			log.Debugf("received unexpected handshake payload (%d bytes)", len(data))
 		}
 	}
-	c.setRelayControlRoute(localControlAddress, "", true)
-	c.setConnection(0, conn)
-	log.Debug("exchanged header message")
-	c.Options.RelayPorts = strings.Split(banner, ",")
-	if c.Options.NoMultiplexing {
-		log.Debug("no multiplexing")
-		c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
-	}
-	errchan <- c.runReadySenderRoute()
+	results <- c.runReadySenderRoute(relayControlResult{
+		address: localControlAddress, connection: conn, banner: banner,
+	}, true)
 }
 
 func (c *Client) senderWaitForHandshake(conn *comm.Comm) error {
@@ -1813,32 +1825,34 @@ func isFatalSenderRouteError(err error) bool {
 		return false
 	}
 	errString := err.Error()
-	return strings.Contains(errString, "refusing files") ||
+	return strings.Contains(errString, "could not secure channel") ||
+		strings.Contains(errString, "refusing files") ||
 		strings.Contains(errString, "bad password") ||
 		strings.Contains(errString, "message authentication failed")
 }
 
-func (c *Client) waitForAlternateSenderRoute(errchan <-chan senderRouteResult, original senderRouteResult) error {
-	if original.ready {
+func (c *Client) waitForAlternateSenderRoute(results <-chan senderRouteResult, original senderRouteResult) error {
+	// A ready route has already handled its own retries. Only a failure
+	// during setup can leave another route in the race.
+	if original.err == nil || original.ready || isFatalSenderRouteError(original.err) {
+		return original.err
+	}
+	if c.Options.OnlyLocal || c.Options.DisableLocal {
 		return original.err
 	}
 	log.Debugf("waiting for alternate sender route after: %v", c.redactError(original.err))
-	wait := c.senderRouteWaitOverride
-	if wait <= 0 {
-		wait = defaultAlternateSenderRouteTimeout
-	}
-	timeout := time.NewTimer(wait)
+	timeout := time.NewTimer(defaultAlternateSenderRouteTimeout)
 	defer timeout.Stop()
 
 	select {
 	case <-c.senderRouteReady:
 		select {
-		case res := <-errchan:
+		case res := <-results:
 			return res.err
 		case <-c.stop.ctx.Done():
 			return c.stop.ctx.Err()
 		}
-	case res := <-errchan:
+	case res := <-results:
 		return res.err
 	case <-timeout.C:
 		log.Debug("timed out waiting for alternate sender route")
@@ -1890,10 +1904,7 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 		c.setRelayControlRoute(address, capability, c.relayControlRouteIsPeerToPeer(address))
 		c.setConnection(0, conn)
 		c.Options.RoomName = room
-		c.Options.RelayPorts = strings.Split(banner, ",")
-		if c.Options.NoMultiplexing && c.Options.IsSender {
-			c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
-		}
+		c.setRelayPorts(banner)
 		c.ExternalIP = ipaddr
 		return nil
 	}
@@ -2026,15 +2037,9 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		machid, _ := machineid.ID()
 		fmt.Fprintf(os.Stderr, "\rYour machine ID is '%s'\n", displayMachineID(machid))
 	}
-	// c.spinner.Suffix = " waiting for recipient..."
-	// c.spinner.Start()
-	// create channel for quitting
-	// connect to the relay for messaging
-	errchan := make(chan senderRouteResult, 1)
-
+	// Both routes must be able to report even if Send has already returned.
+	results := make(chan senderRouteResult, 2)
 	if !c.Options.DisableLocal {
-		// add two things to the error channel
-		errchan = make(chan senderRouteResult, 2)
 		if err := c.setupLocalRelay(); err != nil {
 			return fmt.Errorf("start local relay: %w", err)
 		}
@@ -2042,7 +2047,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		go c.broadcastOnLocalNetwork(false)
 		// broadcast on ipv6
 		go c.broadcastOnLocalNetwork(true)
-		go c.transferOverLocalRelay(errchan)
+		go c.transferOverLocalRelay(results)
 	}
 
 	if !c.Options.OnlyLocal {
@@ -2052,7 +2057,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			if routeErr != nil {
 				routeErr = fmt.Errorf("%w: could not connect to %s: %v", ErrRelayConnection, c.Options.RelayAddress, routeErr)
 				log.Debug(routeErr)
-				errchan <- senderRouteResult{err: routeErr}
+				results <- senderRouteResult{err: routeErr}
 				return
 			}
 			log.Debugf("banner: %s", route.banner)
@@ -2065,49 +2070,26 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			c.ExternalIP = route.externalIP
 			c.markExternalIPReady()
 			if routeErr = c.senderWaitForHandshake(route.connection); routeErr != nil {
-				errchan <- senderRouteResult{err: routeErr}
+				results <- senderRouteResult{err: routeErr}
 				return
 			}
 
-			c.setRelayControlRoute(route.address, route.capability, false)
-			c.setConnection(0, route.connection)
-			c.Options.RelayPorts = strings.Split(route.banner, ",")
-			if c.Options.NoMultiplexing {
-				log.Debug("no multiplexing")
-				c.Options.RelayPorts = []string{c.Options.RelayPorts[0]}
-			}
-			log.Debug("exchanged header message")
-			errchan <- c.runReadySenderRoute()
+			results <- c.runReadySenderRoute(route, false)
 		}()
 	} else {
 		c.markExternalIPReady()
 	}
 
-	var res senderRouteResult
+	var first senderRouteResult
 	select {
 	case err = <-hashResult:
 		if err != nil {
 			return err
 		}
-		res = <-errchan
-	case res = <-errchan:
+		first = <-results
+	case first = <-results:
 	}
-	err = res.err
-	if err == nil {
-		return // no error
-	} else {
-		log.Debugf("error from errchan: %v", c.redactError(err))
-		if strings.Contains(err.Error(), "could not secure channel") {
-			return err
-		}
-	}
-	if !c.Options.DisableLocal {
-		if isFatalSenderRouteError(err) {
-			return err
-		}
-		err = c.waitForAlternateSenderRoute(errchan, res)
-	}
-	return err
+	return c.waitForAlternateSenderRoute(results, first)
 }
 
 func showReceiveCommandQrCode(command string) {
@@ -2344,10 +2326,7 @@ func (c *Client) Receive() (err error) {
 	if err = c.connection(0).Send(handshakeRequest); err != nil {
 		log.Errorf("handshake send error: %v", err)
 	}
-	// The sender alone decides how many data connections carry chunks, and it
-	// starts a worker on every one it opens. A receiver that joins fewer rooms
-	// leaves the chunks sent into the others undelivered, so it joins them all.
-	c.Options.RelayPorts = strings.Split(banner, ",")
+	c.setRelayPorts(banner)
 	log.Debug("exchanged header message")
 	c.setReceiveStatus(receiveStatusWaitingForSender)
 	err = c.transferWithReconnect(func(attempt int) error {
@@ -2392,6 +2371,10 @@ func (c *Client) transfer() (err error) {
 	c.bundles.active = &attempt.bundles
 	defer func() {
 		cleanupErr := c.finishTransferAttempt(attempt)
+		// Keep a disconnect as the primary error so the transfer can retry.
+		if stdoutErr := c.cleanupStdoutFiles(); err == nil && stdoutErr != nil {
+			cleanupErr = errors.Join(cleanupErr, stdoutErr)
+		}
 		if cleanupErr != nil {
 			err = errors.Join(err, cleanupErr)
 			c.updateLifecycle(func(state *transferLifecycle) { state.Successful = false })
@@ -2559,31 +2542,6 @@ controlLoop:
 		}
 	}
 
-	if c.Options.Stdout && !c.Options.IsSender && c.receiverWroteFile(c.FilesToTransferCurrentNum) {
-		pathToFile := path.Join(
-			c.FilesToTransfer[c.FilesToTransferCurrentNum].FolderRemote,
-			c.FilesToTransfer[c.FilesToTransferCurrentNum].Name,
-		)
-		log.Debugf("pathToFile: %s", pathToFile)
-		// close if not closed already
-		c.receiveMutex.Lock()
-		if !c.CurrentFileIsClosed && c.CurrentFile != nil {
-			c.CurrentFile.Close()
-			c.CurrentFileIsClosed = true
-		}
-		c.receiveMutex.Unlock()
-		root, rootErr := c.receiveFilesystem()
-		if rootErr != nil {
-			return rootErr
-		}
-		if removeErr := root.Remove(pathToFile); removeErr != nil && !os.IsNotExist(removeErr) {
-			log.Warnf("error removing %s: %v", pathToFile, removeErr)
-			if err == nil {
-				err = removeErr
-			}
-		}
-		fmt.Fprint(os.Stderr, "\n")
-	}
 	if err != nil && strings.Contains(err.Error(), "pake not successful") {
 		log.Debugf("pake error: %s", err.Error())
 		err = fmt.Errorf("password mismatch")
@@ -2628,6 +2586,8 @@ func (c *Client) extractReceivedArchives() error {
 		if pathErr != nil {
 			return fmt.Errorf("received archive path failed validation: %w", pathErr)
 		}
+		// Extraction owns this archive now and retains it on failure.
+		delete(c.stdoutStages, archivePath)
 		archive, openErr := root.Open(archivePath)
 		if openErr != nil {
 			return fmt.Errorf("open received archive %q (archive retained): %w", archivePath, openErr)
@@ -3460,10 +3420,19 @@ func (c *Client) recipientInitializeFile() (err error) {
 	c.CurrentFile, errOpen = root.OpenFile(
 		pathToFile,
 		os.O_RDWR, 0o666)
+	defer func() {
+		if err != nil && c.CurrentFile != nil {
+			_ = c.CurrentFile.Close()
+			c.CurrentFileIsClosed = true
+		}
+	}()
 	var truncate bool // default false
 	c.CurrentFileChunkRanges = []int64{}
 	if errOpen == nil {
-		stat, _ := c.CurrentFile.Stat()
+		stat, err := c.CurrentFile.Stat()
+		if err != nil {
+			return err
+		}
 		truncate = stat.Size() != c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
 		if !truncate {
 			// recipient requests the file and chunks (if empty, then should receive all chunks)
@@ -3495,8 +3464,7 @@ func (c *Client) recipientInitializeFile() (err error) {
 			return err
 		}
 	}
-	c.FilesToTransfer[c.FilesToTransferCurrentNum].written = true
-	return
+	return c.recordReceiveWrite(c.FilesToTransferCurrentNum, pathToFile, c.CurrentFile)
 }
 
 func (c *Client) recipientGetFileReady(finished bool) (err error) {
@@ -3584,6 +3552,7 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 		log.Error(err)
 		return err
 	}
+	var emptyFile *os.File
 	if fileInfo.Symlink != "" {
 		if err = validateReceiveSymlinkTarget(fileInfo.FolderRemote, fileInfo.Symlink); err != nil {
 			return
@@ -3600,16 +3569,20 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 			return
 		}
 	} else {
-		emptyFile, errCreate := root.OpenFile(pathToFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
-		if errCreate != nil {
-			log.Error(errCreate)
-			err = errCreate
-			return
+		emptyFile, err = root.OpenFile(pathToFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
+		if err != nil {
+			return err
 		}
 		if errChmod := emptyFile.Chmod(fileInfo.Mode.Perm()); errChmod != nil {
 			log.Error(errChmod)
 		}
-		emptyFile.Close()
+	}
+	err = c.recordReceiveWrite(i, pathToFile, emptyFile)
+	if emptyFile != nil {
+		err = errors.Join(err, emptyFile.Close())
+	}
+	if err != nil {
+		return err
 	}
 	// setup the progressbar
 	description := fmt.Sprintf("%-*s", c.longestFilename, c.FilesToTransfer[i].Name)
@@ -3621,13 +3594,7 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 	}
 	c.setProgressBar(c.newProgressBar(1, formatDescription(description), 0))
 	c.finishProgress()
-	c.FilesToTransfer[i].written = true
-	return
-}
-
-// In particular, --stdout cleanup must never remove a skipped or unchanged file.
-func (c *Client) receiverWroteFile(index int) bool {
-	return index >= 0 && index < len(c.FilesToTransfer) && c.FilesToTransfer[index].written
+	return nil
 }
 
 var receiveFileHash = utils.HashOpenFileCtx
@@ -3967,43 +3934,9 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 		c.addProgress(int64(len(data[8:])))
 		if finished {
 			log.Debug("finished receiving!")
-			if err = receiveFile.Close(); err != nil {
-				log.Debugf("error closing %s: %v", receiveFile.Name(), err)
-			} else {
-				log.Debugf("Successful closing %s", receiveFile.Name())
-			}
-			// An archive printed before a reconnect is only received again to extract it.
-			if (c.Options.Stdout || c.Options.SendingText) && !c.FilesToTransfer[c.FilesToTransferCurrentNum].completedBefore {
-				pathToFile := path.Join(
-					c.FilesToTransfer[c.FilesToTransferCurrentNum].FolderRemote,
-					c.FilesToTransfer[c.FilesToTransferCurrentNum].Name,
-				)
-				root, rootErr := c.receiveFilesystem()
-				if rootErr != nil {
-					attempt.report(rootErr)
-					return
-				}
-				file, openErr := root.Open(pathToFile)
-				if openErr != nil {
-					attempt.report(openErr)
-					return
-				}
-				b, readErr := io.ReadAll(file)
-				closeErr := file.Close()
-				if readErr != nil {
-					attempt.report(readErr)
-					return
-				}
-				if closeErr != nil {
-					attempt.report(closeErr)
-					return
-				}
-				// Do not acknowledge a file that did not reach stdout.
-				if _, err = fmt.Print(string(b)); err != nil {
-					attempt.report(fmt.Errorf("write to stdout: %w", err))
-					return
-				}
-				c.FilesToTransfer[c.FilesToTransferCurrentNum].printed = true
+			if err = c.finishReceiveFile(receiveFile); err != nil {
+				attempt.report(err)
+				return
 			}
 			log.Debug("sending close-sender")
 			err = message.Send(c.connection(0), c.Key, message.Message{
