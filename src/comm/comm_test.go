@@ -321,3 +321,23 @@ func benchmarkFrameWriter(b *testing.B, payloadSize int, write func(net.Conn) er
 		b.Fatal(err)
 	}
 }
+
+func TestReadWithDeadlineDoesNotClearWriteDeadline(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	c := New(clientConn)
+	assert.NoError(t, clientConn.SetWriteDeadline(time.Now().Add(80*time.Millisecond)))
+
+	go func() {
+		_, _ = New(serverConn).Write([]byte("ping"))
+	}()
+	msg, err := c.ReceiveWithDeadline(time.Now().Add(time.Second))
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("ping"), msg)
+
+	time.Sleep(100 * time.Millisecond)
+	_, err = clientConn.Write([]byte("blocked"))
+	assertTimeoutError(t, err)
+}

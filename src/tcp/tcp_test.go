@@ -1025,3 +1025,35 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 	}
 	assert.Equal(t, want, got)
 }
+
+type recordingWriteDeadlineConn struct {
+	net.Conn
+	lastWriteDeadline time.Time
+	writeDeadlineSet  bool
+}
+
+func (c *recordingWriteDeadlineConn) SetWriteDeadline(t time.Time) error {
+	c.lastWriteDeadline = t
+	c.writeDeadlineSet = true
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func TestHandshakeClearsInitialWriteDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		_ = RunWithListener(listener, "pass123", WithBanner("12345"), WithLogLevel("error"))
+	}()
+
+	rawConn, err := net.DialTimeout("tcp", listener.Addr().String(), 5*time.Second)
+	require.NoError(t, err)
+	tracked := &recordingWriteDeadlineConn{Conn: rawConn}
+	c := comm.New(tracked)
+	defer c.Close()
+
+	_, _, _, err = HandshakeTCPServerCapability(c, "pass123", "room-deadline-clear")
+	require.NoError(t, err)
+	assert.True(t, tracked.writeDeadlineSet)
+	assert.True(t, tracked.lastWriteDeadline.IsZero(), "expected write deadline cleared after handshake, got %v", tracked.lastWriteDeadline)
+}
