@@ -40,6 +40,7 @@ type Question struct {
 // when it is unset, so every call site keeps parsing the answer it parsed before.
 func (c *Client) answer(ctx context.Context, q Question) (string, error) {
 	if c.Options.Prompt == nil {
+		c.emitQuestion(q)
 		return utils.GetInputContext(ctx, "")
 	}
 	yes, err := c.Options.Prompt(ctx, q)

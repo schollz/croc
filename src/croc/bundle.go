@@ -807,7 +807,7 @@ func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, i
 	var mu sync.Mutex
 	display := c.ensureProgressDisplay(true)
 	sizes := make([]int64, len(indices))
-	done := make([]int64, len(indices))
+	shown := make([]int64, len(indices))
 	current := 0
 	for i, index := range indices {
 		sizes[i] = c.FilesToTransfer[index].Size
@@ -815,15 +815,19 @@ func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, i
 	last := len(indices) - 1
 	display.begin(offsets[last]+sizes[last], c.FilesToTransfer[indices[0]].Name, indices[0]+1)
 	c.setProgressBar(nil)
+	files := c.newBundleFileProgress(indices, func(member int, event ProgressEvent) {
+		added := event.BytesTransferred - shown[member]
+		shown[member] = event.BytesTransferred
+		for current < last && shown[current] == sizes[current] {
+			current++
+		}
+		display.advance(c.FilesToTransfer[indices[current]].Name, indices[current]+1, added)
+	})
 	return func(position int64, length int) {
 		mu.Lock()
 		defer mu.Unlock()
 		for i := range indices {
-			done[i] += max(int64(0), min(offsets[i]+sizes[i], position+int64(length))-max(offsets[i], position))
+			files[i].add(min(offsets[i]+sizes[i], position+int64(length)) - max(offsets[i], position))
 		}
-		for current < last && done[current] == sizes[current] {
-			current++
-		}
-		display.advance(c.FilesToTransfer[indices[current]].Name, indices[current]+1, int64(length))
 	}
 }

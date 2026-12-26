@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/schollz/croc/v11/src/termui"
 	"github.com/schollz/progressbar/v3"
@@ -26,6 +25,63 @@ type transferProgressDisplay struct {
 	closed       bool
 }
 
+// progressBarThrottle is shorter than the time between one file's events, so
+// that a bar skips none of them. Small files can end much faster than that.
+const progressBarThrottle = progressEventInterval / 2
+
+// progressUnit is what the terminal shows of the current file or bundle: its own
+// bar, if it has one, and its share of the session's bar, if there is one.
+type progressUnit struct {
+	mu       sync.Mutex
+	display  *transferProgressDisplay
+	bar      *progressbar.ProgressBar
+	shown    int64
+	finished bool
+}
+
+// add ignores a finished unit: the receiver can confirm a file before the
+// sender has counted its last chunk.
+func (u *progressUnit) add(delta int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.advance(delta)
+}
+
+// show moves the unit to done bytes.
+func (u *progressUnit) show(done int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.advance(done - u.shown)
+}
+
+func (u *progressUnit) advance(delta int64) {
+	if u.finished {
+		return
+	}
+	u.shown += delta
+	if u.display != nil {
+		u.display.advance("", 0, delta)
+	}
+	if u.bar != nil {
+		_ = u.bar.Add64(delta)
+	}
+}
+
+func (u *progressUnit) finish() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.finished {
+		return
+	}
+	u.finished = true
+	if u.display != nil {
+		u.display.finishUnit()
+	}
+	if u.bar != nil {
+		_ = u.bar.Finish()
+	}
+}
+
 func newTransferProgressDisplay(files []FileInfo, folders int, output io.Writer, colorEnabled bool) *transferProgressDisplay {
 	total := int64(folders)
 	for _, file := range files {
@@ -37,7 +93,7 @@ func newTransferProgressDisplay(files []FileInfo, folders int, output io.Writer,
 		Max:          max(int64(1), total),
 		Writer:       output,
 		ColorEnabled: colorEnabled,
-		Throttle:     100 * time.Millisecond,
+		Throttle:     progressBarThrottle,
 	})
 	return p
 }
@@ -78,6 +134,7 @@ func (p *transferProgressDisplay) begin(size int64, filename string, number int)
 	defer p.mu.Unlock()
 	p.unitSize, p.unitDone = size, 0
 	p.describe(filename, number)
+	_ = p.bar.Add64(0) // The bar measures its speed from the first call.
 }
 
 func (p *transferProgressDisplay) advance(filename string, number int, delta int64) {
@@ -97,6 +154,9 @@ func (p *transferProgressDisplay) advance(filename string, number int, delta int
 func (p *transferProgressDisplay) finishUnit() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
 	_ = p.bar.Add64(p.unitSize - p.unitDone)
 	p.unitDone = p.unitSize
 }

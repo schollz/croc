@@ -19,6 +19,7 @@ type requestedChunkQueue struct {
 	workers    sync.WaitGroup
 	compressed bool
 	progress   func(int64, int)
+	file       *fileProgress
 	mu         sync.Mutex
 	ranges     []int64
 	next       int   // index of the current range start in ranges
@@ -97,6 +98,7 @@ func (c *Client) startSenderUnit(attempt *transferAttemptState, file *os.File, s
 	)
 	queue.compressed = compressed
 	queue.progress = progress
+	queue.file = c.events.file.Load()
 	c.senderDataMu.Lock()
 	c.senderChunkQueue = queue
 	c.senderDataAttempt = attempt

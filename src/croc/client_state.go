@@ -152,30 +152,24 @@ func (c *Client) replaceDataConnections(raw []net.Conn) {
 
 func (c *Client) setProgressBar(bar *progressbar.ProgressBar) {
 	c.barMu.Lock()
-	c.bar = bar
+	c.progressUnit = &progressUnit{display: c.progressDisplay, bar: bar}
 	c.barMu.Unlock()
 }
 
-func (c *Client) addProgress(delta int64) {
-	if display := c.progressDisplaySnapshot(); display != nil {
-		display.advance("", 0, delta)
-	}
+func (c *Client) progressUnitSnapshot() *progressUnit {
 	c.barMu.RLock()
-	bar := c.bar
-	c.barMu.RUnlock()
-	if bar != nil {
-		_ = bar.Add64(delta)
+	defer c.barMu.RUnlock()
+	return c.progressUnit
+}
+
+func (c *Client) addProgress(delta int64) {
+	if unit := c.progressUnitSnapshot(); unit != nil {
+		unit.add(delta)
 	}
 }
 
 func (c *Client) finishProgress() {
-	if display := c.progressDisplaySnapshot(); display != nil {
-		display.finishUnit()
-	}
-	c.barMu.RLock()
-	bar := c.bar
-	c.barMu.RUnlock()
-	if bar != nil {
-		_ = bar.Finish()
+	if unit := c.progressUnitSnapshot(); unit != nil {
+		unit.finish()
 	}
 }

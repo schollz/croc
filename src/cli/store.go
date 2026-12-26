@@ -282,13 +282,20 @@ func sendStored(c *cli.Context) error {
 		return fmt.Errorf("invalid --%sexpiration: %w", prefix, err)
 	}
 
+	emit := eventCallback(c)
+	callbacks := storedCallbacks(c.Bool("quiet"), "Uploading")
+	var files []croc.EventFile
+	if emit != nil {
+		callbacks = storedEventCallbacks(emit)
+		files = storedUploadFiles(paths)
+	}
 	client := new(storeclient.Client)
 	result, err := client.UploadWithOptions(
 		c.Context,
 		strings.TrimSpace(c.String(prefix+"url")),
 		paths,
 		storeclient.UploadOptions{Downloads: downloads, Expiration: expiration},
-		storedCallbacks(c.Bool("quiet"), "Uploading"),
+		callbacks,
 	)
 	if !c.Bool("quiet") {
 		fmt.Fprintln(os.Stderr)
@@ -311,6 +318,13 @@ func sendStored(c *cli.Context) error {
 		ExpiresAt:   result.ExpiresAt,
 	}); err != nil {
 		return fmt.Errorf("save stored-transfer revoke receipt: %w", err)
+	}
+	if emit != nil {
+		emit(storeEvent{
+			Type: "store", URL: browserURL, Token: token,
+			ExpiresAt: result.ExpiresAt.UTC(), RevokeID: result.Share.ID,
+		})
+		emitStoredComplete(emit, files)
 	}
 	downloadLimit := fmt.Sprintf("%d verified downloads", result.Downloads)
 	if result.Downloads == 1 {
@@ -346,6 +360,12 @@ func receiveStored(c *cli.Context, value string) error {
 	if c.Bool("stdout") {
 		return errors.New("--stdout is not supported for stored transfers")
 	}
+	emit := eventCallback(c)
+	callbacks := storedCallbacks(c.Bool("quiet"), "Downloading")
+	if emit != nil {
+		callbacks = storedEventCallbacks(emit)
+		emit(croc.PhaseEvent{Type: "phase", Phase: "connecting", Message: "reading the stored transfer"})
+	}
 	client := new(storeclient.Client)
 	manifest, expires, err := client.Inspect(c.Context, share)
 	if err != nil {
@@ -380,7 +400,7 @@ func receiveStored(c *cli.Context, value string) error {
 	options := storeclient.ReceiveOptions{
 		Overwrite: c.Bool("overwrite"),
 		Confirm: func(existing []string) error {
-			return confirmStoredReceive(c, output, existing, colorEnabled)
+			return confirmStoredReceive(c, output, manifest, existing, colorEnabled)
 		},
 	}
 	err = client.ReceiveWithOptions(
@@ -389,19 +409,26 @@ func receiveStored(c *cli.Context, value string) error {
 		manifest,
 		output,
 		options,
-		storedCallbacks(c.Bool("quiet"), "Downloading"),
+		callbacks,
 	)
 	if !c.Bool("quiet") {
 		fmt.Fprintln(os.Stderr)
 	}
+	if err == nil && emit != nil {
+		emitStoredComplete(emit, storedDownloadFiles(manifest))
+	}
 	return err
 }
 
-func confirmStoredReceive(c *cli.Context, output string, existing []string, colorEnabled bool) error {
+func confirmStoredReceive(c *cli.Context, output string, manifest storecrypto.Manifest, existing []string, colorEnabled bool) error {
+	emit := eventCallback(c)
 	for _, name := range existing {
 		destination := filepath.Join(output, name)
 		if c.Bool("yes") {
 			return fmt.Errorf("destination already exists (use --overwrite): %s", destination)
+		}
+		if emit != nil {
+			emit(croc.PromptEvent{Type: "prompt", Kind: "overwrite", Name: name})
 		}
 		choice, inputErr := utils.GetInputContext(c.Context, fmt.Sprintf(
 			"Replace %s? (y/N) ",
@@ -412,6 +439,9 @@ func confirmStoredReceive(c *cli.Context, output string, existing []string, colo
 		}
 	}
 	if !c.Bool("yes") {
+		if emit != nil {
+			emit(croc.PromptEvent{Type: "prompt", Kind: "accept", Files: storedDownloadFiles(manifest)})
+		}
 		choice, inputErr := utils.GetInputContext(c.Context, "Receive these files? (Y/n) ")
 		if inputErr != nil {
 			return inputErr
