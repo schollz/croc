@@ -31,7 +31,7 @@ never downloaded or placed in temporary storage. Text payloads are limited to
 
 Direct protocol operations use a lazily started TypeScript module worker:
 
-- PAKE over exactly pinned `@noble/curves` 2.5.0, with all five Go curves
+- PAKE over exactly pinned `@noble/curves` 2.5.2, with all five Go curves
 - lossless Go-compatible PAKE JSON through `lossless-json` 4.3.4
 - Web Crypto PBKDF2-SHA-256, identity-bound HKDF using HMAC, mutual confirmation,
   and AES-GCM with reusable imported keys per transfer
