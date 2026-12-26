@@ -520,8 +520,8 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 		if sendErr := send(enc); sendErr != nil {
 			return handshakeResult{}, fmt.Errorf("send error: %w", sendErr)
 		}
-		// Half-close write and drain any already-pipelined room frame so TCP sends FIN
-		// after "bad password" instead of resetting the socket with unread recv data.
+		// Signal EOF and drain at most one pipelined room frame. Closing with
+		// unread data can reset the connection before the peer sees the rejection.
 		if cw, ok := c.Connection().(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
@@ -530,8 +530,7 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 			drainDeadline = deadline
 		}
 		if time.Until(drainDeadline) > 0 {
-			_ = c.Connection().SetReadDeadline(drainDeadline)
-			_, _ = io.CopyN(io.Discard, c.Connection(), maxHandshakeRoomSize+32)
+			_, _ = c.ReceiveWithDeadlineLimit(drainDeadline, maxHandshakeRoomSize)
 		}
 		return handshakeResult{}, passwordErr
 	}
@@ -543,15 +542,9 @@ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline ti
 	var earlyRoom []byte
 	if s.fastAdmission != nil && s.banner != "" {
 		earlyDeadline := time.Now().Add(5 * time.Millisecond)
-		if earlyDeadline.After(deadline) {
-			earlyDeadline = deadline
-		}
 		earlyRoom, err = c.ReceiveWithHeaderTimeoutLimit(earlyDeadline, deadline, maxHandshakeRoomSize)
-		if err != nil {
-			if netErr, ok := err.(net.Error); !ok || !netErr.Timeout() {
-				return handshakeResult{}, err
-			}
-			err = nil
+		if err != nil && !errors.Is(err, comm.ErrFirstByteTimeout) {
+			return handshakeResult{}, err
 		}
 	}
 	if len(earlyRoom) > 0 {
