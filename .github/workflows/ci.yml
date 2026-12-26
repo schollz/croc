@@ -111,11 +111,13 @@ jobs:
         run: go test ./src/tcp -run 'Test(AdmissionLimiter|RoomDenials|RelayAdmissionLimits|CanonicalSource|WithAdmissionLimits|ConnectToTCPServerControlContext|PendingHandshake|FirstMessage|HandshakeOptions|EstablishedTransfer|ServerCancellation)'
 
       - name: Test reserved relay listener lifecycle
+        shell: bash
         run: |
           go test ./src/tcp -run '^TestRunWithListener'
           go test ./src/croc -run '^TestLocalRelay(Reservation|Startup)'
 
       - name: Test SSH sharing protocol and lifecycle regressions
+        shell: bash
         run: |
           go test ./src/sshshare
           go test ./src/comm -run 'Test(ReceiveWithDeadlineLimit|NewConnectionContext)'
@@ -128,6 +130,7 @@ jobs:
         run: go test ./src/croc -run '^TestGetFilesInfo'
 
       - name: Test bundle contract and native lifecycle
+        shell: bash
         run: |
           go test ./src/bundle
           go test ./src/croc ./src/message ./src/receivefs -run 'Bundle|ReceiveRename|PublicationCapability'
