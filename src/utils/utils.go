@@ -696,10 +696,7 @@ func IsLocalIP(ipaddress string) bool {
 }
 
 // ZipDirectory writes the contents of source into a zip at destination.
-// Files whose absolute path is present in ignoredPaths are skipped (used by
-// the --git flag to honour .gitignore rules). Files whose zip path contains
-// any string in exclusions (case-insensitive) are also skipped, mirroring
-// the post-walk filter in cli.go for non-zip transfers.
+// It skips ignored absolute paths and case-insensitive substring matches.
 func ZipDirectory(destination string, source string, ignoredPaths map[string]bool, exclusions []string) (err error) {
 	return ZipDirectoryContext(context.Background(), destination, source, ignoredPaths, exclusions)
 }
@@ -720,6 +717,16 @@ func ZipDirectoryWithExactExclusions(destination string, source string, ignoredP
 // ZipDirectoryWithExactExclusions with cancellation support. A canceled or
 // otherwise failed operation removes the incomplete destination archive.
 func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination string, source string, ignoredPaths map[string]bool, exclusions, exactExclusions []string) (err error) {
+	filter := NewFileFilter(exclusions, exactExclusions)
+	if len(ignoredPaths) > 0 {
+		filter.Ignore = func(abs string, _ bool) (bool, error) { return ignoredPaths[abs], nil }
+	}
+	return ZipDirectoryFiltered(ctx, destination, source, filter)
+}
+
+// ZipDirectoryFiltered writes a selected directory using the same walk as a
+// regular transfer. On error, the incomplete archive is removed.
+func ZipDirectoryFiltered(ctx context.Context, destination, source string, filter FileFilter) (err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -796,72 +803,18 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 		}
 	}
 
-	// Second pass: add all other directories and files
-	err = filepath.Walk(source, func(path string, info os.FileInfo, walkErr error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+	err = filter.Walk(ctx, source, baseName, func(path, zipPath string, info os.FileInfo) error {
+		if zipPath == baseName { // already wrote the root header
+			return nil
 		}
-
-		// Skip root directory (we already added it)
-		if path == source {
-			return walkErr
-		}
-
-		if skipDestination && info != nil {
-			absPath, absErr := filepath.Abs(path)
-			if absErr == nil {
-				if info.Mode()&os.ModeSymlink == 0 {
-					if resolvedAbsPath, resolveErr := filepath.EvalSymlinks(absPath); resolveErr == nil {
-						absPath = resolvedAbsPath
-					}
-				}
-				if filepath.Clean(absPath) == filepath.Clean(destinationAbs) {
-					return nil
-				}
+		if skipDestination && info.Mode()&os.ModeSymlink == 0 {
+			resolved := path
+			if realPath, resolveErr := filepath.EvalSymlinks(path); resolveErr == nil {
+				resolved = realPath
 			}
-		}
-
-		// Honour --git: skip paths flagged by .gitignore matching upstream.
-		if len(ignoredPaths) > 0 {
-			absPath, absErr := filepath.Abs(path)
-			if absErr == nil && ignoredPaths[absPath] {
-				return skipZipEntry(info)
+			if resolved == destinationAbs {
+				return nil
 			}
-		}
-
-		// Calculate relative path from source directory
-		relPath, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-
-		// Create zip path with base name structure
-		zipPath := filepath.Join(baseName, relPath)
-		zipPath = filepath.ToSlash(zipPath)
-		relPath = NormalizeRelativePath(relPath)
-
-		// Honour --exclude: case-insensitive substring match against the zip
-		// path, mirroring the post-walk filter in cli.go.
-		if len(exclusions) > 0 {
-			zipPathLower := strings.ToLower(zipPath)
-			for _, exclusion := range exclusions {
-				if strings.Contains(zipPathLower, exclusion) {
-					return skipZipEntry(info)
-				}
-			}
-		}
-		if len(exactExclusions) > 0 {
-			for _, exclusion := range exactExclusions {
-				if relPath == NormalizeRelativePath(exclusion) {
-					return skipZipEntry(info)
-				}
-			}
-		}
-
-		// Check exclusions first because Walk still provides the path
-		// when Lstat fails and info is nil.
-		if walkErr != nil {
-			return walkErr
 		}
 		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
@@ -955,13 +908,6 @@ func ZipDirectoryWithExactExclusionsContext(ctx context.Context, destination str
 	}
 	fmt.Fprintf(os.Stderr, "\n")
 	ReportSkippedSymlinks(ctx, skippedSymlinks)
-	return nil
-}
-
-func skipZipEntry(info os.FileInfo) error {
-	if info != nil && info.IsDir() {
-		return filepath.SkipDir
-	}
 	return nil
 }
 

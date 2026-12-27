@@ -2,14 +2,11 @@ package croc
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-
-	log "github.com/schollz/croc/v11/src/logger"
 )
 
 // Gitignore matching for `croc send --git`.
@@ -311,7 +308,9 @@ func (c *gitIgnoreCache) ruleFor(dir string) (*gitIgnoreRule, error) {
 	var rule *gitIgnoreRule
 	// Use Lstat and require a regular file so symlinked `.gitignore` files are
 	// skipped rather than followed, matching git.
-	if info, err := os.Lstat(ignorePath); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(ignorePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	} else if err == nil && info.Mode().IsRegular() {
 		data, err := os.ReadFile(ignorePath)
 		if err != nil {
 			return nil, err
@@ -378,92 +377,36 @@ func (c *gitIgnoreCache) ancestorRules(abs, cwd string) ([]*gitIgnoreRule, bool,
 	return rules, false, nil
 }
 
-func collectGitIgnoredPaths(ctx context.Context, paths []string) (map[string]bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+// filterFor checks the requested root against its ancestors, then scopes
+// nested rules to the directories visited by the normal file or ZIP walk.
+func (c *gitIgnoreCache) filterFor(abs, cwd string, isDir bool) (ignore func(string, bool) (bool, error), skipped bool, err error) {
+	var active []*gitIgnoreRule
+	if !(isDir && abs == cwd && c.hasGitMarker(abs)) {
+		active, skipped, err = c.ancestorRules(abs, cwd)
+		if err != nil || skipped {
+			return nil, true, err
+		}
 	}
-	ignoredPaths := make(map[string]bool)
-	cache := gitIgnoreCache{rules: map[string]*gitIgnoreRule{}, gitDirs: map[string]bool{}}
-	cwd, _ := os.Getwd()
-	if cwd != "" {
-		cwd = filepath.Clean(cwd)
-	}
-	for _, p := range paths {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	ignore = func(path string, dir bool) (bool, error) {
+		for len(active) > 0 && !isChild(active[len(active)-1].dir, path) {
+			active = active[:len(active)-1]
 		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return nil, err
+		if gitRulesMatch(active, path, dir) {
+			return true, nil
 		}
-		info, statErr := os.Lstat(p)
-		if statErr != nil {
-			continue
-		}
-		isDir := info.IsDir()
-		isRepoRoot := isDir && cache.hasGitMarker(abs)
-		var ancestors []*gitIgnoreRule
-		if !(isRepoRoot && abs == cwd) {
-			var ancestorIgnored bool
-			if ancestors, ancestorIgnored, err = cache.ancestorRules(abs, cwd); err != nil {
-				return nil, err
+		if dir {
+			rule, err := c.ruleFor(path)
+			if err != nil {
+				return false, err
 			}
-			if ancestorIgnored || gitRulesMatch(ancestors, abs, isDir) {
-				ignoredPaths[abs] = true
-				continue
+			if rule != nil {
+				active = append(active, rule)
 			}
 		}
-		if isDir {
-			if err = gitWalk(ctx, abs, ancestors, &cache, ignoredPaths); err != nil {
-				return nil, err
-			}
-		}
+		return false, nil
 	}
-	return ignoredPaths, nil
-}
-
-func gitWalk(ctx context.Context, dir string, active []*gitIgnoreRule, cache *gitIgnoreCache, files map[string]bool) error {
-	type frame struct {
-		dir   string
-		saved []*gitIgnoreRule
-	}
-	var frames []frame
-
-	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err != nil {
-			return err
-		}
-		for len(frames) > 0 && !isChild(frames[len(frames)-1].dir, path) {
-			active = frames[len(frames)-1].saved
-			frames = frames[:len(frames)-1]
-		}
-		if path != dir && gitRulesMatch(active, path, info.IsDir()) {
-			files[path] = true
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !info.IsDir() {
-			return nil
-		}
-		rule, ruleErr := cache.ruleFor(path)
-		if ruleErr != nil {
-			return ruleErr
-		}
-		if rule != nil {
-			frames = append(frames, frame{dir: path, saved: active})
-			active = append(active[:len(active):len(active)], rule)
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, context.Canceled) {
-		log.Errorf("filepath error")
-	}
-	return err
+	skipped, err = ignore(abs, isDir)
+	return ignore, skipped, err
 }
 
 func isChild(parentPath, childPath string) bool {

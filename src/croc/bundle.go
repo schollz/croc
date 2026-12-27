@@ -359,7 +359,6 @@ func (c *Client) requestNextBundleUnit() error {
 				continue
 			}
 			c.FilesToTransferCurrentNum = index
-			c.numberOfTransferredFiles++
 			return c.recipientGetFileReady(false)
 		}
 		if c.bundleState().lifecycle.LastID == ^uint32(0) {

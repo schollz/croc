@@ -353,7 +353,7 @@ func (s *Server) Start() error {
 // readiness with ctx (falling back to defaultDERPReadyWait when ctx has no
 // deadline). Once startup succeeds, the server remains active until Close is
 // called.
-func (s *Server) StartContext(ctx context.Context) error {
+func (s *Server) StartContext(ctx context.Context) (err error) {
 	if s.lb != nil {
 		return errors.New("tailcat: Server.Start called twice")
 	}
@@ -385,6 +385,12 @@ func (s *Server) StartContext(ctx context.Context) error {
 	}
 
 	lb := newLocoBackend(priv)
+	defer func() {
+		if err != nil {
+			_ = lb.Close()
+			s.lb = nil
+		}
+	}()
 	lb.logf = logf
 	lb.dm = &tailcfg.DERPMap{}
 	mak.Set(&lb.dm.Regions, reg.RegionID, reg)
@@ -480,16 +486,9 @@ func (s *Server) StartContext(ctx context.Context) error {
 	s.lb = lb
 	sys.Engine.Get().SetFilter(s.buildFilter())
 	if err := lb.Start(); err != nil {
-		_ = lb.Close()
-		s.lb = nil
 		return err
 	}
-	if err := waitForDERP(ctx, lb, defaultDERPReadyWait); err != nil {
-		_ = lb.Close()
-		s.lb = nil
-		return err
-	}
-	return nil
+	return waitForDERP(ctx, lb, defaultDERPReadyWait)
 }
 
 const defaultDERPReadyWait = 15 * time.Second
@@ -1669,10 +1668,14 @@ func (c *Client) ensureStarted(ctx context.Context) error {
 // setup calls. A concurrent first use may ping twice; the handshake
 // is idempotent.
 func (c *Client) up(ctx context.Context) error {
+	// Even after the handshake, ensureStarted checks for a closed client.
+	if err := c.ensureStarted(ctx); err != nil {
+		return err
+	}
 	if c.upDone.Load() {
 		return nil
 	}
-	_, err := c.Ping(ctx)
+	_, err := c.ping(ctx)
 	return err
 }
 
@@ -1688,17 +1691,19 @@ func (c *Client) Ping(ctx context.Context) (PingResult, error) {
 	if err := c.ensureStarted(ctx); err != nil {
 		return zero, err
 	}
-	res, err := c.ping(ctx)
-	if err == nil {
-		c.upDone.Store(true)
-	}
-	return res, err
+	return c.ping(ctx)
 }
 
 const (
 	meowRetryInitial = 250 * time.Millisecond
 	meowRetryMax     = time.Second
 )
+
+// magicsock.errDropDerpPacket is unexported. Keep the dependency on its
+// wording here until Tailscale exposes a sentinel or predicate.
+func derpQueueFull(err error) bool {
+	return strings.Contains(err.Error(), "too many DERP packets queued")
+}
 
 // ping sends a meow ping (retrying with exponential backoff until acknowledged
 // or ctx expires) and waits for the meowed ack. The client must be started.
@@ -1735,14 +1740,12 @@ func (c *Client) ping(ctx context.Context) (PingResult, error) {
 	for {
 		select {
 		case <-c.meowWait:
+			c.upDone.Store(true)
 			return PingResult{time.Since(t0)}, nil
 		case <-timer.C:
-			if err := sendPing(); err != nil {
-				// magicsock.errDropDerpPacket is unexported; if an earlier meow
-				// is already in flight, keep waiting for its ack or ctx.Done().
-				if !strings.Contains(err.Error(), "too many DERP packets queued") {
-					return zero, err
-				}
+			// A queued ping can still be acknowledged even if the retry drops.
+			if err := sendPing(); err != nil && !derpQueueFull(err) {
+				return zero, err
 			}
 			delay = min(delay*2, meowRetryMax)
 			timer.Reset(delay)

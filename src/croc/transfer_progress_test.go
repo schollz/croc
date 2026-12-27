@@ -33,10 +33,19 @@ func TestBundleProgressSharesOneLineAcrossMixedUnits(t *testing.T) {
 
 			c.setProgressBar(c.newProgressBar(1, "empty.bin", 0))
 			c.finishProgress()
-			c.setProgressBar(c.newProgressBar(20, "individual.bin", 0))
-			c.addProgress(9)
+			// The partial request and full retry share one logical file.
+			c.FilesToTransferCurrentNum = 3
+			c.CurrentFileChunkRanges = []int64{10, 0, 1}
+			c.beginFileRequest()
+			c.addProgress(10)
 			c.finishProgress()
+			c.CurrentFileChunkRanges = nil
+			c.beginFileRequest()
+			c.addProgress(20)
 			c.finishProgress()
+			if got := bar.State().CurrentBytes; got != 33 || c.finishedNum != 4 || c.numberOfTransferredFiles != 1 {
+				t.Fatalf("after retry: bytes=%v, completed=%d, transferred=%d", got, c.finishedNum, c.numberOfTransferredFiles)
+			}
 
 			progress = c.newBundleProgress([]int{4, 5}, []int64{0, 8})
 			progress(0, 10) // A chunk can cross a member boundary.

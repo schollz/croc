@@ -141,10 +141,7 @@ func TestTailcat(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("close client: %v", err)
 	}
-	if _, err := c.DialTCP(ctx, netip.MustParseAddrPort("192.0.2.1:123")); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("DialTCP after close = %v; want net.ErrClosed", err)
-	}
-
+	checkClosedClient(t, c)
 }
 
 // TestHalfClose tests that a client's write shutdown (CloseWrite)
@@ -467,17 +464,30 @@ func TestClientDialAfterCanceledDiscoveryAndClose(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("close client: %v", err)
 	}
-	if _, err := c.DialTCPPort(t.Context(), 80); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("DialTCPPort after close = %v; want net.ErrClosed", err)
-	}
-	if _, err := c.Dial(t.Context(), "tcp", "example.com:80"); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("Dial after close = %v; want net.ErrClosed", err)
-	}
-	if _, err := c.DialTCP(t.Context(), netip.MustParseAddrPort("192.0.2.1:80")); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("DialTCP after close = %v; want net.ErrClosed", err)
-	}
+	checkClosedClient(t, c)
 	if n := fetches.Load(); n != 1 {
 		t.Fatalf("DERP map fetches = %d; want 1", n)
+	}
+}
+
+func checkClosedClient(t *testing.T, c *Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := c.DialTCPPort(ctx, 80); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DialTCPPort after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.Dial(ctx, "tcp", "example.com:80"); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Dial after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.DialTCP(ctx, netip.MustParseAddrPort("192.0.2.1:80")); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DialTCP after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.Ping(ctx); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Ping after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.DiscoPing(ctx); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DiscoPing after close = %v; want net.ErrClosed", err)
 	}
 }
 
@@ -526,6 +536,10 @@ func TestServerStartWaitsForDERPReadyAndCleansUpOnTimeout(t *testing.T) {
 	}
 	if badSrv.lb != nil {
 		t.Fatal("StartContext failure left non-nil locoBackend")
+	}
+	badSrv.Region = reg
+	if err := badSrv.Start(); err != nil {
+		t.Fatalf("retry after timeout: %v", err)
 	}
 }
 
