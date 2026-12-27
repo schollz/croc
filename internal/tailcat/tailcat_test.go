@@ -417,6 +417,70 @@ func TestFetchDERPMapMemoryCache(t *testing.T) {
 	}
 }
 
+func TestClientDialAfterCanceledDiscoveryAndClose(t *testing.T) {
+	t.Parallel()
+
+	var fetches atomic.Int32
+	firstFetch := make(chan struct{})
+	srvDone := make(chan struct{})
+	derpMapSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fetches.Add(1) == 1 {
+			close(firstFetch)
+			select {
+			case <-r.Context().Done():
+			case <-srvDone:
+			}
+			return
+		}
+		fmt.Fprint(w, `{"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"127.0.0.1"}]}}}`)
+	}))
+	t.Cleanup(derpMapSrv.Close)
+	t.Cleanup(func() { close(srvDone) })
+
+	blob := (&ConnInfo{
+		ServerPublic: NodePublic{key.NewNode().Public()},
+		RegionID:     1,
+	}).ConnBlob()
+	c := &Client{
+		Server:     blob,
+		DERPMapURL: derpMapSrv.URL,
+		Logf:       mkLogger(t, "client"),
+	}
+	t.Cleanup(func() { c.Close() })
+
+	pingCtx, cancelPing := context.WithCancel(t.Context())
+	go func() {
+		select {
+		case <-firstFetch:
+			cancelPing()
+		case <-t.Context().Done():
+			cancelPing()
+		}
+	}()
+	if _, err := c.Ping(pingCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first Ping = %v; want context.Canceled", err)
+	}
+	cancelPing()
+	if c.lb == nil || c.started {
+		t.Fatalf("unexpected client state after canceled discovery: lb=%v started=%v", c.lb, c.started)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("close client: %v", err)
+	}
+	if _, err := c.DialTCPPort(t.Context(), 80); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DialTCPPort after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.Dial(t.Context(), "tcp", "example.com:80"); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Dial after close = %v; want net.ErrClosed", err)
+	}
+	if _, err := c.DialTCP(t.Context(), netip.MustParseAddrPort("192.0.2.1:80")); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("DialTCP after close = %v; want net.ErrClosed", err)
+	}
+	if n := fetches.Load(); n != 1 {
+		t.Fatalf("DERP map fetches = %d; want 1", n)
+	}
+}
+
 func TestServerStartWaitsForDERPReadyAndCleansUpOnTimeout(t *testing.T) {
 	t.Parallel()
 

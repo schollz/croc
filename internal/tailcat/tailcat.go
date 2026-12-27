@@ -1465,9 +1465,10 @@ type Client struct {
 
 	serverAddr netip.Addr
 
-	startMu sync.Mutex      // guards key, started, and the one-time startup work
+	startMu sync.Mutex      // guards key, started, closed, and the one-time startup work
 	key     key.NodePrivate // the effective node identity; Key or generated
 	started bool
+	closed  bool
 
 	upDone atomic.Bool // whether the server has meowed us at least once
 }
@@ -1607,6 +1608,7 @@ func (c *Client) PublicKey() key.NodePublic {
 func (c *Client) Close() error {
 	c.startMu.Lock()
 	defer c.startMu.Unlock()
+	c.closed = true
 	if c.lb == nil {
 		return nil // never used
 	}
@@ -1629,6 +1631,9 @@ type PingResult struct {
 func (c *Client) ensureStarted(ctx context.Context) error {
 	c.startMu.Lock()
 	defer c.startMu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
 	if c.started {
 		return nil
 	}
