@@ -1587,6 +1587,92 @@ func TestGetFilesInfoEmptyFolderIsRelative(t *testing.T) {
 	}
 }
 
+// TestGetFilesInfoEntersLinkedFolder covers "croc send ." after "cd link" and
+// "croc send link/": the files are sent in a folder named like the link. Links
+// inside the folder and a link sent by its name stay links, shown with "@".
+func TestGetFilesInfoEntersLinkedFolder(t *testing.T) {
+	kept := []string{"link/.gitignore", "link/empty/", "link/inner@", "link/sub/file.txt"}
+	all := append([]string{"link/a.log"}, kept...)
+	zipFolders := []string{"link/", "link/sub/"}
+	for _, tt := range []struct {
+		name, cwd, path string
+		zip, git        bool
+		want            []string
+	}{
+		{name: "current directory", cwd: "link", path: ".", want: all},
+		{name: "parent directory", cwd: "link/sub", path: "..", want: all},
+		{name: "trailing slash", cwd: ".", path: "link/", want: all},
+		{name: "git", cwd: "link", path: ".", git: true, want: kept},
+		{name: "zip", cwd: "link", path: ".", zip: true, want: append(zipFolders, all...)},
+		{name: "zip trailing slash", cwd: ".", path: "link/", zip: true, want: append(zipFolders, all...)},
+		{name: "git zip", cwd: "link", path: ".", zip: true, git: true, want: append(zipFolders, kept...)},
+		{name: "link name", cwd: ".", path: "link", want: []string{"./link@"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := t.TempDir()
+			target := filepath.Join(parent, "target")
+			assert.NoError(t, os.MkdirAll(filepath.Join(target, "empty"), 0o755))
+			assert.NoError(t, os.MkdirAll(filepath.Join(target, "sub"), 0o755))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, ".gitignore"), []byte("*.log\n"), 0o644))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, "a.log"), []byte("x"), 0o644))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, "sub", "file.txt"), []byte("x"), 0o644))
+			if err := os.Symlink("sub", filepath.Join(target, "inner")); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+			assert.NoError(t, os.Symlink("target", filepath.Join(parent, "link")))
+			t.Chdir(filepath.Join(parent, filepath.FromSlash(tt.cwd)))
+
+			files, emptyFolders, _, err := GetFilesInfo([]string{tt.path}, tt.zip, tt.git, nil)
+			if err != nil {
+				t.Fatalf("GetFilesInfo: %v", err)
+			}
+			var got []string
+			add := func(name string, mode os.FileMode) {
+				if mode&os.ModeSymlink != 0 {
+					name += "@"
+				}
+				got = append(got, name)
+			}
+			for _, file := range append(files, emptyFolders...) {
+				add(file.FolderRemote+file.Name, file.Mode)
+			}
+			if tt.zip {
+				assert.Equal(t, []string{"./link.zip"}, got)
+				archive, err := zip.OpenReader("link.zip")
+				if err != nil {
+					t.Fatalf("open zip: %v", err)
+				}
+				defer archive.Close()
+				got = nil
+				for _, file := range archive.File {
+					add(file.Name, file.Mode())
+				}
+			}
+			assert.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
+
+// "link/../photos" is disk/photos here, not the linked folder called photos.
+func TestGetFilesInfoDoesNotEnterOtherLinkedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. before links")
+	}
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"disk/target", "disk/photos", "private"} {
+		assert.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	assert.NoError(t, os.WriteFile("private/file.txt", []byte("x"), 0o644))
+	assert.NoError(t, os.Symlink("disk/target", "link"))
+	assert.NoError(t, os.Symlink("private", "photos"))
+
+	files, _, _, err := GetFilesInfo([]string{"link/../photos/"}, false, false, nil)
+	assert.NoError(t, err)
+	for _, file := range files {
+		assert.NotEqual(t, "file.txt", file.Name)
+	}
+}
+
 func TestGetFilesInfoSkipsDirectoryJunctions(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("NTFS junctions are Windows-only")

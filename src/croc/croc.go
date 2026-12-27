@@ -1134,8 +1134,12 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		if err = ctx.Err(); err != nil {
 			return
 		}
+		lstat := os.Lstat
+		if last := filepath.Base(fpath); last == "." || last == ".." {
+			lstat = os.Stat // After "cd link", Lstat(".") is the link on Windows.
+		}
 		var stat os.FileInfo
-		if stat, err = os.Lstat(fpath); err != nil {
+		if stat, err = lstat(fpath); err != nil {
 			return
 		}
 		var absPath string
@@ -1146,6 +1150,11 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		name, rel := filepath.Base(absPath), stat.Name()
 		if stat.IsDir() {
 			rel = "."
+			// After "cd link", the absolute path of "." is the link. For
+			// "link/../dir", it can be a link to another folder.
+			if entry, _ := os.Lstat(absPath); !os.SameFile(stat, entry) {
+				filter.LinkedFolder = stat
+			}
 		}
 		if filter.Excluded(name, rel) {
 			continue

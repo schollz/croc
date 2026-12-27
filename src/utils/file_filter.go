@@ -14,6 +14,10 @@ type FileFilter struct {
 	substrings []string
 	exact      map[string]bool
 	Ignore     func(absPath string, isDir bool) (bool, error)
+
+	// LinkedFolder is the folder to walk if the root may be a link to it.
+	// Walk does not enter a link that leads elsewhere.
+	LinkedFolder os.FileInfo
 }
 
 // NewFileFilter normalizes command-line or library exclusions once per transfer.
@@ -52,13 +56,18 @@ func (f FileFilter) Walk(ctx context.Context, root, base string, visit func(absP
 	if err != nil {
 		return err
 	}
-	return filepath.WalkDir(root, func(absPath string, entry fs.DirEntry, walkErr error) error {
+	start := root
+	if target, _ := os.Stat(root); os.SameFile(f.LinkedFolder, target) {
+		start += string(os.PathSeparator) // WalkDir does not enter a link without it.
+	}
+	return filepath.WalkDir(start, func(absPath string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if walkErr != nil {
 			return walkErr
 		}
+		absPath = filepath.Clean(absPath)
 		name := base
 		if absPath != root {
 			rel, err := filepath.Rel(root, absPath)
