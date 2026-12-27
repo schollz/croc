@@ -1840,6 +1840,11 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 			return err
 		}
 	}
+	// Receivers refuse the whole transfer over one bad name, so check the names
+	// they will see before showing a code.
+	if _, _, err = validateReceiveMetadata(fileInfosForWire(filesInfo), fileInfosForWire(emptyFoldersToTransfer)); err != nil {
+		return fmt.Errorf("receivers would refuse these files: %w", err)
+	}
 	c.EmptyFoldersToTransfer = emptyFoldersToTransfer
 	c.TotalNumberFolders = totalNumberFolders
 	c.TotalNumberOfContents = len(filesInfo)

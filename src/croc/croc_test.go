@@ -1540,6 +1540,31 @@ func TestSendRejectsFoldersMergedBySpaceConversion(t *testing.T) {
 	}
 }
 
+func TestSendRejectsNamesThatReceiversRefuse(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		files, folders []FileInfo
+		want           error
+	}{
+		{"same name twice", []FileInfo{{FolderRemote: "./", Name: "a.txt"}, {FolderRemote: "./", Name: "a.txt"}}, nil, receivefs.ErrPathCollision},
+		{"names that differ in case", []FileInfo{{FolderRemote: "docs/", Name: "README"}, {FolderRemote: "docs/", Name: "readme"}}, nil, receivefs.ErrPathCollision},
+		{"names that differ in the kind of space", []FileInfo{{FolderRemote: "./", Name: "a b"}, {FolderRemote: "./", Name: "a\u202fb"}}, nil, receivefs.ErrPathCollision},
+		{"colon", []FileInfo{{FolderRemote: "./", Name: "10:30.txt"}}, nil, receivefs.ErrUnsafePath},
+		{"empty folder", nil, []FileInfo{{FolderRemote: "docs/aux/"}}, receivefs.ErrUnsafePath},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sender, err := newTestClient(Options{
+				IsSender: true, SharedSecret: "refused-names-test", DisableLocal: true,
+				DisableClipboard: true, RelayAddress: "127.0.0.1:0",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert.ErrorIs(t, sender.Send(tt.files, tt.folders, 1), tt.want)
+		})
+	}
+}
+
 func TestRemoteFolderPath(t *testing.T) {
 	tests := []struct {
 		name       string
