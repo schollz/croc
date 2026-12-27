@@ -545,6 +545,8 @@ func (c *Client) redactError(err error) error {
 	)
 }
 
+type peerErrorCause struct{ error }
+
 type transferDisconnectError struct {
 	err error
 }
@@ -1959,7 +1961,12 @@ func countSendFolders(files, emptyFolders []FileInfo) (int, error) {
 
 // Send sends the selected files and empty folders.
 func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, totalNumberFolders int) (err error) {
-	defer func() { err = c.redactError(err) }()
+	defer func() {
+		if cause, ok := context.Cause(c.stop.ctx).(peerErrorCause); ok && errors.Is(err, context.Canceled) {
+			err = cause.error
+		}
+		err = c.redactError(err)
+	}()
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
@@ -3236,9 +3243,9 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 	case message.TypeError:
 		// c.spinner.Stop()
 		log.Trace("Peer initiates interruption of my loops and goroutines")
-		c.stop.Cancel()
-		fmt.Print("\r")
 		err = fmt.Errorf("peer error: %s", m.Message)
+		c.stop.cancelWithCause(peerErrorCause{err})
+		fmt.Print("\r")
 		return true, err
 	case message.TypeFileInfo:
 		done, err = c.processMessageFileInfo(m)

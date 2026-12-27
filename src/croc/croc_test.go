@@ -2769,6 +2769,30 @@ func TestReconnectFallsBackToRememberedRelay(t *testing.T) {
 	assert.Equal(t, relayAddress, receiver.Options.RelayAddress)
 }
 
+func TestSendReportsPeerRefusalAfterCancellation(t *testing.T) {
+	c := recipientReadyTestClient(t, 1)
+	payload, err := message.Encode(c.Key, message.Message{Type: message.TypeError, Message: "refusing files"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.processMessage(payload, nil)
+	assert.EqualError(t, err, "peer error: refusing files")
+	if c.stop.ctx.Err() != context.Canceled {
+		t.Fatal("peer refusal did not cancel the sender")
+	}
+
+	// Start with the cancellation already visible so neither route has to win a race.
+	assert.EqualError(t, c.Send(c.FilesToTransfer, nil, 0), "peer error: refusing files")
+}
+
+func TestSendPreservesCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	c := &Client{Options: Options{IsSender: true}, stop: newStop(ctx)}
+	cancel(errors.New("caller stopped transfer"))
+
+	assert.Equal(t, context.Canceled, c.Send([]FileInfo{{Name: "a.txt"}}, nil, 0))
+}
+
 func TestSenderWaitsPastAlternateRouteTimeoutAfterRouteIsReady(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := &Client{stop: newStop(t.Context()), senderRouteReady: make(chan struct{})}

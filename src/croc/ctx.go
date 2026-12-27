@@ -16,7 +16,7 @@ import (
 // stop manages graceful shutdown
 type stop struct {
 	ctx        context.Context
-	cancel     context.CancelFunc
+	cancel     context.CancelCauseFunc
 	cancelOnce sync.Once
 	doneOnce   sync.Once
 	stopChan   chan struct{} //peerdiscovery
@@ -37,7 +37,7 @@ func newStop(ctx context.Context) *stop {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.ctx, s.cancel = context.WithCancel(ctx)
+	s.ctx, s.cancel = context.WithCancelCause(ctx)
 
 	return s
 }
@@ -114,9 +114,13 @@ func (s *stop) ctxErr() error {
 
 // Cancel initiates interruption of my loops and goroutines
 func (s *stop) Cancel() {
+	s.cancelWithCause(nil)
+}
+
+func (s *stop) cancelWithCause(err error) {
 	s.cancelOnce.Do(func() {
 		log.Trace("croc Cancel")
-		s.cancel()
+		s.cancel(err)
 	})
 }
 
