@@ -1260,6 +1260,7 @@ func (lb *locoBackend) Start() error {
 	e.SetSelfNode(nm.SelfNode)
 	lb.sys.Netstack.Get().UpdateNetstackIPs(nm)
 	mc.SetNetworkUp(true)
+	mc.ForceSetNearestDERP(derpRegion)
 	lb.logf("NetworkMap: %v", logger.AsJSON(nm))
 
 	// Install the live per-peer config sources. WireGuard peers are
