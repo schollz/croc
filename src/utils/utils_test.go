@@ -533,6 +533,19 @@ func TestFindOpenPorts(t *testing.T) {
 	}
 }
 
+func TestIsLocalUnicastIP(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:9009", "10.0.0.1", "[::1]:9009", "[fe80::1%eth0]:9009", "[fd00::1]:9009", "[::ffff:192.168.1.1]:9009"} {
+		assert.True(t, IsLocalUnicastIP(addr), addr)
+	}
+	for _, addr := range []string{"224.0.0.1", "[ff02::1]:9009"} {
+		assert.True(t, IsLocalIP(addr), addr)
+		assert.False(t, IsLocalUnicastIP(addr), addr)
+	}
+	for _, addr := range []string{"8.8.8.8", "relay.example", "[2001:db8::1]:9009"} {
+		assert.False(t, IsLocalUnicastIP(addr), addr)
+	}
+}
+
 func TestIsLocalIP(t *testing.T) {
 	assert.True(t, IsLocalIP("192.168.0.14:9009"))
 	assert.True(t, IsLocalIP("127.0.0.1:9009"))

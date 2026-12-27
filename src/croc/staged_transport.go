@@ -8,10 +8,11 @@ import (
 
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/tcp"
 )
 
 func stagedRelayIndices(portCount int) []int {
-	count := min(portCount, 2, 8)
+	count := min(portCount, 2, tcp.MaxRelayDataPorts)
 	indices := make([]int, count)
 	for i := range indices {
 		indices[i] = i
@@ -20,7 +21,7 @@ func stagedRelayIndices(portCount int) []int {
 }
 
 func relayRampIndices(portCount int) []int {
-	limit := min(portCount, 8)
+	limit := min(portCount, tcp.MaxRelayDataPorts)
 	if limit <= 2 {
 		return nil
 	}

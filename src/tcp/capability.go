@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// MaxRelayDataPorts is the number of data channels a transfer can use in
+// addition to its control connection.
+const MaxRelayDataPorts = 8
+
 const (
 	fastAdmissionPrefix = "croc-fast-admission-v1:"
 	fastAdmissionTTL    = 30 * time.Second
@@ -50,8 +54,8 @@ type RelayCapabilitySet struct {
 // NewRelayCapabilitySet creates a capability group for one control port and
 // maxStreams advertised data ports.
 func NewRelayCapabilitySet(maxStreams int) (*RelayCapabilitySet, error) {
-	if maxStreams <= 0 || maxStreams > 8 {
-		return nil, fmt.Errorf("fast admission stream count must be between 1 and 8")
+	if maxStreams <= 0 || maxStreams > MaxRelayDataPorts {
+		return nil, fmt.Errorf("fast admission stream count must be between 1 and %d", MaxRelayDataPorts)
 	}
 	key := make([]byte, 32)
 	instanceBytes := make([]byte, 12)

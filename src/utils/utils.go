@@ -682,17 +682,24 @@ func FindOpenPorts(host string, portNumStart, numPorts int) (openPorts []int) {
 }
 
 // IsLocalIP reports whether the host is a loopback, private, or link-local IP literal.
-func IsLocalIP(ipaddress string) bool {
-	host, _, err := net.SplitHostPort(ipaddress)
-	if err != nil {
-		// No port, e.g. a bare "127.0.0.1" or "10.0.0.5".
-		host = ipaddress
+func IsLocalIP(address string) bool {
+	ip := literalIP(address)
+	return isLocalUnicast(ip) || ip.IsLinkLocalMulticast()
+}
+
+// IsLocalUnicastIP excludes multicast destinations from relay connection probes.
+func IsLocalUnicastIP(address string) bool { return isLocalUnicast(literalIP(address)) }
+
+func isLocalUnicast(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+func literalIP(address string) netip.Addr {
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		address = host
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+	ip, _ := netip.ParseAddr(address)
+	return ip
 }
 
 // ZipDirectory writes the contents of source into a zip at destination.

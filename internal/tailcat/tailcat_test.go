@@ -617,3 +617,29 @@ func TestClientPingRetriesUntilPeerReady(t *testing.T) {
 		t.Fatalf("Ping did not recover after retry: %v", err)
 	}
 }
+
+func TestServerStartWithUnresponsiveSTUN(t *testing.T) {
+	t.Parallel()
+	dm := integration.RunDERPAndSTUN(t, mkLogger(t, "local"), "127.0.0.1")
+	// Keep DERP reachable but direct STUN to a socket that never replies.
+	silent, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	region := dm.Regions[1]
+	region.Nodes[0].STUNPort = silent.LocalAddr().(*net.UDPAddr).Port
+	srv := &Server{Logf: mkLogger(t, "server"), Region: region}
+	defer srv.Close()
+	// An automatic netcheck takes about three seconds with silent STUN.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := srv.StartContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{Server: srv.ConnBlob(), Logf: mkLogger(t, "client")}
+	defer client.Close()
+	if _, err := client.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
