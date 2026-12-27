@@ -3,7 +3,6 @@ package tcp
 import (
 	"bytes"
 	"context"
-	"net"
 	"testing"
 	"time"
 
@@ -11,13 +10,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func beforeRoomConn(t *testing.T, address string) *comm.Comm {
+	t.Helper()
+	conn, err := comm.NewConnectionContext(t.Context(), address, time.Second)
+	require.NoError(t, err)
+	t.Cleanup(conn.Close)
+	timer := time.AfterFunc(5*time.Second, conn.Close)
+	t.Cleanup(func() { timer.Stop() })
+	return conn
+}
+
+func expectPeerMessage(t *testing.T, peer *comm.Comm, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := peer.ReceiveWithDeadline(deadline)
+		require.NoError(t, err)
+		if !bytes.Equal(got, []byte{1}) {
+			require.Equal(t, want, string(got))
+			return
+		}
+	}
+}
+
 func TestHandshakeTCPServerBeforeRoomDoesNotJoinUntilCalled(t *testing.T) {
 	s, address, stop := startConfiguredTestServer(t, WithBanner("9010,9011"))
 	defer stop()
 
-	conn, err := comm.NewConnectionContext(t.Context(), address, time.Second)
-	require.NoError(t, err)
-	defer conn.Close()
+	conn := beforeRoomConn(t, address)
 
 	banner, _, _, _, err := HandshakeTCPServerBeforeRoom(conn, "pass123")
 	require.NoError(t, err)
@@ -36,47 +56,27 @@ func TestHandshakeTCPServerBeforeRoomJoinsSameSocket(t *testing.T) {
 	_, address, stop := startConfiguredTestServer(t, WithBanner("9010,9011"))
 	defer stop()
 
-	conn, err := comm.NewConnectionContext(t.Context(), address, time.Second)
-	require.NoError(t, err)
-	defer conn.Close()
+	conn := beforeRoomConn(t, address)
 
 	banner, _, _, join, err := HandshakeTCPServerBeforeRoom(conn, "pass123")
 	require.NoError(t, err)
 	require.Equal(t, "9010,9011", banner)
 
-	joined := make(chan error, 1)
-	go func() {
-		joined <- join("same-socket-room")
-	}()
-
+	require.NoError(t, join("same-socket-room"))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	peer, _, _, _, err := ConnectToTCPServerControlContext(ctx, address, "pass123", "same-socket-room", time.Second)
 	require.NoError(t, err)
 	defer peer.Close()
-
-	require.NoError(t, <-joined)
-
-	want := []byte("hello-pre-room")
-	require.NoError(t, conn.Send(want))
-	for {
-		got, recvErr := peer.Receive()
-		require.NoError(t, recvErr)
-		if bytes.Equal(got, []byte{1}) {
-			continue
-		}
-		require.Equal(t, want, got)
-		break
-	}
+	require.NoError(t, conn.Send([]byte("hello-pre-room")))
+	expectPeerMessage(t, peer, "hello-pre-room")
 }
 
 func TestHandshakeTCPServerBeforeRoomRejectsBadPassword(t *testing.T) {
 	_, address, stop := startConfiguredTestServer(t, WithBanner("9010,9011"))
 	defer stop()
 
-	conn, err := comm.NewConnectionContext(t.Context(), address, time.Second)
-	require.NoError(t, err)
-	defer conn.Close()
+	conn := beforeRoomConn(t, address)
 
 	_, _, _, join, err := HandshakeTCPServerBeforeRoom(conn, "wrong-password")
 	require.EqualError(t, err, "bad password")
@@ -88,55 +88,21 @@ func TestHandshakeTCPServerBeforeRoomHonorsPreRoomCloseWithWaitingPeer(t *testin
 	_, address, stop := startConfiguredTestServer(t, WithBanner("9010,9011"))
 	defer stop()
 
-	// Sender waits in the room for a peer message.
-	senderReady := make(chan struct{})
-	waitingDone := make(chan error, 1)
-	senderMsg := make(chan []byte, 1)
-	go func() {
-		sender, _, _, _, err := ConnectToTCPServerControlContext(t.Context(), address, "pass123", "real-room", 5*time.Second)
-		if err != nil {
-			waitingDone <- err
-			return
-		}
-		defer sender.Close()
-		close(senderReady)
-		for {
-			msg, recvErr := sender.Receive()
-			if recvErr != nil {
-				waitingDone <- recvErr
-				return
-			}
-			if bytes.Equal(msg, []byte{1}) {
-				continue
-			}
-			senderMsg <- msg
-			waitingDone <- nil
-			return
-		}
-	}()
-	<-senderReady
-
-	// Probe and close before calling join; waiting sender must remain untouched.
-	conn, err := comm.NewConnectionContext(t.Context(), address, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sender, _, _, _, err := ConnectToTCPServerControlContext(ctx, address, "pass123", "real-room")
 	require.NoError(t, err)
+	defer sender.Close()
+
+	conn := beforeRoomConn(t, address)
 	_, _, _, _, err = HandshakeTCPServerBeforeRoom(conn, "pass123")
 	require.NoError(t, err)
 	conn.Close()
 
-	select {
-	case err := <-waitingDone:
-		t.Fatalf("closing before join unexpectedly disturbed waiting sender: %v", err)
-	case <-time.After(150 * time.Millisecond):
-	}
-
-	// Real receiver can still pair with the waiting sender and exchange data.
-	realConn, err := net.DialTimeout("tcp", address, time.Second)
-	require.NoError(t, err)
-	receiver := comm.New(realConn)
-	defer receiver.Close()
+	// The sender can still pair with the real receiver after the probe closes.
+	receiver := beforeRoomConn(t, address)
 	_, _, _, err = HandshakeTCPServerCapability(receiver, "pass123", "real-room")
 	require.NoError(t, err)
 	require.NoError(t, receiver.Send([]byte("real-peer")))
-	require.NoError(t, <-waitingDone)
-	require.Equal(t, []byte("real-peer"), <-senderMsg)
+	expectPeerMessage(t, sender, "real-peer")
 }

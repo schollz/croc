@@ -3,12 +3,14 @@ package croc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRaceRelayTCPUsesFirstReachableAddress(t *testing.T) {
@@ -25,12 +27,9 @@ func TestRaceRelayTCPUsesFirstReachableAddress(t *testing.T) {
 		}
 	}()
 
-	connection, address, err := raceRelayTCP(
-		context.Background(),
-		[]string{"127.0.0.1:1", listener.Addr().String()},
-		time.Second,
-		time.Millisecond,
-	)
+	race := relayRace{stagger: time.Millisecond, dial: relayDialer(time.Second)}
+	route, err := race.run(t.Context(), []string{"127.0.0.1:1", listener.Addr().String()})
+	connection, address := route.connection, route.address
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,7 @@ func TestRaceRelayTCPUsesFirstReachableAddress(t *testing.T) {
 }
 
 func TestRaceRelayTCPRejectsEmptyAddressList(t *testing.T) {
-	if _, _, err := raceRelayTCP(context.Background(), nil, time.Second, 0); err == nil {
+	if _, err := (relayRace{}).run(t.Context(), nil); err == nil {
 		t.Fatal("empty address list succeeded")
 	}
 }
@@ -74,7 +73,7 @@ func TestRaceRelayTCPClosesSimultaneousLoser(t *testing.T) {
 	}
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	dial := func(_ context.Context, address string, _ time.Duration) (*comm.Comm, error) {
+	dial := func(_ context.Context, address string) (*comm.Comm, error) {
 		started <- struct{}{}
 		select {
 		case <-release:
@@ -86,10 +85,10 @@ func TestRaceRelayTCPClosesSimultaneousLoser(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	result := make(chan rawRelayDialResult, 1)
+	result := make(chan relayCandidate, 1)
 	go func() {
-		connection, address, err := raceRelayTCPWithDialer(ctx, addresses, time.Second, 0, dial)
-		result <- rawRelayDialResult{connection: connection, address: address, err: err}
+		route, err := (relayRace{dial: dial}).run(ctx, addresses)
+		result <- relayCandidate{route: route, err: err}
 	}()
 	for range connections {
 		select {
@@ -99,7 +98,7 @@ func TestRaceRelayTCPClosesSimultaneousLoser(t *testing.T) {
 		}
 	}
 	close(release)
-	var winner rawRelayDialResult
+	var winner relayCandidate
 	select {
 	case winner = <-result:
 	case <-ctx.Done():
@@ -109,10 +108,10 @@ func TestRaceRelayTCPClosesSimultaneousLoser(t *testing.T) {
 		t.Fatal(winner.err)
 	}
 	winnerIndex := 0
-	if winner.address == addresses[1] {
+	if winner.route.address == addresses[1] {
 		winnerIndex = 1
 	}
-	if winner.address != addresses[winnerIndex] || winner.connection != connections[winnerIndex] {
+	if winner.route.address != addresses[winnerIndex] || winner.route.connection != connections[winnerIndex] {
 		t.Fatal("returned connection does not match its address")
 	}
 	if _, err := peers[1-winnerIndex].Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
@@ -124,7 +123,7 @@ func TestRaceRelayTCPClosesSimultaneousLoser(t *testing.T) {
 		writeDone <- err
 	}()
 	var received [1]byte
-	if _, err := io.ReadFull(winner.connection.Connection(), received[:]); err != nil {
+	if _, err := io.ReadFull(winner.route.connection.Connection(), received[:]); err != nil {
 		t.Fatalf("winning connection is not usable: %v", err)
 	}
 	if err := <-writeDone; err != nil || received[0] != 'x' {
@@ -141,7 +140,7 @@ func TestRaceRelayTCPCancelsPendingDial(t *testing.T) {
 	connection := comm.New(local)
 	pending := make(chan struct{})
 	canceled := make(chan struct{})
-	dial := func(ctx context.Context, address string, _ time.Duration) (*comm.Comm, error) {
+	dial := func(ctx context.Context, address string) (*comm.Comm, error) {
 		if address == "127.0.0.1:1" {
 			select {
 			case <-pending:
@@ -155,7 +154,8 @@ func TestRaceRelayTCPCancelsPendingDial(t *testing.T) {
 		close(canceled)
 		return nil, ctx.Err()
 	}
-	winner, address, err := raceRelayTCPWithDialer(ctx, []string{"127.0.0.1:1", "127.0.0.1:2"}, time.Second, 0, dial)
+	route, err := (relayRace{dial: dial}).run(ctx, []string{"127.0.0.1:1", "127.0.0.1:2"})
+	winner, address := route.connection, route.address
 	if err != nil || winner != connection || address != "127.0.0.1:1" {
 		t.Fatalf("unexpected winner: address=%q, error=%v", address, err)
 	}
@@ -167,6 +167,11 @@ func TestRaceRelayTCPCancelsPendingDial(t *testing.T) {
 }
 
 func TestRelayControlCancellationClosesPendingHandshake(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testRelayHandshakeCancellation(t, true) })
+	t.Run("public", func(t *testing.T) { testRelayHandshakeCancellation(t, false) })
+}
+
+func testRelayHandshakeCancellation(t *testing.T, local bool) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -180,11 +185,17 @@ func TestRelayControlCancellationClosesPendingHandshake(t *testing.T) {
 		}
 	}()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	client := &Client{Options: Options{RelayPassword: "pass", RoomName: "room"}}
 	result := make(chan error, 1)
 	go func() {
-		_, connectErr := client.connectRelayControlContext(ctx, listener.Addr().String())
+		var connectErr error
+		if local {
+			_, connectErr = client.connectLocalRelayControlContext(ctx, "", listener.Addr().String())
+		} else {
+			_, connectErr = client.connectRelayControlContext(ctx, listener.Addr().String())
+		}
 		result <- connectErr
 	}()
 	var serverConnection net.Conn
@@ -197,9 +208,7 @@ func TestRelayControlCancellationClosesPendingHandshake(t *testing.T) {
 	cancel()
 	select {
 	case err := <-result:
-		if err == nil {
-			t.Fatal("canceled relay handshake succeeded")
-		}
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		t.Fatal("canceled relay handshake remained blocked")
 	}
@@ -228,13 +237,77 @@ func TestNormalizeRelayAddress(t *testing.T) {
 	}
 }
 
-func TestRelayCandidateTimeout(t *testing.T) {
-	if got := relayCandidateTimeout(0); got != 6*time.Second {
-		t.Fatalf("relayCandidateTimeout(0) = %v, want 6s", got)
+func TestRelayRaceBoundsAndDeduplicatesCandidates(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	addresses := []string{"", "127.0.0.1", " 127.0.0.1:9009 "}
+	for i := 1; i <= maxConcurrentRelayCandidates; i++ {
+		addresses = append(addresses, fmt.Sprintf("127.0.0.1:%d", 9010+i))
 	}
-	for _, index := range []int{1, 2, 5} {
-		if got := relayCandidateTimeout(index); got != 3*time.Second {
-			t.Fatalf("relayCandidateTimeout(%d) = %v, want 3s", index, got)
+	started := make(chan string, len(addresses))
+	release := make(chan struct{})
+	race := relayRace{dial: func(ctx context.Context, addr string) (*comm.Comm, error) {
+		started <- addr
+		select {
+		case <-release:
+			return nil, errors.New("unreachable")
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
+	}}
+	done := make(chan error, 1)
+	go func() { _, err := race.run(ctx, addresses); done <- err }()
+	for range maxConcurrentRelayCandidates {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("dial slots did not fill")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("too many simultaneous relay attempts")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "unreachable")
+	case <-ctx.Done():
+		t.Fatal("queued candidates did not finish")
+	}
+	require.Len(t, started, 1, "exactly one unique candidate should have been queued")
+}
+
+func TestRelayRaceCancellationDuringAdmission(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, peer := net.Pipe()
+	defer peer.Close()
+	defer client.Close()
+	joining := make(chan struct{})
+	race := relayRace{
+		dial: func(context.Context, string) (*comm.Comm, error) { return comm.New(client), nil },
+		prepare: func(context.Context, *relayControlResult) (func() error, error) {
+			return func() error {
+				close(joining)
+				_, err := client.Read(make([]byte, 1))
+				return err
+			}, nil
+		},
+	}
+	done := make(chan error, 1)
+	go func() { _, err := race.run(ctx, []string{"127.0.0.1"}); done <- err }()
+	select {
+	case <-joining:
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("room admission did not start")
+	}
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("room admission remained blocked")
 	}
 }

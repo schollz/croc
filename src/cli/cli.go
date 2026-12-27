@@ -1432,7 +1432,7 @@ func relay(c *cli.Context) (err error) {
 	}
 
 	tcpPorts := strings.Join(ports[1:], ",")
-	capabilitySet, capabilityErr := tcp.NewRelayCapabilitySet(min(len(ports)-1, 8))
+	capabilitySet, capabilityErr := tcp.NewRelayCapabilitySet(min(len(ports)-1, tcp.MaxRelayDataPorts))
 	if capabilityErr != nil {
 		return capabilityErr
 	}

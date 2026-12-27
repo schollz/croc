@@ -6,25 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
+	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/tcp"
+	"github.com/schollz/croc/v11/src/utils"
 	"github.com/schollz/peerdiscovery"
 )
 
 const (
-	relayHappyEyeballsDelay       = 50 * time.Millisecond
-	relayDiscoveryStagger         = 75 * time.Millisecond
-	firstRelayCandidateTimeout    = 6 * time.Second
+	relayHappyEyeballsDelay = 50 * time.Millisecond
+	relayDiscoveryStagger   = 75 * time.Millisecond
+	// The primary gets one probe read window plus setup time. This is a
+	// total budget for dialing, relay admission and both peer responses.
+	firstRelayCandidateTimeout    = localProbeReadTimeout + time.Second
 	fallbackRelayCandidateTimeout = 3 * time.Second
 	localControlDialTimeout       = time.Second
 	localCandidateProbeBudget     = 3 * time.Second
 	localDataPortProbeTimeout     = 1500 * time.Millisecond
-	maxProbedRelayDataPorts       = 8
+	maxConcurrentRelayCandidates  = 8
 )
 
 func relayCandidateTimeout(index int) time.Duration {
@@ -34,12 +38,6 @@ func relayCandidateTimeout(index int) time.Duration {
 		return firstRelayCandidateTimeout
 	}
 	return fallbackRelayCandidateTimeout
-}
-
-type rawRelayDialResult struct {
-	connection *comm.Comm
-	address    string
-	err        error
 }
 
 type relayControlResult struct {
@@ -81,8 +79,14 @@ func (c *Client) connectReceiverPublicRelayControl(ctx context.Context, addresse
 				err = attemptCtx.Err()
 			}
 			route.connection.Close()
+			log.Debugf("sender authentication on relay candidate %d failed", i)
+		} else {
+			log.Debugf("relay control candidate %d failed", i)
 		}
 		cancel()
+		if ctx.Err() != nil {
+			return relayControlResult{}, ctx.Err()
+		}
 		failures = append(failures, fmt.Errorf("%s: %w", address, err))
 	}
 	return relayControlResult{}, fmt.Errorf("could not authenticate a sender on the known relays: %w", errors.Join(failures...))
@@ -94,69 +98,117 @@ type receiverRelayAttempt struct {
 	err    error
 }
 
-func raceRelayTCP(ctx context.Context, addresses []string, timeout, stagger time.Duration) (*comm.Comm, string, error) {
-	return raceRelayTCPWithDialer(ctx, addresses, timeout, stagger, func(ctx context.Context, address string, timeout time.Duration) (*comm.Comm, error) {
-		return comm.NewConnectionContext(ctx, address, timeout)
-	})
+// A raw TCP race finishes at connect. Local candidates also authenticate and
+// probe their data ports in parallel, but only the coordinator may join a room.
+type relayRace struct {
+	// A sender advertises one control port for all its interface IPs.
+	// Discovered and public addresses already include the port.
+	port    string
+	stagger time.Duration
+	dial    func(context.Context, string) (*comm.Comm, error)
+	prepare func(context.Context, *relayControlResult) (join func() error, err error)
 }
 
-func raceRelayTCPWithDialer(ctx context.Context, addresses []string, timeout, stagger time.Duration, dial func(context.Context, string, time.Duration) (*comm.Comm, error)) (*comm.Comm, string, error) {
-	unique := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		address = normalizeRelayAddress(address)
-		if address == "" {
-			continue
-		}
-		seen := slices.Contains(unique, address)
-		if !seen {
-			unique = append(unique, address)
-		}
-	}
-	if len(unique) == 0 {
-		return nil, "", errors.New("found no addresses to connect")
-	}
+type relayCandidate struct {
+	route     relayControlResult
+	join      func() error
+	stopClose func() bool
+	err       error
+}
 
+func (r relayRace) start(ctx context.Context, address string, results chan<- relayCandidate) {
+	conn, err := r.dial(ctx, address)
+	candidate := relayCandidate{route: relayControlResult{address: address, connection: conn}}
+	if err != nil {
+		candidate.err = fmt.Errorf("relay control dial: %w", err)
+	} else {
+		// Keep the socket tied to the race through preparation, handoff and
+		// room admission. Canceling the race closes every socket except the winner.
+		candidate.stopClose = context.AfterFunc(ctx, conn.Close)
+		if r.prepare != nil {
+			candidate.join, candidate.err = r.prepare(ctx, &candidate.route)
+		}
+	}
+	select {
+	case results <- candidate:
+	case <-ctx.Done():
+	}
+}
+
+func (r relayRace) run(ctx context.Context, addresses []string) (relayControlResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make(chan rawRelayDialResult)
-	for i, address := range unique {
-		delay := time.Duration(i) * stagger
-		go func(address string, delay time.Duration) {
-			if delay > 0 {
-				timer := time.NewTimer(delay)
-				defer timer.Stop()
-				select {
-				case <-timer.C:
-				case <-ctx.Done():
-					return
-				}
-			}
-			connection, err := dial(ctx, address, timeout)
-			result := rawRelayDialResult{connection: connection, address: address, err: err}
-			select {
-			case results <- result:
-			case <-ctx.Done():
-				if connection != nil {
-					connection.Close()
-				}
-			}
-		}(address, delay)
-	}
-
+	results := make(chan relayCandidate)
+	seen := make(map[string]bool)
 	var failures []error
-	for range unique {
-		select {
-		case result := <-results:
-			if result.err == nil && result.connection != nil {
-				cancel()
-				return result.connection, result.address, nil
+	var next <-chan time.Time
+	active := 0
+	for len(addresses) > 0 || active > 0 {
+		if err := ctx.Err(); err != nil {
+			return relayControlResult{}, err
+		}
+		// Normalize lazily so large peer lists cannot allocate a goroutine
+		// and timer per address or delay cancellation before the first dial.
+		if len(addresses) > 0 && active < maxConcurrentRelayCandidates && next == nil {
+			address := strings.TrimSpace(addresses[0])
+			addresses = addresses[1:]
+			if address == "" {
+				continue
 			}
-			failures = append(failures, fmt.Errorf("%s: %w", result.address, result.err))
+			if r.port != "" {
+				address = net.JoinHostPort(address, r.port)
+			}
+			address = normalizeRelayAddress(address)
+			if seen[address] {
+				continue
+			}
+			seen[address] = true
+			active++
+			go r.start(ctx, address, results)
+			if len(addresses) > 0 && r.stagger > 0 {
+				next = time.After(r.stagger)
+			}
+			continue
+		}
+		select {
 		case <-ctx.Done():
-			return nil, "", ctx.Err()
+			return relayControlResult{}, ctx.Err()
+		case <-next:
+			next = nil
+		case candidate := <-results:
+			active--
+			if err := ctx.Err(); err != nil {
+				return relayControlResult{}, err
+			}
+			if candidate.err == nil && candidate.join != nil {
+				candidate.err = candidate.join()
+			}
+			if candidate.stopClose != nil {
+				candidate.stopClose()
+			}
+			ctxErr := ctx.Err()
+			if ctxErr == nil && candidate.err == nil {
+				return candidate.route, nil
+			}
+			if candidate.route.connection != nil {
+				candidate.route.connection.Close()
+			}
+			if ctxErr != nil {
+				return relayControlResult{}, ctxErr
+			}
+			failures = append(failures, fmt.Errorf("%s: %w", candidate.route.address, candidate.err))
 		}
 	}
-	return nil, "", errors.Join(failures...)
+	if len(failures) == 0 {
+		return relayControlResult{}, errors.New("found no addresses to connect")
+	}
+	return relayControlResult{}, errors.Join(failures...)
+}
+
+func relayDialer(timeout time.Duration) func(context.Context, string) (*comm.Comm, error) {
+	return func(ctx context.Context, address string) (*comm.Comm, error) {
+		return comm.NewConnectionContext(ctx, address, timeout)
+	}
 }
 
 func (c *Client) connectRelayControl(addresses ...string) (relayControlResult, error) {
@@ -168,10 +220,12 @@ func (c *Client) connectRelayControl(addresses ...string) (relayControlResult, e
 }
 
 func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...string) (relayControlResult, error) {
-	connection, address, err := raceRelayTCP(ctx, addresses, 5*time.Second, relayHappyEyeballsDelay)
+	race := relayRace{stagger: relayHappyEyeballsDelay, dial: relayDialer(5 * time.Second)}
+	route, err := race.run(ctx, addresses)
 	if err != nil {
 		return relayControlResult{}, err
 	}
+	connection := route.connection
 	stopClose := context.AfterFunc(ctx, connection.Close)
 	banner, externalIP, capability, err := tcp.HandshakeTCPServerCapability(connection, c.Options.RelayPassword, c.Options.RoomName)
 	closeStopped := stopClose()
@@ -187,64 +241,59 @@ func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...st
 		connection.Close()
 		return relayControlResult{}, context.Canceled
 	}
-	return relayControlResult{
-		connection: connection,
-		address:    address,
-		banner:     banner,
-		externalIP: externalIP,
-		capability: capability,
-	}, nil
+	route.banner, route.externalIP, route.capability = banner, externalIP, capability
+	return route, nil
 }
 
-type localRelayProbeResult struct {
-	result    relayControlResult
-	join      func(room string) error
-	stopClose func() bool
-	err       error
+// Only the first tcp.MaxRelayDataPorts rooms can carry chunks. Parse exactly the
+// same port list for reachability probes, transfers and reconnects.
+func relayDataPorts(banner string) ([]string, error) {
+	ports := strings.SplitN(banner, ",", tcp.MaxRelayDataPorts+1)
+	ports = ports[:min(len(ports), tcp.MaxRelayDataPorts)]
+	for i, raw := range ports {
+		port := strings.TrimSpace(raw)
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return nil, fmt.Errorf("invalid relay data port at index %d", i)
+		}
+		ports[i] = port
+	}
+	return ports, nil
 }
 
-func isLocalRelayAddress(address string) bool {
+func probeRelayDataPorts(ctx context.Context, address, banner string, dial func(context.Context, string) error) error {
+	ports, err := relayDataPorts(banner)
+	if err != nil {
+		return err
+	}
+	// Validate all candidates before room admission. Only probe local unicast IPs.
+	if !utils.IsLocalUnicastIP(address) {
+		return nil
+	}
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return false
+		return err
 	}
-	ip := net.ParseIP(strings.Split(host, "%")[0])
-	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
-}
-
-func probeRelayDataPorts(ctx context.Context, host string, ports []string, dial func(context.Context, string) error) bool {
-	if len(ports) == 0 {
-		return false
-	}
-	limit := min(len(ports), maxProbedRelayDataPorts)
-	trimmed := make([]string, limit)
-	for i, rawPort := range ports[:limit] {
-		port := strings.TrimSpace(rawPort)
-		if port == "" {
-			return false
-		}
-		trimmed[i] = port
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, localDataPortProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, localDataPortProbeTimeout)
 	defer cancel()
-	results := make(chan error, limit)
-	for _, port := range trimmed {
-		go func(p string) {
-			results <- dial(probeCtx, net.JoinHostPort(host, p))
-		}(port)
+	results := make(chan error, len(ports))
+	for _, port := range ports {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		go func() { results <- dial(ctx, net.JoinHostPort(host, port)) }()
 	}
-	for range limit {
+	for range ports {
 		select {
 		case err := <-results:
 			if err != nil {
-				cancel()
-				return false
+				return err
 			}
-		case <-probeCtx.Done():
-			return false
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
-	return true
+	return ctx.Err()
 }
 
 func dialLocalRelayDataPort(ctx context.Context, address string) error {
@@ -255,111 +304,28 @@ func dialLocalRelayDataPort(ctx context.Context, address string) error {
 	return err
 }
 
-// connectLocalRelayControlContext authenticates against candidate local relays
-// in parallel. For private, loopback, and link-local candidates it pauses
-// before sending the room name, verifies the advertised data ports accept TCP
-// connections, and joins the room on only the winning socket so unreachable
-// data ports never consume the sender's room.
-func (c *Client) connectLocalRelayControlContext(ctx context.Context, addresses ...string) (relayControlResult, error) {
-	unique := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		address = normalizeRelayAddress(address)
-		if address == "" || slices.Contains(unique, address) {
-			continue
-		}
-		unique = append(unique, address)
+func (c *Client) prepareLocalRelay(ctx context.Context, route *relayControlResult) (func() error, error) {
+	banner, ip, capability, join, err := tcp.HandshakeTCPServerBeforeRoom(route.connection, c.Options.RelayPassword)
+	if err != nil {
+		return nil, fmt.Errorf("local relay authentication: %w", err)
 	}
-	if len(unique) == 0 {
-		return relayControlResult{}, errors.New("found no addresses to connect")
+	if err := probeRelayDataPorts(ctx, route.address, banner, dialLocalRelayDataPort); err != nil {
+		return nil, fmt.Errorf("local relay data port probe: %w", err)
 	}
+	route.banner, route.externalIP, route.capability = banner, ip, capability
+	return func() error { return join(c.Options.RoomName) }, nil
+}
 
-	probeCtx, cancelProbes := context.WithTimeout(ctx, localCandidateProbeBudget)
-	defer cancelProbes()
-
-	results := make(chan localRelayProbeResult, len(unique))
-	for i, address := range unique {
-		delay := time.Duration(i) * relayHappyEyeballsDelay
-		go func(addr string, delay time.Duration) {
-			if delay > 0 {
-				timer := time.NewTimer(delay)
-				defer timer.Stop()
-				select {
-				case <-timer.C:
-				case <-probeCtx.Done():
-					results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, probeCtx.Err())}
-					return
-				}
-			}
-			connection, err := comm.NewConnectionContext(probeCtx, addr, localControlDialTimeout)
-			if err != nil {
-				results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, err)}
-				return
-			}
-			stopClose := context.AfterFunc(probeCtx, connection.Close)
-			banner, externalIP, capability, join, err := tcp.HandshakeTCPServerBeforeRoom(connection, c.Options.RelayPassword)
-			if err != nil {
-				stopClose()
-				connection.Close()
-				results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, err)}
-				return
-			}
-			if isLocalRelayAddress(addr) {
-				host, _, _ := net.SplitHostPort(addr)
-				if !probeRelayDataPorts(probeCtx, host, strings.Split(banner, ","), dialLocalRelayDataPort) {
-					stopClose()
-					connection.Close()
-					if probeCtx.Err() != nil {
-						results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, probeCtx.Err())}
-					} else {
-						results <- localRelayProbeResult{err: fmt.Errorf("%s: advertised data ports unreachable", addr)}
-					}
-					return
-				}
-			}
-			results <- localRelayProbeResult{
-				result: relayControlResult{
-					connection: connection,
-					address:    addr,
-					banner:     banner,
-					externalIP: externalIP,
-					capability: capability,
-				},
-				join:      join,
-				stopClose: stopClose,
-			}
-		}(address, delay)
+func (c *Client) connectLocalRelayControlContext(ctx context.Context, port string, addresses ...string) (relayControlResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, localCandidateProbeBudget)
+	defer cancel()
+	race := relayRace{
+		port:    port,
+		stagger: relayHappyEyeballsDelay,
+		dial:    relayDialer(localControlDialTimeout),
+		prepare: c.prepareLocalRelay,
 	}
-
-	var failures []error
-	for range unique {
-		select {
-		case cand := <-results:
-			if cand.err != nil {
-				failures = append(failures, cand.err)
-				continue
-			}
-			if cand.join != nil {
-				if err := cand.join(c.Options.RoomName); err != nil {
-					cand.stopClose()
-					cand.result.connection.Close()
-					failures = append(failures, fmt.Errorf("%s: %w", cand.result.address, err))
-					continue
-				}
-			}
-			stopped := cand.stopClose()
-			if !stopped || ctx.Err() != nil {
-				cand.result.connection.Close()
-				if err := ctx.Err(); err != nil {
-					return relayControlResult{}, err
-				}
-				return relayControlResult{}, probeCtx.Err()
-			}
-			return cand.result, nil
-		case <-ctx.Done():
-			return relayControlResult{}, ctx.Err()
-		}
-	}
-	return relayControlResult{}, errors.Join(failures...)
+	return race.run(ctx, addresses)
 }
 
 func discoveredRelayAddresses(discoveries []peerdiscovery.Discovered) []string {
@@ -378,8 +344,7 @@ func discoveredRelayAddresses(discoveries []peerdiscovery.Discovered) []string {
 }
 
 // connectReceiverRelayControl overlaps LAN discovery with the public relay
-// dial. Only the winning raw address joins a room within each route attempt,
-// and every losing authenticated connection is closed.
+// dial. Each route serializes room admission and closes losing sockets.
 func (c *Client) connectReceiverRelayControl(publicAddresses ...string) (relayControlResult, bool, error) {
 	routeCtx, cancel := context.WithCancel(c.stop.ctx)
 	defer cancel()
@@ -435,7 +400,7 @@ func (c *Client) connectReceiverRelayControl(publicAddresses ...string) (relayCo
 			}
 			localPending = true
 			go func() {
-				result, err := c.connectLocalRelayControlContext(routeCtx, addresses...)
+				result, err := c.connectLocalRelayControlContext(routeCtx, "", addresses...)
 				attempt := receiverRelayAttempt{result: result, local: true, err: err}
 				select {
 				case attempts <- attempt:
@@ -452,6 +417,7 @@ func (c *Client) connectReceiverRelayControl(publicAddresses ...string) (relayCo
 				publicPending = false
 			}
 			if attempt.err != nil {
+				log.Debugf("relay route failed: %v", c.redactError(attempt.err))
 				failures = append(failures, attempt.err)
 				continue
 			}

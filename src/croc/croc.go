@@ -1427,19 +1427,24 @@ type senderRouteResult struct {
 
 // The sender chooses the data ports. A receiver must join every advertised
 // room, including after a reconnect, or it will miss chunks.
-func (c *Client) setRelayPorts(banner string) {
+func (c *Client) setRelayPorts(banner string) error {
 	if c.Options.IsSender && c.Options.NoMultiplexing {
-		first, _, _ := strings.Cut(banner, ",")
-		c.Options.RelayPorts = []string{first}
-		return
+		banner, _, _ = strings.Cut(banner, ",")
 	}
-	c.Options.RelayPorts = strings.Split(banner, ",")
+	ports, err := relayDataPorts(banner)
+	if err != nil {
+		return err
+	}
+	c.Options.RelayPorts = ports
+	return nil
 }
 
 func (c *Client) runReadySenderRoute(route relayControlResult, local bool) senderRouteResult {
+	if err := c.setRelayPorts(route.banner); err != nil {
+		return senderRouteResult{err: err}
+	}
 	c.setRelayControlRoute(route.address, route.capability, local)
 	c.setConnection(0, route.connection)
-	c.setRelayPorts(route.banner)
 	log.Debug("exchanged header message")
 	c.markSenderRouteReady()
 	return senderRouteResult{
@@ -1740,6 +1745,9 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 		case <-c.stop.ctx.Done():
 			err = c.stop.ctx.Err()
 		}
+		if err == nil {
+			err = c.setRelayPorts(banner)
+		}
 		if err != nil {
 			conn.Close()
 			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
@@ -1748,7 +1756,6 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 		c.setRelayControlRoute(address, capability, c.relayControlRouteIsPeerToPeer(address))
 		c.setConnection(0, conn)
 		c.Options.RoomName = room
-		c.setRelayPorts(banner)
 		c.ExternalIP = ipaddr
 		return nil
 	}
@@ -2123,17 +2130,7 @@ func (c *Client) Receive() (err error) {
 		}
 
 		if len(ips) > 1 {
-			port := ips[0]
-			ips = ips[1:]
-			candidates := make([]string, 0, len(ips))
-			for _, ip := range ips {
-				ip = strings.TrimSpace(ip)
-				if ip == "" {
-					continue
-				}
-				candidates = append(candidates, net.JoinHostPort(ip, port))
-			}
-			if localRoute, errConn := c.connectLocalRelayControlContext(c.stop.ctx, candidates...); errConn != nil {
+			if localRoute, errConn := c.connectLocalRelayControlContext(c.stop.ctx, ips[0], ips[1:]...); errConn != nil {
 				log.Debug(c.redactError(errConn))
 				log.Debug("could not connect to local relay candidates; using relay")
 			} else {
@@ -2150,10 +2147,12 @@ func (c *Client) Receive() (err error) {
 		}
 	}
 
+	if err = c.setRelayPorts(banner); err != nil {
+		return err
+	}
 	if err = c.connection(0).Send(handshakeRequest); err != nil {
 		log.Errorf("handshake send error: %v", err)
 	}
-	c.setRelayPorts(banner)
 	log.Debug("exchanged header message")
 	c.setReceiveStatus(receiveStatusWaitingForSender)
 	err = c.transferWithReconnect(func(attempt int) error {
@@ -2852,7 +2851,7 @@ func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferA
 }
 
 func (c *Client) activateRelayDataChannels(attempt *transferAttemptState) (err error) {
-	limit := min(len(c.Options.RelayPorts), 8)
+	limit := min(len(c.Options.RelayPorts), tcp.MaxRelayDataPorts)
 	indices := make([]int, limit)
 	for i := range indices {
 		indices[i] = i
@@ -2880,7 +2879,7 @@ func (c *Client) openRelayDataChannels(attempt *transferAttemptState, indices []
 	errc := make(chan error, len(indices))
 	wg.Add(len(indices))
 	for _, index := range indices {
-		if index < 0 || index >= len(c.Options.RelayPorts) || index >= 8 {
+		if index < 0 || index >= len(c.Options.RelayPorts) || index >= tcp.MaxRelayDataPorts {
 			wg.Done()
 			errc <- fmt.Errorf("invalid relay data index %d", index)
 			continue

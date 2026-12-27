@@ -81,3 +81,41 @@ func TestLegacyRelayLookupHonorsCancellation(t *testing.T) {
 	_, err = client.connectReceiverPublicRelayControl(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestLegacyRelayLookupAllowsSlowPrimary(t *testing.T) {
+	relay := startTestRelay(t, 1)
+	opts := Options{
+		IsSender: true, SharedSecret: "compat-right", RelayAddress: relay.address,
+		RelayPassword: "pass123", Curve: "p256", Transport: TransportRelay,
+	}
+	sender, err := newTestClient(opts)
+	require.NoError(t, err)
+	opts.IsSender = false
+	opts.Transport = TransportAuto
+	opts.RelayCandidates = []string{relay.address}
+	recv, err := newTestClient(opts)
+	require.NoError(t, err)
+	defer cancelClients(sender, recv)
+	sender.localIPLookup = func() ([]string, error) {
+		time.Sleep(fallbackRelayCandidateTimeout + 500*time.Millisecond)
+		return []string{"127.0.0.1"}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	route, err := sender.connectRelayControlContext(ctx, relay.address)
+	require.NoError(t, err)
+	defer route.connection.Close()
+	done := make(chan error, 1)
+	go func() { done <- sender.senderWaitForHandshake(route.connection) }()
+	result, err := recv.connectReceiverPublicRelayControl(ctx, relay.address)
+	require.NoError(t, err)
+	defer result.connection.Close()
+	require.True(t, result.probeAuthenticated)
+	require.NoError(t, result.connection.Send(handshakeRequest))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("sender still waiting for handshake")
+	}
+}
