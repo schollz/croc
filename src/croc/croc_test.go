@@ -1318,30 +1318,29 @@ func TestCrocSymlink(t *testing.T) {
 	assert.Equal(t, resolvedTarget, resolvedLink)
 }
 func TestCrocIgnoreGit(t *testing.T) {
-	log.SetLevel("trace")
-	defer os.Remove(".gitignore")
-	time.Sleep(300 * time.Millisecond)
-
-	time.Sleep(1 * time.Second)
-	file, err := os.Create(".gitignore")
-	if err != nil {
-		log.Errorf("error creating file")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"LICENSE", "croc.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
 	}
-	_, err = file.WriteString("LICENSE")
-	if err != nil {
-		log.Errorf("error writing to file")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("LICENSE\n"), 0o644); err != nil {
+		t.Fatalf("write .gitignore: %v", err)
 	}
-	time.Sleep(1 * time.Second)
-	// due to how files are ignored in this function, all we have to do to test is make sure LICENSE doesn't get included in FilesInfo.
-	filesInfo, _, _, errGet := GetFilesInfo([]string{"../../LICENSE", ".gitignore", "croc.go"}, false, true, []string{})
+	filesInfo, _, _, errGet := GetFilesInfo([]string{"LICENSE", ".gitignore", "croc.go"}, false, true, []string{})
 	if errGet != nil {
-		t.Errorf("failed to get minimal info: %v", errGet)
+		t.Fatalf("failed to get minimal info: %v", errGet)
 	}
+	var got []string
 	for _, file := range filesInfo {
 		if strings.Contains(file.Name, "LICENSE") {
 			t.Errorf("test failed, should ignore LICENSE")
 		}
+		got = append(got, file.Name)
 	}
+	slices.Sort(got)
+	assert.Equal(t, []string{".gitignore", "croc.go"}, got)
 }
 
 func TestGetFilesInfoUnmatchedWildcards(t *testing.T) {

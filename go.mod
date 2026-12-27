@@ -15,7 +15,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24
 	github.com/minio/highwayhash v1.0.4
 	github.com/rivo/uniseg v0.4.7
-	github.com/sabhiram/go-gitignore v0.0.0-20210923224102-525f6e181f06
 	github.com/schollz/pake/v3 v3.2.2
 	github.com/schollz/peerdiscovery v1.7.6
 	github.com/schollz/pqpake v0.1.0

@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/denisbrodbeck/machineid"
-	ignore "github.com/sabhiram/go-gitignore"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/pake/v3"
 	"github.com/schollz/peerdiscovery"
@@ -1065,72 +1064,6 @@ func (c *Client) closeReceiveFilesystem() {
 	}
 }
 
-// helper function to walk each subfolder and parses against an ignore file.
-// returns a hashmap Key: Absolute filepath, Value: boolean (true=ignore)
-func gitWalk(ctx context.Context, dir string, gitObj *ignore.GitIgnore, files map[string]bool) error {
-	var ignoredDir bool
-	var current string
-	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err != nil {
-			return err
-		}
-		if isChild(current, path) && ignoredDir {
-			files[path] = true
-			return nil
-		}
-		if info.IsDir() && filepath.Base(path) == filepath.Base(dir) {
-			ignoredDir = false // Skip applying ignore rules for root directory
-			return nil
-		}
-		// Match the path relative to the .gitignore rather than the base name,
-		// so patterns such as "/dist" and "docs/generated/" behave as in git.
-		relPath, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			relPath = info.Name()
-		}
-		if gitObj.MatchesPath(gitIgnorePath(relPath, info.IsDir())) {
-			files[path] = true
-			ignoredDir = true
-			current = path
-			return nil
-		} else {
-			files[path] = false
-			ignoredDir = false
-			return nil
-		}
-	})
-	if err != nil && !errors.Is(err, context.Canceled) {
-		log.Errorf("filepath error")
-	}
-	return err
-}
-
-// gitIgnorePath returns path in the form .gitignore patterns match against:
-// forward slashes, plus a trailing slash for a directory so that directory
-// patterns such as "node_modules/" match it.
-func gitIgnorePath(path string, isDir bool) string {
-	path = filepath.ToSlash(path)
-	if isDir && !strings.HasSuffix(path, "/") {
-		path += "/"
-	}
-	return path
-}
-
-func isChild(parentPath, childPath string) bool {
-	relPath, err := filepath.Rel(parentPath, childPath)
-	if err != nil {
-		return false
-	}
-	// Only "." or a component that is exactly ".." (optionally followed by more
-	// path segments) means childPath is not under parentPath. A bare HasPrefix
-	// on ".." wrongly rejects legitimate children whose name merely starts with
-	// ".." (e.g. "..cache"), matching the pathWithin helper in utils.
-	return relPath != ".." && !strings.HasPrefix(relPath, ".."+string(os.PathSeparator))
-}
-
 // This function retrieves the important file information
 // for every file that will be transferred
 func GetFilesInfo(fnames []string, zipfolder bool, ignoreGit bool, exclusions []string) (filesInfo []FileInfo, emptyFolders []FileInfo, totalNumberFolders int, err error) {
@@ -1181,49 +1114,8 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 
 	ignoredPaths := make(map[string]bool)
 	if ignoreGit {
-		if err = ctx.Err(); err != nil {
+		if ignoredPaths, err = collectGitIgnoredPaths(ctx, paths); err != nil {
 			return
-		}
-		wd, wdErr := os.Stat(".gitignore")
-		if wdErr == nil {
-			gitIgnore, gitErr := ignore.CompileIgnoreFile(wd.Name())
-			if gitErr == nil {
-				for _, path := range paths {
-					abs, absErr := filepath.Abs(path)
-					if absErr != nil {
-						err = absErr
-						return
-					}
-					info, statErr := os.Stat(path)
-					if gitIgnore.MatchesPath(gitIgnorePath(filepath.Clean(path), statErr == nil && info.IsDir())) {
-						ignoredPaths[abs] = true
-					}
-				}
-			}
-		}
-		for _, path := range paths {
-			if err = ctx.Err(); err != nil {
-				return
-			}
-			abs, absErr := filepath.Abs(path)
-			if absErr != nil {
-				err = absErr
-				return
-			}
-			file, fileErr := os.Stat(path)
-			if fileErr == nil && file.IsDir() {
-				_, subErr := os.Stat(filepath.Join(path, ".gitignore"))
-				if subErr == nil {
-					gitObj, gitObjErr := ignore.CompileIgnoreFile(filepath.Join(path, ".gitignore"))
-					if gitObjErr != nil {
-						err = gitObjErr
-						return
-					}
-					if err = gitWalk(ctx, abs, gitObj, ignoredPaths); err != nil {
-						return
-					}
-				}
-			}
 		}
 	}
 	for _, fpath := range paths {
