@@ -40,7 +40,12 @@ func fixtureClient() int {
 	if slices.Contains(os.Args, "send") {
 		name = "sender"
 	}
-	if err := os.WriteFile(name+".pid", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+	// A failing peer can cancel this client mid-write. Publish only complete PIDs.
+	pidFile := name + ".pid"
+	if err := os.WriteFile(pidFile+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		return 1
+	}
+	if err := os.Rename(pidFile+".tmp", pidFile); err != nil {
 		return 1
 	}
 	if mode == "fixture-fail" || (mode == "fixture-retry" && strings.Contains(os.Getenv("CROC_CONFIG_DIR"), "attempt-1")) {
