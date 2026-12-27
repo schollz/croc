@@ -223,6 +223,45 @@ func TestUnzipDirectorySymlinkOverwrite(t *testing.T) {
 	}
 }
 
+func TestUnzipDirectorySymlinkReplacesExistingSymlink(t *testing.T) {
+	for _, tt := range []struct {
+		name, existing string
+		accept         bool
+		want           string
+	}{
+		{"accept", "file", true, "new"},
+		{"accept dangling", "missing", true, "new"},
+		{"decline", "file", false, "file"},
+		{"decline dangling", "missing", false, "missing"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			destination := t.TempDir()
+			if err := os.WriteFile(filepath.Join(destination, "file"), []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(destination, "link")
+			if err := os.Symlink(tt.existing, link); err != nil {
+				t.Skipf("symlink privileges unavailable: %v", err)
+			}
+			prompts := 0
+			ctx := WithOverwritePrompt(context.Background(), func(context.Context, string) (bool, error) { prompts++; return tt.accept, nil })
+			data := symlinkZipBytes(t, symlinkZipFixture{"link", "new", os.ModeSymlink})
+			if err := extractSymlinkZip(t, data, destination, ctx, 1000); err != nil {
+				t.Fatal(err)
+			}
+			if prompts != 1 {
+				t.Fatalf("prompts = %d", prompts)
+			}
+			if target, err := os.Readlink(link); err != nil || target != tt.want {
+				t.Fatalf("link = %q, %v; want %q", target, err, tt.want)
+			}
+			if got, err := os.ReadFile(filepath.Join(destination, "file")); err != nil || string(got) != "keep" {
+				t.Fatalf("extraction wrote through the old link: %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestUnzipDirectorySymlinkPreflight(t *testing.T) {
 	tests := []struct {
 		name    string
