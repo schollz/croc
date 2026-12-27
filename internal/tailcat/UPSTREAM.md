@@ -44,7 +44,8 @@ wire protocol.
   Only `AllowedIPs` is populated; the optional preshared key stays zero.
 - `tailcat.go`: wait for initial server DERP readiness in `StartContext`
   (bounded by `defaultDERPReadyWait` when `ctx` has no deadline, cleaning up
-  `locoBackend` including `netstack.Impl` on close) and retry `Client.ping` meow packets with
+  `locoBackend` including `netstack.Impl` on close), force the configured home
+  DERP region in `locoBackend.Start`, and retry `Client.ping` meow packets with
   exponential backoff (`250 ms` to `1 s`). Failed startup releases the backend.
   Dial and ping methods return `net.ErrClosed` after client shutdown.
 - `export_test.go` uses the production readiness check for both endpoints.
@@ -59,7 +60,7 @@ selective compatibility backports do not change the recorded snapshot commit.
 The patched networking source hashes are listed below.
 
 ```text
-cb3b31807192994cd5d3eca31a8cefb69fb6b5092d46e5a2402b31d2d5cf3755  tailcat.go
+bff86bf19bb5e2cbf767ce9ff9cedf0bd9aed96463361bf07d188a9ca9c7e4b8  tailcat.go
 6db28d7ab032ac35e399468b328a74cfc563066bcc256d8883041cb3cfcceab4  wire.go
 749cf062c79f531b02b6891dcbcf5fce1e8b1b1286e95a3755c49a2538424a0b  pickregion.go
 9c188c59c09aa67ab5d96d2c95eeeadc46e5e6258a9ef52a648d87464fe6e91b  pickregion_js.go
