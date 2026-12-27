@@ -989,53 +989,8 @@ func HandshakeTCPServer(c *comm.Comm, password, room string) (banner string, ipa
 func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner string, ipaddr string, capability string, err error) {
 	defer func() { err = redact.Error(err, password, room) }()
 
-	// get PAKE connection with server to establish strong key to transfer info
-	A, err := pake.InitCurve(weakKey, 0, "siec")
+	strongKeyForEncryption, err := authenticateTCPServer(c, password)
 	if err != nil {
-		log.Debug(err)
-		return
-	}
-	err = c.Send(A.Bytes())
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	Bbytes, err := c.Receive()
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	err = A.Update(Bbytes)
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	strongKey, err := A.SessionKey()
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	strongKeyForEncryption, salt, err := crypt.New(strongKey, nil)
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	// send salt
-	err = c.Send(salt)
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-
-	log.Debug("sending encrypted relay authentication")
-	bSend, err := crypt.Encrypt([]byte(password), strongKeyForEncryption)
-	if err != nil {
-		log.Debug(err)
-		return
-	}
-	err = c.Send(bSend)
-	if err != nil {
-		log.Debug(err)
 		return
 	}
 
@@ -1044,18 +999,111 @@ func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner s
 	// Existing relays read the frames in their original order and simply find
 	// this one already buffered after password verification. This pipelines the
 	// last admission flight without changing the wire format.
+	if err = sendEncryptedRoom(c, strongKeyForEncryption, room); err != nil {
+		return
+	}
+
+	banner, ipaddr, capability, err = receiveRelayBanner(c, strongKeyForEncryption)
+	if err != nil {
+		return
+	}
+	if err = confirmRoomAdmission(c, strongKeyForEncryption); err != nil {
+		return
+	}
+	return
+}
+
+// HandshakeTCPServerBeforeRoom authenticates with the relay and reads the
+// advertised banner without sending a room name yet, so callers can inspect
+// the banner before entering room admission. Callers must either close c or
+// invoke join to complete room admission on the same connection.
+func HandshakeTCPServerBeforeRoom(c *comm.Comm, password string) (banner string, ipaddr string, capability string, join func(room string) error, err error) {
+	defer func() { err = redact.Error(err, password) }()
+
+	strongKeyForEncryption, err := authenticateTCPServer(c, password)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	banner, ipaddr, capability, err = receiveRelayBanner(c, strongKeyForEncryption)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	join = func(room string) error {
+		if err := sendEncryptedRoom(c, strongKeyForEncryption, room); err != nil {
+			return redact.Error(err, password, room)
+		}
+		if err := confirmRoomAdmission(c, strongKeyForEncryption); err != nil {
+			return redact.Error(err, password, room)
+		}
+		return nil
+	}
+	return banner, ipaddr, capability, join, nil
+}
+
+func authenticateTCPServer(c *comm.Comm, password string) ([]byte, error) {
+	// get PAKE connection with server to establish strong key to transfer info
+	A, err := pake.InitCurve(weakKey, 0, "siec")
+	if err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	if err = c.Send(A.Bytes()); err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	Bbytes, err := c.Receive()
+	if err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	if err = A.Update(Bbytes); err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	strongKey, err := A.SessionKey()
+	if err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	strongKeyForEncryption, salt, err := crypt.New(strongKey, nil)
+	if err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	// send salt
+	if err = c.Send(salt); err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+
+	log.Debug("sending encrypted relay authentication")
+	bSend, err := crypt.Encrypt([]byte(password), strongKeyForEncryption)
+	if err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	if err = c.Send(bSend); err != nil {
+		log.Debug(err)
+		return nil, err
+	}
+	return strongKeyForEncryption, nil
+}
+
+func sendEncryptedRoom(c *comm.Comm, strongKeyForEncryption []byte, room string) error {
 	log.Debug("sending encrypted room identifier")
 	bRoom, err := crypt.Encrypt([]byte(room), strongKeyForEncryption)
 	if err != nil {
 		log.Debug(err)
-		return
+		return err
 	}
-	err = c.Send(bRoom)
-	if err != nil {
+	if err = c.Send(bRoom); err != nil {
 		log.Debug(err)
-		return
+		return err
 	}
+	return nil
+}
 
+func receiveRelayBanner(c *comm.Comm, strongKeyForEncryption []byte) (banner string, ipaddr string, capability string, err error) {
 	log.Debug("waiting for first ok")
 	enc, err := c.Receive()
 	if err != nil {
@@ -1082,16 +1130,20 @@ func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner s
 	if len(parts) > 2 {
 		capability = parts[2]
 	}
+	return
+}
+
+func confirmRoomAdmission(c *comm.Comm, strongKeyForEncryption []byte) error {
 	log.Debug("waiting for room confirmation")
-	enc, err = c.Receive()
+	enc, err := c.Receive()
 	if err != nil {
 		log.Debug(err)
-		return
+		return err
 	}
-	data, err = crypt.Decrypt(enc, strongKeyForEncryption)
+	data, err := crypt.Decrypt(enc, strongKeyForEncryption)
 	if err != nil {
 		log.Debug(err)
-		return
+		return err
 	}
 	if !bytes.Equal(data, []byte("ok")) {
 		if bytes.Equal(data, []byte("rate limited")) {
@@ -1100,12 +1152,12 @@ func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner s
 			err = fmt.Errorf("relay admission rejected")
 		}
 		log.Debug(err)
-		return
+		return err
 	}
 	if err = c.Connection().SetWriteDeadline(time.Time{}); err != nil {
 		log.Debug(err)
-		return
+		return err
 	}
 	log.Debug("all set")
-	return
+	return nil
 }

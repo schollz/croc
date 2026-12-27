@@ -2125,49 +2125,27 @@ func (c *Client) Receive() (err error) {
 		if len(ips) > 1 {
 			port := ips[0]
 			ips = ips[1:]
+			candidates := make([]string, 0, len(ips))
 			for _, ip := range ips {
-				ipv4Addr, ipv4Net, errNet := net.ParseCIDR(fmt.Sprintf("%s/24", ip))
-				log.Debugf("ipv4Add4: %+v, ipv4Net: %+v, err: %+v", ipv4Addr, ipv4Net, errNet)
-
-				// For peer-to-peer connectivity within a LAN, the sender and receiver don't need to be on the same subnet.
-				// Even with NAT routers in their respective local networks,
-				// a receiver behind NAT can establish direct access to the sender without requiring internet connectivity.
-				// Conversely, the local networks on the sender and receiver may overlap but not be connected.
-				// This often occurs with 192.168.0.0/30 and 192.168.1.0/30 subnets.
-
-				// localIps, _ := utils.GetLocalIPs()
-				// haveLocalIP := false
-				// for _, localIP := range localIps {
-				// 	localIPparsed := net.ParseIP(localIP)
-				// 	log.Debugf("localIP: %+v, localIPparsed: %+v", localIP, localIPparsed)
-				// 	if ipv4Net.Contains(localIPparsed) {
-				// 		haveLocalIP = true
-				// 		log.Debugf("ip: %+v is a local IP", ip)
-				// 		break
-				// 	}
-				// }
-				// if !haveLocalIP {
-				// 	log.Debugf("%s is not a local IP, skipping", ip)
-				// 	continue
-				// }
-
-				serverTry := net.JoinHostPort(ip, port)
-				conn, banner2, externalIP, _, errConn := tcp.ConnectToTCPServerControlContext(c.stop.ctx, serverTry, c.Options.RelayPassword, c.Options.RoomName, 500*time.Millisecond)
-				if errConn != nil {
-					log.Debug(c.redactError(errConn))
-					log.Debug("could not connect to " + serverTry)
+				ip = strings.TrimSpace(ip)
+				if ip == "" {
 					continue
 				}
-				log.Debugf("local connection established to %s", serverTry)
-				log.Debugf("banner: %s", banner2)
+				candidates = append(candidates, net.JoinHostPort(ip, port))
+			}
+			if localRoute, errConn := c.connectLocalRelayControlContext(c.stop.ctx, candidates...); errConn != nil {
+				log.Debug(c.redactError(errConn))
+				log.Debug("could not connect to local relay candidates; using relay")
+			} else {
+				log.Debugf("local connection established to %s", localRoute.address)
+				log.Debugf("banner: %s", localRoute.banner)
 				// reset to the local port
-				banner = banner2
-				c.setRelayControlRoute(serverTry, "", true)
-				c.ExternalIPConnected = peerIP(serverTry)
-				c.ExternalIP = externalIP
+				banner = localRoute.banner
+				c.setRelayControlRoute(localRoute.address, localRoute.capability, true)
+				c.ExternalIPConnected = peerIP(localRoute.address)
+				c.ExternalIP = localRoute.externalIP
 				c.connection(0).Close()
-				c.setConnection(0, conn)
-				break
+				c.setConnection(0, localRoute.connection)
 			}
 		}
 	}

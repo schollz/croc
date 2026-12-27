@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
@@ -20,6 +21,10 @@ const (
 	relayDiscoveryStagger         = 75 * time.Millisecond
 	firstRelayCandidateTimeout    = 6 * time.Second
 	fallbackRelayCandidateTimeout = 3 * time.Second
+	localControlDialTimeout       = time.Second
+	localCandidateProbeBudget     = 3 * time.Second
+	localDataPortProbeTimeout     = 1500 * time.Millisecond
+	maxProbedRelayDataPorts       = 8
 )
 
 func relayCandidateTimeout(index int) time.Duration {
@@ -191,6 +196,172 @@ func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...st
 	}, nil
 }
 
+type localRelayProbeResult struct {
+	result    relayControlResult
+	join      func(room string) error
+	stopClose func() bool
+	err       error
+}
+
+func isLocalRelayAddress(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(strings.Split(host, "%")[0])
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+}
+
+func probeRelayDataPorts(ctx context.Context, host string, ports []string, dial func(context.Context, string) error) bool {
+	if len(ports) == 0 {
+		return false
+	}
+	limit := min(len(ports), maxProbedRelayDataPorts)
+	trimmed := make([]string, limit)
+	for i, rawPort := range ports[:limit] {
+		port := strings.TrimSpace(rawPort)
+		if port == "" {
+			return false
+		}
+		trimmed[i] = port
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, localDataPortProbeTimeout)
+	defer cancel()
+	results := make(chan error, limit)
+	for _, port := range trimmed {
+		go func(p string) {
+			results <- dial(probeCtx, net.JoinHostPort(host, p))
+		}(port)
+	}
+	for range limit {
+		select {
+		case err := <-results:
+			if err != nil {
+				cancel()
+				return false
+			}
+		case <-probeCtx.Done():
+			return false
+		}
+	}
+	return true
+}
+
+func dialLocalRelayDataPort(ctx context.Context, address string) error {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err == nil {
+		conn.Close()
+	}
+	return err
+}
+
+// connectLocalRelayControlContext authenticates against candidate local relays
+// in parallel. For private, loopback, and link-local candidates it pauses
+// before sending the room name, verifies the advertised data ports accept TCP
+// connections, and joins the room on only the winning socket so unreachable
+// data ports never consume the sender's room.
+func (c *Client) connectLocalRelayControlContext(ctx context.Context, addresses ...string) (relayControlResult, error) {
+	unique := make([]string, 0, len(addresses))
+	for _, address := range addresses {
+		address = normalizeRelayAddress(address)
+		if address == "" || slices.Contains(unique, address) {
+			continue
+		}
+		unique = append(unique, address)
+	}
+	if len(unique) == 0 {
+		return relayControlResult{}, errors.New("found no addresses to connect")
+	}
+
+	probeCtx, cancelProbes := context.WithTimeout(ctx, localCandidateProbeBudget)
+	defer cancelProbes()
+
+	results := make(chan localRelayProbeResult, len(unique))
+	for i, address := range unique {
+		delay := time.Duration(i) * relayHappyEyeballsDelay
+		go func(addr string, delay time.Duration) {
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-probeCtx.Done():
+					results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, probeCtx.Err())}
+					return
+				}
+			}
+			connection, err := comm.NewConnectionContext(probeCtx, addr, localControlDialTimeout)
+			if err != nil {
+				results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, err)}
+				return
+			}
+			stopClose := context.AfterFunc(probeCtx, connection.Close)
+			banner, externalIP, capability, join, err := tcp.HandshakeTCPServerBeforeRoom(connection, c.Options.RelayPassword)
+			if err != nil {
+				stopClose()
+				connection.Close()
+				results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, err)}
+				return
+			}
+			if isLocalRelayAddress(addr) {
+				host, _, _ := net.SplitHostPort(addr)
+				if !probeRelayDataPorts(probeCtx, host, strings.Split(banner, ","), dialLocalRelayDataPort) {
+					stopClose()
+					connection.Close()
+					if probeCtx.Err() != nil {
+						results <- localRelayProbeResult{err: fmt.Errorf("%s: %w", addr, probeCtx.Err())}
+					} else {
+						results <- localRelayProbeResult{err: fmt.Errorf("%s: advertised data ports unreachable", addr)}
+					}
+					return
+				}
+			}
+			results <- localRelayProbeResult{
+				result: relayControlResult{
+					connection: connection,
+					address:    addr,
+					banner:     banner,
+					externalIP: externalIP,
+					capability: capability,
+				},
+				join:      join,
+				stopClose: stopClose,
+			}
+		}(address, delay)
+	}
+
+	var failures []error
+	for range unique {
+		select {
+		case cand := <-results:
+			if cand.err != nil {
+				failures = append(failures, cand.err)
+				continue
+			}
+			if cand.join != nil {
+				if err := cand.join(c.Options.RoomName); err != nil {
+					cand.stopClose()
+					cand.result.connection.Close()
+					failures = append(failures, fmt.Errorf("%s: %w", cand.result.address, err))
+					continue
+				}
+			}
+			stopped := cand.stopClose()
+			if !stopped || ctx.Err() != nil {
+				cand.result.connection.Close()
+				if err := ctx.Err(); err != nil {
+					return relayControlResult{}, err
+				}
+				return relayControlResult{}, probeCtx.Err()
+			}
+			return cand.result, nil
+		case <-ctx.Done():
+			return relayControlResult{}, ctx.Err()
+		}
+	}
+	return relayControlResult{}, errors.Join(failures...)
+}
+
 func discoveredRelayAddresses(discoveries []peerdiscovery.Discovered) []string {
 	var addresses []string
 	for _, discovery := range discoveries {
@@ -264,7 +435,7 @@ func (c *Client) connectReceiverRelayControl(publicAddresses ...string) (relayCo
 			}
 			localPending = true
 			go func() {
-				result, err := c.connectRelayControlContext(routeCtx, addresses...)
+				result, err := c.connectLocalRelayControlContext(routeCtx, addresses...)
 				attempt := receiverRelayAttempt{result: result, local: true, err: err}
 				select {
 				case attempts <- attempt:
