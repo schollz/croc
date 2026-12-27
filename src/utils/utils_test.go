@@ -1766,7 +1766,7 @@ func TestZipDirectoryHonoursIgnoredPaths(t *testing.T) {
 	}
 	ignored := map[string]bool{
 		absSecrets:    true, // directory entry
-		absSecretFile: true, // file entry (gitWalk records both)
+		absSecretFile: true, // file entry
 	}
 
 	zipPath := filepath.Join(tmpDir, "src.zip")

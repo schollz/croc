@@ -393,6 +393,16 @@ If you need to exclude one specific file rather than every path containing a sub
 croc send --exclude-file "subfolder/image.jpg" [folder]
 ```
 
+Use `croc send --git [folder]` to apply nested `.gitignore` rules, including
+when using `--zip`. Croc checks explicit exclusions before entering a directory.
+It keeps parent rules active when it descends into a nested repository.
+
+Croc matches patterns **case-sensitively** even if Git sets
+`core.ignorecase=true`. For example, `*.log` will still send `DEBUG.LOG`.
+Croc reads regular `.gitignore` files only. It skips symlinked ignore files
+and does not consult the Git index, `.git/info/exclude`, or global Git settings.
+Tracked files that match an ignore rule are excluded too.
+
 #### Use Pipes - stdin and stdout
 
 You can pipe to `croc`:

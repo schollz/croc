@@ -1813,26 +1813,24 @@ func TestSendHonorsGlobalProxyFlags(t *testing.T) {
 }
 
 func TestFilterExcluded(t *testing.T) {
-	first := croc.FileInfo{FolderRemote: "./", Name: "first.txt"}
-	last := croc.FileInfo{FolderRemote: "top/", Name: "last.txt"}
-	for _, tt := range []struct {
-		name   string
-		remove croc.FileInfo
-	}{
-		{"filename", croc.FileInfo{FolderRemote: "./", Name: "file.TMP"}},
-		{"parent", croc.FileInfo{FolderRemote: "Top/Build/sub/", Name: "file.txt"}},
-		{"empty folder", croc.FileInfo{FolderRemote: "Top/Build/"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := filterExcluded(t.Context(), []croc.FileInfo{first, tt.remove, last}, []string{".tmp", "top/build"})
-			require.NoError(t, err)
-			require.Equal(t, []croc.FileInfo{first, last}, got)
-		})
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll("Top/Build/sub", 0o755))
+	require.NoError(t, os.MkdirAll("Top/BuildEmpty", 0o755))
+	for _, name := range []string{"first.txt", "file.TMP", "Top/Build/sub/file.txt", "Top/last.txt"} {
+		require.NoError(t, os.WriteFile(name, []byte("x"), 0o600))
 	}
+	args := []string{"first.txt", "file.TMP", "Top"}
+	exclusions := []string{".tmp", "top/build"}
+	files, folders, _, err := croc.GetFilesInfoContext(t.Context(), args, false, false, exclusions)
+	require.NoError(t, err)
+	require.Empty(t, folders)
+	require.Len(t, files, 2)
+	require.Equal(t, "first.txt", files[0].Name)
+	require.Equal(t, "last.txt", files[1].Name)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := filterExcluded(ctx, []croc.FileInfo{first}, []string{"x"})
+	_, _, _, err = croc.GetFilesInfoContext(ctx, args, false, false, exclusions)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

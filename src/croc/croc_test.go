@@ -1822,7 +1822,7 @@ func TestGetFilesInfoGitIgnoredTopLevelFolder(t *testing.T) {
 // TestIsChild guards the gitignore walk helper. A directory or file whose
 // base name merely starts with ".." (e.g. "..cache") is still a legitimate
 // child of its parent and must be reported as such, otherwise it escapes the
-// inherited ignore rules in gitWalk and leaks into --git transfers.
+// inherited ignore rules during traversal and leaks into --git transfers.
 func TestIsChild(t *testing.T) {
 	sep := string(os.PathSeparator)
 	base := filepath.Join(sep+"a", "b")
@@ -3631,4 +3631,58 @@ func TestCrocSendsNamesWithUnicodeSpaces(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSendReportsPeerRefusalWithAlternateRoute(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("offer.txt", []byte("offer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	transferWithAlternateRoute(t, "offer.txt", t.TempDir(), false)
+}
+
+// The sender listens locally while the receiver uses a separate loopback relay.
+// This exercises the race between the idle route's cancellation and a peer error.
+func transferWithAlternateRoute(t *testing.T, name, dst string, accept bool) (*Client, *Client) {
+	t.Helper()
+	relay := startTestRelay(t, 2)
+	ports := freeConsecutiveTestPorts(t, 3)
+	opts := Options{
+		SharedSecret: "alternate-route-transfer", RelayAddress: relay.address, RelayPassword: "pass123",
+		NoPrompt: true, DisableClipboard: true, Curve: "siec",
+	}
+	recv := opts
+	recv.OutDir, recv.DisableLocal, recv.Overwrite = dst, true, true
+	recv.NoPrompt = accept
+	recv.Prompt = func(context.Context, Question) (bool, error) { return accept, nil }
+	opts.IsSender, opts.RelayPorts, opts.Transport = true, slices.Clone(ports), TransportRelay
+	sender, err := newTestClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := newTestClient(recv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancelClients(sender, receiver) })
+	files, folders, count, err := GetFilesInfo([]string{name}, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	check := func(err error, refusal string) {
+		if !accept && (err == nil || err.Error() != refusal) {
+			results <- fmt.Errorf("got %v, want %q", err, refusal)
+			return
+		}
+		if !accept {
+			err = nil
+		}
+		results <- err
+	}
+	go func() { check(sender.Send(files, folders, count), "peer error: refusing files") }()
+	waitForRelayPorts(t, ports)
+	go func() { check(receiver.Receive(), "refused files") }()
+	waitForTransferResults(t, results, 2, 20*time.Second, sender, receiver)
+	return sender, receiver
 }

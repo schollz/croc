@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,7 +124,7 @@ func newApp() *cli.App {
 				&cli.StringFlag{Name: "text", Aliases: []string{"t"}, Usage: "send some text"},
 				&cli.BoolFlag{Name: "no-local", Usage: "disable local relay when sending"},
 				&cli.BoolFlag{Name: "no-multi", Usage: "disable multiplexing"},
-				&cli.BoolFlag{Name: "git", Usage: "enable .gitignore respect / don't send ignored files"},
+				&cli.BoolFlag{Name: "git", Usage: "apply nested .gitignore files case-sensitively"},
 				&cli.IntFlag{Name: "port", Value: defaultSendPort, Usage: "base port for the relay"},
 				&cli.IntFlag{Name: "transfers", Value: defaultSendTransfers, Usage: "number of ports to use for transfers"},
 				&cli.BoolFlag{Name: "qrcode", Aliases: []string{"qr"}, Usage: "show the web receive URL as a qrcode"},
@@ -855,22 +854,6 @@ func loadSendOptions(c *cli.Context, transport croc.TransportMode) (croc.Options
 	return crocOptions, nil
 }
 
-// filterExcluded removes matches for the lowercased --exclude patterns in place.
-func filterExcluded(ctx context.Context, entries []croc.FileInfo, exclusions []string) ([]croc.FileInfo, error) {
-	kept := entries[:0]
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		name := strings.ToLower(path.Join(entry.FolderRemote, entry.Name))
-		if !slices.ContainsFunc(exclusions, func(pattern string) bool { return strings.Contains(name, pattern) }) {
-			kept = append(kept, entry)
-		}
-	}
-	clear(entries[len(kept):])
-	return kept, nil
-}
-
 func send(c *cli.Context) (err error) {
 	mode, err := pakekey.ParseMode(c.String("pake"))
 	if err != nil {
@@ -1016,17 +999,6 @@ Or you can go back to the classic croc behavior by enabling classic mode:
 	if err != nil {
 		return
 	}
-	if len(crocOptions.Exclude) > 0 {
-		minimalFileInfos, err = filterExcluded(c.Context, minimalFileInfos, crocOptions.Exclude)
-		if err != nil {
-			return err
-		}
-		emptyFoldersToTransfer, err = filterExcluded(c.Context, emptyFoldersToTransfer, crocOptions.Exclude)
-		if err != nil {
-			return err
-		}
-	}
-
 	cr, err := croc.NewCtx(c.Context, crocOptions)
 	if err != nil {
 		return

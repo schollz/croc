@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -557,4 +558,56 @@ func TestGetFilesInfoGitIgnoreVsGitCheckIgnore(t *testing.T) {
 			assert.Equalf(t, tc.wantCroc, !included[tc.rel], "croc ignore %s", tc.rel)
 		}
 	})
+}
+
+func TestGetFilesInfoSkipsExcludedGitIgnore(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforced Unix file permissions")
+	}
+	for _, zipped := range []bool{false, true} {
+		for _, exact := range []bool{false, true} {
+			t.Run(fmt.Sprintf("zip=%t/exact=%t", zipped, exact), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				if err := os.MkdirAll("proj/private", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile("proj/private/.gitignore", []byte(".env\n"), 0); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile("proj/keep", []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// Without the exclusion, fail rather than silently skipping unreadable rules.
+				args := []string{"proj"}
+				_, _, _, err := GetFilesInfo(args, zipped, true, nil)
+				if !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("unreadable rules: got %v, want permission error", err)
+				}
+				var substrings, paths []string
+				if exact {
+					paths = []string{"private"}
+				} else {
+					substrings = []string{"PROJ/PRIV"}
+				}
+				files, folders, _, err := GetFilesInfoWithExactExclusions(args, zipped, true, substrings, paths)
+				if err != nil || len(files) != 1 || len(folders) != 0 {
+					t.Fatalf("files=%v, folders=%v, err=%v", files, folders, err)
+				}
+				if !zipped {
+					assert.Equal(t, "keep", files[0].Name)
+					return
+				}
+				z, err := zip.OpenReader(files[0].Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer z.Close()
+				var names []string
+				for _, f := range z.File {
+					names = append(names, f.Name)
+				}
+				assert.Equal(t, []string{"proj/", "proj/keep"}, names)
+			})
+		}
+	}
 }

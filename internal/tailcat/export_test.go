@@ -20,13 +20,8 @@ func WaitForDERPForTest(t testing.TB, s *Server, c *Client) {
 	}
 
 	for name, lb := range map[string]*locoBackend{"server": s.lb, "client": c.lb} {
-		regionID := lb.derpRegionID()
-		for lb.sys.HealthTracker.Get().GetDERPRegionReceivedTime(regionID).IsZero() {
-			select {
-			case <-ctx.Done():
-				t.Fatalf("waiting for %s DERP connection: %v", name, ctx.Err())
-			case <-time.After(time.Millisecond):
-			}
+		if err := waitForDERP(ctx, lb, defaultDERPReadyWait); err != nil {
+			t.Fatalf("waiting for %s DERP connection: %v", name, err)
 		}
 	}
 }

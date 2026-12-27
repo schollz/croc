@@ -245,6 +245,7 @@ type Client struct {
 	CurrentFileChunkRanges []int64
 	CurrentFileChunkCount  int
 	CurrentFileIsClosed    bool
+	lastRequest            *fileRequest
 	LastFolder             string
 
 	TotalSent              int64
@@ -378,7 +379,13 @@ type FileInfo struct {
 	written         bool
 	printed         bool
 	completedBefore bool
-	requested       bool
+}
+
+// The receiver verifies each individual file before advancing to the next.
+// A repeated index within one attempt is a retry of the same logical file.
+type fileRequest struct {
+	index int
+	full  bool
 }
 
 // RemoteFileRequest requests specific bytes
@@ -848,6 +855,7 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.relayStandbyReady = false
 	c.relayStandbyMu.Unlock()
 	c.tailcat.terminal.Store(false)
+	c.lastRequest = nil
 	c.CurrentFileChunkRanges = nil
 	c.CurrentFileChunkCount = 0
 	c.TotalSent = 0
@@ -1112,9 +1120,13 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		return
 	}
 
-	ignoredPaths := make(map[string]bool)
+	baseFilter := utils.NewFileFilter(exclusions, exactExclusions)
+	var cache gitIgnoreCache
+	var cwd string
 	if ignoreGit {
-		if ignoredPaths, err = collectGitIgnoredPaths(ctx, paths); err != nil {
+		cache = gitIgnoreCache{rules: map[string]*gitIgnoreRule{}, gitDirs: map[string]bool{}}
+		cwd, err = os.Getwd()
+		if err != nil {
 			return
 		}
 	}
@@ -1122,135 +1134,82 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		stat, errStat := os.Lstat(fpath)
-
-		if errStat != nil {
-			err = errStat
+		var stat os.FileInfo
+		if stat, err = os.Lstat(fpath); err != nil {
 			return
 		}
-
-		absPath, errAbs := filepath.Abs(fpath)
-
-		if errAbs != nil {
-			err = errAbs
+		var absPath string
+		if absPath, err = filepath.Abs(fpath); err != nil {
 			return
 		}
-		if stat.IsDir() && zipfolder {
-			if ignoredPaths[absPath] {
+		filter := baseFilter
+		name, rel := filepath.Base(absPath), stat.Name()
+		if stat.IsDir() {
+			rel = "."
+		}
+		if filter.Excluded(name, rel) {
+			continue
+		}
+		if ignoreGit {
+			var skip bool
+			filter.Ignore, skip, err = cache.filterFor(absPath, cwd, stat.IsDir())
+			if err != nil {
+				return
+			}
+			if skip {
 				continue
 			}
-			if fpath[len(fpath)-1:] != "/" {
-				fpath += "/"
-			}
-			fpath = filepath.Dir(fpath)
+		}
+		archive := stat.IsDir() && zipfolder
+		if archive {
 			dest := zipArchiveName(absPath)
-			err = utils.ZipDirectoryWithExactExclusionsContext(ctx, dest, fpath, ignoredPaths, exclusions, exactExclusions)
-			if err != nil {
+			if filter.Excluded(dest, ".") {
+				continue
+			}
+			if err = utils.ZipDirectoryFiltered(ctx, dest, absPath, filter); err != nil {
 				return
 			}
 			utils.MarkFileForRemoval(dest)
-			stat, errStat = os.Lstat(dest)
-			if errStat != nil {
-				err = errStat
-				return
-			}
-			absPath, errAbs = filepath.Abs(dest)
-			if errAbs != nil {
-				err = errAbs
-				return
-			}
-
-			fInfo := FileInfo{
-				Name:         stat.Name(),
-				FolderRemote: "./",
-				FolderSource: filepath.Dir(absPath),
-				Size:         stat.Size(),
-				ModTime:      stat.ModTime(),
-				Mode:         stat.Mode(),
-				TempFile:     true,
-				IsIgnored:    ignoredPaths[absPath],
-			}
-			if fInfo.IsIgnored {
-				continue
-			}
-			filesInfo = append(filesInfo, fInfo)
-			continue
-		}
-
-		if stat.IsDir() {
-			err = filepath.Walk(absPath,
-				func(pathName string, info os.FileInfo, err error) error {
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						return ctxErr
-					}
-					if err != nil {
-						return err
-					}
-					relPath, relErr := filepath.Rel(absPath, pathName)
-					if relErr == nil && exactPathExcluded(exactExclusions, relPath) {
-						if info.IsDir() {
-							return filepath.SkipDir
-						}
-						return nil
-					}
-					if !info.IsDir() {
-						if isDirectoryLink(pathName, info) {
-							log.Debugf("skipping directory link %s", pathName)
-							return nil
-						}
-						fInfo := FileInfo{
-							Name:         info.Name(),
-							FolderRemote: remoteFolderPath(filepath.Dir(absPath), filepath.Dir(pathName), string(os.PathSeparator)),
-							FolderSource: filepath.Dir(pathName),
-							Size:         info.Size(),
-							ModTime:      info.ModTime(),
-							Mode:         info.Mode(),
-							TempFile:     false,
-							IsIgnored:    ignoredPaths[pathName],
-						}
-						if fInfo.IsIgnored && ignoreGit {
-							return nil
-						} else {
-							filesInfo = append(filesInfo, fInfo)
-						}
-					} else {
-						if ignoredPaths[pathName] {
-							return filepath.SkipDir
-						}
-						isEmptyFolder, _ := isEmptyFolder(pathName)
-						totalNumberFolders++
-						if isEmptyFolder {
-							emptyFolders = append(emptyFolders, FileInfo{
-								// Name: info.Name(),
-								FolderRemote: remoteFolderPath(filepath.Dir(absPath), pathName, string(os.PathSeparator)),
-							})
-						}
-					}
-					return nil
-				})
+			stat, err = os.Lstat(dest)
 			if err != nil {
 				return
 			}
-
-		} else {
-			if exactPathExcluded(exactExclusions, stat.Name()) {
-				continue
+			absPath, err = filepath.Abs(dest)
+			if err != nil {
+				return
 			}
-			fInfo := FileInfo{
-				Name:         stat.Name(),
-				FolderRemote: "./",
-				FolderSource: filepath.Dir(absPath),
-				Size:         stat.Size(),
-				ModTime:      stat.ModTime(),
-				Mode:         stat.Mode(),
-				TempFile:     false,
-				IsIgnored:    ignoredPaths[absPath],
+		}
+		if !stat.IsDir() {
+			filesInfo = append(filesInfo, FileInfo{
+				Name: stat.Name(), FolderRemote: "./", FolderSource: filepath.Dir(absPath),
+				Size: stat.Size(), ModTime: stat.ModTime(), Mode: stat.Mode(), TempFile: archive,
+			})
+			continue
+		}
+		parent := filepath.Dir(absPath)
+		err = filter.Walk(ctx, absPath, name, func(pathName, _ string, info os.FileInfo) error {
+			if info.IsDir() {
+				totalNumberFolders++
+				if empty, _ := isEmptyFolder(pathName); empty {
+					emptyFolders = append(emptyFolders, FileInfo{
+						FolderRemote: remoteFolderPath(parent, pathName, string(os.PathSeparator)),
+					})
+				}
+				return nil
 			}
-			if fInfo.IsIgnored && ignoreGit {
-				continue
-			} else {
-				filesInfo = append(filesInfo, fInfo)
+			if isDirectoryLink(pathName, info) {
+				log.Debugf("skipping directory link %s", pathName)
+				return nil
 			}
+			filesInfo = append(filesInfo, FileInfo{
+				Name: info.Name(), FolderSource: filepath.Dir(pathName),
+				FolderRemote: remoteFolderPath(parent, filepath.Dir(pathName), string(os.PathSeparator)),
+				Size:         info.Size(), ModTime: info.ModTime(), Mode: info.Mode(),
+			})
+			return nil
+		})
+		if err != nil {
+			return
 		}
 	}
 	return
@@ -1289,16 +1248,6 @@ func remoteFolderPath(parentDir, folderPath, separator string) string {
 		prefix += separator
 	}
 	return strings.ReplaceAll(strings.TrimPrefix(folderPath, prefix), separator, "/") + "/"
-}
-
-func exactPathExcluded(exclusions []string, candidate string) bool {
-	candidate = utils.NormalizeRelativePath(candidate)
-	for _, exclusion := range exclusions {
-		if candidate == utils.NormalizeRelativePath(exclusion) {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *Client) sendCollectFiles(filesInfo []FileInfo) (err error) {
@@ -3289,10 +3238,20 @@ func (c *Client) updateIfSenderChannelSecured() (err error) {
 	return
 }
 
+func (c *Client) retryingFile() bool {
+	return c.lastRequest != nil && c.lastRequest.index == c.FilesToTransferCurrentNum
+}
+
 // The control owner holds receiveMutex while installing the next file handle.
 func (c *Client) recipientInitializeFile() (err error) {
 	// start initiating the process to receive a new file
 	log.Debugf("working on file %d", c.FilesToTransferCurrentNum)
+
+	// Once a complete copy failed verification, another identical request
+	// cannot repair a persistent mismatch. Reconnect starts a new attempt.
+	if c.retryingFile() && c.lastRequest.full {
+		return fmt.Errorf("hash mismatch after receiving the entire file %q", c.FilesToTransfer[c.FilesToTransferCurrentNum].Name)
+	}
 
 	// recipient sets the file
 	folderRemote, pathToFile, err := normalizeReceiveFilePath(
@@ -3328,21 +3287,15 @@ func (c *Client) recipientInitializeFile() (err error) {
 	}()
 	var truncate bool // default false
 	c.CurrentFileChunkRanges = []int64{}
-	// A second request in one attempt means that all requested chunks arrived
-	// but the hash is still wrong. The zero chunks were not the missing ones,
-	// so request the whole file. --stdout prints after the first request, so it
-	// always needs the whole file.
-	requestedBefore := c.FilesToTransfer[c.FilesToTransferCurrentNum].requested
-	c.FilesToTransfer[c.FilesToTransferCurrentNum].requested = true
 	if errOpen == nil {
 		stat, err := c.CurrentFile.Stat()
 		if err != nil {
 			return err
 		}
 		truncate = stat.Size() != c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
-		if !truncate && !requestedBefore && !c.Options.Stdout {
-			// recipient requests the file and chunks (if empty, then should receive all chunks)
-			// TODO: determine the missing chunks
+		// Resume only once. A failed verification needs a full copy, as
+		// does --stdout, which prints before the next verification.
+		if !truncate && !c.retryingFile() && !c.Options.Stdout {
 			c.CurrentFileChunkRanges = utils.MissingChunksFile(
 				c.CurrentFile,
 				c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
@@ -3419,10 +3372,7 @@ func (c *Client) recipientGetFileReady(finished bool) (err error) {
 		models.TCP_BUFFER_SIZE/2,
 	)
 
-	if !finished {
-		// setup the progressbar
-		c.setBar()
-	}
+	c.beginFileRequest()
 
 	log.Debugf("sending recipient ready with %d chunks", c.CurrentFileChunkCount)
 	c.markStartup("recipient-ready")
@@ -3613,7 +3563,6 @@ func (c *Client) updateIfRecipientHasFileInfo() (err error) {
 			continue
 		}
 		c.FilesToTransferCurrentNum = i
-		c.numberOfTransferredFiles++
 		folder, _ := filepath.Split(file.FolderRemote)
 		if folder != c.LastFolder && !c.Options.SendingText && folder != "./" {
 			output, color := termui.Output(os.Stderr)
@@ -3658,8 +3607,7 @@ func (c *Client) updateState(attempt *transferAttemptState) (err error) {
 
 		c.updateLifecycle(func(state *transferLifecycle) { state.FileTransferred = true })
 		c.markTransferStarted()
-		// setup the progressbar
-		c.setBar()
+		c.beginFileRequest()
 		c.mutex.Lock()
 		c.TotalSent = 0
 		c.mutex.Unlock()
@@ -3682,7 +3630,15 @@ func (c *Client) updateState(attempt *transferAttemptState) (err error) {
 	return
 }
 
-func (c *Client) setBar() {
+func (c *Client) beginFileRequest() {
+	retry := c.retryingFile()
+	if !c.Options.IsSender && !retry {
+		c.numberOfTransferredFiles++
+	}
+	size := c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
+	requestedBytes := utils.ChunkRangesBytes(c.CurrentFileChunkRanges, size, models.TCP_BUFFER_SIZE/2)
+	c.lastRequest = &fileRequest{index: c.FilesToTransferCurrentNum, full: requestedBytes == size}
+
 	description := fmt.Sprintf("%-*s", c.longestFilename, c.FilesToTransfer[c.FilesToTransferCurrentNum].Name)
 	folder, _ := filepath.Split(c.FilesToTransfer[c.FilesToTransferCurrentNum].FolderRemote)
 	if folder == "./" {
@@ -3690,24 +3646,22 @@ func (c *Client) setBar() {
 	} else if !c.Options.IsSender {
 		description = " " + description
 	}
-	c.setProgressBar(c.newProgressBar(
-		c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
-		formatDescription(description),
-		100*time.Millisecond,
-	))
-	byteToDo := utils.ChunkRangesBytes(
-		c.CurrentFileChunkRanges,
-		c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
-		models.TCP_BUFFER_SIZE/2,
-	)
-	if byteToDo > 0 {
-		bytesDone := c.FilesToTransfer[c.FilesToTransferCurrentNum].Size - byteToDo
-		log.Debug(byteToDo)
-		log.Debug(c.FilesToTransfer[c.FilesToTransferCurrentNum].Size)
-		log.Debug(bytesDone)
-		if bytesDone > 0 {
-			c.addProgress(bytesDone)
+	description = formatDescription(description)
+	const throttle = 100 * time.Millisecond
+	if retry {
+		// The resume already credited this file's bytes and completion.
+		// Keep the shared bar on that unit, or show a standalone retry
+		// without firing another logical completion callback.
+		if c.progressDisplaySnapshot() != nil {
+			c.setProgressBar(nil)
+		} else {
+			c.setProgressBar(c.newDataUnitProgressBar(size, description, throttle, func() { fmt.Fprintln(os.Stderr) }))
 		}
+	} else {
+		c.setProgressBar(c.newProgressBar(size, description, throttle))
+	}
+	if requestedBytes > 0 && requestedBytes < size {
+		c.addProgress(size - requestedBytes)
 	}
 }
 
