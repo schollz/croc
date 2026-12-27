@@ -227,3 +227,14 @@ func TestNormalizeRelayAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayCandidateTimeout(t *testing.T) {
+	if got := relayCandidateTimeout(0); got != 6*time.Second {
+		t.Fatalf("relayCandidateTimeout(0) = %v, want 6s", got)
+	}
+	for _, index := range []int{1, 2, 5} {
+		if got := relayCandidateTimeout(index); got != 3*time.Second {
+			t.Fatalf("relayCandidateTimeout(%d) = %v, want 3s", index, got)
+		}
+	}
+}

@@ -17,13 +17,24 @@ import (
 )
 
 const (
-	relayHappyEyeballsDelay   = 50 * time.Millisecond
-	relayDiscoveryStagger     = 75 * time.Millisecond
-	localControlDialTimeout   = time.Second
-	localCandidateProbeBudget = 3 * time.Second
-	localDataPortProbeTimeout = 1500 * time.Millisecond
-	maxProbedRelayDataPorts   = 8
+	relayHappyEyeballsDelay       = 50 * time.Millisecond
+	relayDiscoveryStagger         = 75 * time.Millisecond
+	firstRelayCandidateTimeout    = 6 * time.Second
+	fallbackRelayCandidateTimeout = 3 * time.Second
+	localControlDialTimeout       = time.Second
+	localCandidateProbeBudget     = 3 * time.Second
+	localDataPortProbeTimeout     = 1500 * time.Millisecond
+	maxProbedRelayDataPorts       = 8
 )
+
+func relayCandidateTimeout(index int) time.Duration {
+	if index == 0 {
+		// Give the code-selected relay time for relay authentication and
+		// the peer's authenticated probe on high-latency connections.
+		return firstRelayCandidateTimeout
+	}
+	return fallbackRelayCandidateTimeout
+}
 
 type rawRelayDialResult struct {
 	connection *comm.Comm
@@ -49,11 +60,11 @@ func (c *Client) connectReceiverPublicRelayControl(ctx context.Context, addresse
 		return c.connectRelayControlContext(ctx, addresses...)
 	}
 	var failures []error
-	for _, address := range c.Options.RelayCandidates {
+	for i, address := range c.Options.RelayCandidates {
 		if err := ctx.Err(); err != nil {
 			return relayControlResult{}, err
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		attemptCtx, cancel := context.WithTimeout(ctx, relayCandidateTimeout(i))
 		route, err := c.connectRelayControlContext(attemptCtx, address)
 		if err == nil {
 			stopClose := context.AfterFunc(attemptCtx, route.connection.Close)
