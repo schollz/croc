@@ -379,6 +379,7 @@ type FileInfo struct {
 	written         bool
 	printed         bool
 	completedBefore bool
+	requested       bool
 }
 
 // RemoteFileRequest requests specific bytes
@@ -3435,13 +3436,19 @@ func (c *Client) recipientInitializeFile() (err error) {
 	}()
 	var truncate bool // default false
 	c.CurrentFileChunkRanges = []int64{}
+	// A second request in one attempt means that all requested chunks arrived
+	// but the hash is still wrong. The zero chunks were not the missing ones,
+	// so request the whole file. --stdout prints after the first request, so it
+	// always needs the whole file.
+	requestedBefore := c.FilesToTransfer[c.FilesToTransferCurrentNum].requested
+	c.FilesToTransfer[c.FilesToTransferCurrentNum].requested = true
 	if errOpen == nil {
 		stat, err := c.CurrentFile.Stat()
 		if err != nil {
 			return err
 		}
 		truncate = stat.Size() != c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
-		if !truncate {
+		if !truncate && !requestedBefore && !c.Options.Stdout {
 			// recipient requests the file and chunks (if empty, then should receive all chunks)
 			// TODO: determine the missing chunks
 			c.CurrentFileChunkRanges = utils.MissingChunksFile(
