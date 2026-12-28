@@ -1090,7 +1090,12 @@ func unzipDirectoryFromReaderWithLimit(
 		if entry.skipReason != nil {
 			continue
 		}
-		if err = root.RejectSymlinkPath(entry.Path); err != nil {
+		checked := entry.Path
+		if entry.Kind == receivefs.KindSymlink {
+			// A link replaces what is at its own path and doesn't write through it.
+			checked = path.Dir(checked)
+		}
+		if err = root.RejectSymlinkPath(checked); err != nil {
 			return fmt.Errorf("symlink destination path component in zip entry %q: %w", entry.Path, err)
 		}
 	}
@@ -1156,7 +1161,7 @@ func unzipDirectoryFromReaderWithLimit(
 			continue
 		}
 
-		if _, statErr := root.Stat(filePath); statErr == nil {
+		if _, statErr := root.Lstat(filePath); statErr == nil {
 			var overwrite bool
 			var inputErr error
 			if ask, ok := ctx.Value(overwritePromptKey{}).(func(context.Context, string) (bool, error)); ok {
