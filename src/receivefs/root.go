@@ -68,30 +68,79 @@ func (r *Root) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, erro
 	return r.root.OpenFile(clean, flag, perm.Perm())
 }
 
-// OpenDestination is OpenFile for a file the user agreed to receive: it also
-// opens an existing read-only file, which keeps its mode. An interrupted
-// transfer leaves such files, because a new file gets the sender's mode before
-// its data arrives.
+// OpenDestination is OpenFile for an approved overwrite or resume. An
+// interrupted transfer can leave a readable but read-only partial file.
 func (r *Root) OpenDestination(name string, flag int, perm fs.FileMode) (*os.File, error) {
 	file, err := r.OpenFile(name, flag, perm)
-	if !errors.Is(err, fs.ErrPermission) {
+	if !errors.Is(err, fs.ErrPermission) || flag&(os.O_RDWR|os.O_WRONLY) == 0 || flag&os.O_EXCL != 0 {
 		return file, err
 	}
-	clean, cleanErr := native(name, false)
-	if cleanErr != nil {
-		return nil, cleanErr
-	}
-	info, statErr := r.root.Lstat(clean)
+	info, statErr := r.Lstat(name)
 	if statErr != nil || !info.Mode().IsRegular() || info.Mode()&0o200 != 0 {
 		return nil, err
 	}
-	mode := info.Mode().Perm()
-	if r.root.Chmod(clean, mode|0o600) != nil {
+	original, err := r.Open(name)
+	if err != nil {
 		return nil, err
 	}
-	// The open file stays writable after its mode is back.
-	defer r.root.Chmod(clean, mode)
-	return r.OpenFile(name, flag, perm)
+	defer original.Close()
+	if err := checkDestination(original, info); err != nil {
+		return nil, err
+	}
+
+	// Restore through the original handle even if the name changes. Windows
+	// read handles lack FILE_WRITE_ATTRIBUTES, so use the rooted operation
+	// there after checking that the path still names the selected file.
+	chmod := original.Chmod
+	if runtime.GOOS == "windows" {
+		clean, err := native(name, false)
+		if err != nil {
+			return nil, err
+		}
+		chmod = func(mode fs.FileMode) error {
+			current, err := r.root.Lstat(clean)
+			if err != nil {
+				return err
+			}
+			if !os.SameFile(info, current) {
+				return fmt.Errorf("destination changed while opening %q", name)
+			}
+			return r.root.Chmod(clean, mode)
+		}
+	}
+	mode := info.Mode().Perm()
+	if err := chmod(mode | 0o200); err != nil {
+		return nil, err
+	}
+	// Do not create or truncate on retry until the handle has been verified.
+	file, err = r.OpenFile(name, flag&^(os.O_CREATE|os.O_TRUNC), perm)
+	if err == nil {
+		err = checkDestination(file, info)
+		if err == nil {
+			chmod = file.Chmod
+		}
+	}
+	if restoreErr := chmod(mode); restoreErr != nil {
+		err = errors.Join(err, fmt.Errorf("restore permissions on %q: %w", name, restoreErr))
+	}
+	if err == nil && flag&os.O_TRUNC != 0 {
+		err = file.Truncate(0)
+	}
+	if err != nil && file != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, err
+}
+
+func checkDestination(file *os.File, expected fs.FileInfo) error {
+	actual, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, actual) {
+		return fmt.Errorf("destination changed while opening %q", file.Name())
+	}
+	return nil
 }
 
 func (r *Root) Lstat(name string) (fs.FileInfo, error) {

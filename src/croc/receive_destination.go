@@ -2,9 +2,12 @@ package croc
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
 	"os"
 	"time"
 
+	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/receivefs"
 )
 
@@ -43,13 +46,26 @@ type receiveDestination struct {
 	written, completed bool
 }
 
-// openDestination opens the file that a receive writes, even if it is read-only.
-// --stdout deletes the file after printing it, so there a read-only one is refused.
-func (c *Client) openDestination(root *receivefs.Root, name string, flag int) (*os.File, error) {
+// Apply the sender's permissions only to new files. An approved overwrite
+// keeps the receiver's permissions even when the incoming file is empty.
+func (c *Client) openDestination(root *receivefs.Root, name string, mode os.FileMode) (*os.File, error) {
+	open := root.OpenDestination
 	if c.Options.Stdout {
-		return root.OpenFile(name, flag, 0o666)
+		// Stdout deletes the staging file after printing it.
+		open = root.OpenFile
 	}
-	return root.OpenDestination(name, flag, 0o666)
+	file, err := open(name, os.O_RDWR, 0o666)
+	if !errors.Is(err, os.ErrNotExist) {
+		return file, err
+	}
+	file, err = root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("could not create %s: %w", name, err)
+	}
+	if err = file.Chmod(mode.Perm()); err != nil {
+		log.Error(err)
+	}
+	return file, nil
 }
 
 func (c *Client) retainReceiveDestinations() {

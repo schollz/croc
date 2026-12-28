@@ -3337,51 +3337,30 @@ func (c *Client) recipientInitializeFile() (err error) {
 			return err
 		}
 	}
-	var errOpen error
-	c.CurrentFile, errOpen = c.openDestination(root, pathToFile, os.O_RDWR)
+	offered := c.FilesToTransfer[c.FilesToTransferCurrentNum]
+	c.CurrentFile, err = c.openDestination(root, pathToFile, offered.Mode)
+	if err != nil {
+		return err
+	}
 	defer func() {
-		if err != nil && c.CurrentFile != nil {
+		if err != nil {
 			_ = c.CurrentFile.Close()
 			c.CurrentFileIsClosed = true
 		}
 	}()
-	var truncate bool // default false
+	stat, err := c.CurrentFile.Stat()
+	if err != nil {
+		return err
+	}
 	c.CurrentFileChunkRanges = []int64{}
-	if errOpen == nil {
-		stat, err := c.CurrentFile.Stat()
-		if err != nil {
-			return err
+	if stat.Size() != offered.Size {
+		if err := c.CurrentFile.Truncate(offered.Size); err != nil {
+			return fmt.Errorf("could not truncate %s: %w", pathToFile, err)
 		}
-		truncate = stat.Size() != c.FilesToTransfer[c.FilesToTransferCurrentNum].Size
+	} else if !c.retryingFile() && !c.Options.Stdout {
 		// Resume only once. A failed verification needs a full copy, as
 		// does --stdout, which prints before the next verification.
-		if !truncate && !c.retryingFile() && !c.Options.Stdout {
-			c.CurrentFileChunkRanges = utils.MissingChunksFile(
-				c.CurrentFile,
-				c.FilesToTransfer[c.FilesToTransferCurrentNum].Size,
-				models.TCP_BUFFER_SIZE/2,
-			)
-		}
-	} else {
-		c.CurrentFile, errOpen = root.OpenFile(pathToFile, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
-		if errOpen != nil {
-			errOpen = fmt.Errorf("could not create %s: %w", pathToFile, errOpen)
-			log.Error(errOpen)
-			return errOpen
-		}
-		errChmod := c.CurrentFile.Chmod(c.FilesToTransfer[c.FilesToTransferCurrentNum].Mode.Perm())
-		if errChmod != nil {
-			log.Error(errChmod)
-		}
-		truncate = true
-	}
-	if truncate {
-		err := c.CurrentFile.Truncate(c.FilesToTransfer[c.FilesToTransferCurrentNum].Size)
-		if err != nil {
-			err = fmt.Errorf("could not truncate %s: %w", pathToFile, err)
-			log.Error(err)
-			return err
-		}
+		c.CurrentFileChunkRanges = utils.MissingChunksFile(c.CurrentFile, offered.Size, models.TCP_BUFFER_SIZE/2)
 	}
 	return c.recordReceiveWrite(c.FilesToTransferCurrentNum, pathToFile, c.CurrentFile)
 }
@@ -3485,12 +3464,12 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 			return
 		}
 	} else {
-		emptyFile, err = c.openDestination(root, pathToFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
+		emptyFile, err = c.openDestination(root, pathToFile, fileInfo.Mode)
 		if err != nil {
 			return err
 		}
-		if errChmod := emptyFile.Chmod(fileInfo.Mode.Perm()); errChmod != nil {
-			log.Error(errChmod)
+		if err = emptyFile.Truncate(0); err != nil {
+			return errors.Join(err, emptyFile.Close())
 		}
 	}
 	err = c.recordReceiveWrite(i, pathToFile, emptyFile)

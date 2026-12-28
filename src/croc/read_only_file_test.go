@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -38,12 +39,14 @@ func TestReadOnlyFileResumesAfterReconnect(t *testing.T) {
 
 func TestOverwriteReadOnlyFile(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		size   int64
-		stdout bool // deletes the file after printing it, so a read-only one is refused
+		name    string
+		size    int64
+		decline bool
+		stdout  bool // deletes the file after printing it, so a read-only one is refused
 	}{
 		{name: "with data", size: 4},
 		{name: "empty"},
+		{name: "decline", decline: true},
 		{name: "stdout", size: 4, stdout: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,17 +61,29 @@ func TestOverwriteReadOnlyFile(t *testing.T) {
 			if err := os.Chmod("notes.txt", 0o444); err != nil {
 				t.Fatal(err)
 			}
-			offered := FileInfo{Name: "notes.txt", FolderRemote: ".", Size: tc.size, Mode: 0o444}
-			client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, Overwrite: true, Stdout: tc.stdout})
-			if err := client.updateIfRecipientHasFileInfo(); (err != nil) != tc.stdout {
-				t.Fatalf("receive over a read-only file: %v", err)
-			}
-			want := tc.size
+			offered := FileInfo{Name: "notes.txt", FolderRemote: ".", Size: tc.size, Mode: 0o644}
+			questions := questionLog{answer: func(Question) bool { return false }}
+			client := overwriteTestClient(t, offered, Options{
+				HashAlgorithm: defaultHashAlgorithm, Overwrite: !tc.decline,
+				Stdout: tc.stdout, NoPrompt: true, Prompt: questions.prompt,
+			})
+			err := client.updateIfRecipientHasFileInfo()
 			if tc.stdout {
-				want = int64(len(old))
+				if !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("stdout: want permission error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
 			}
-			if info, err := os.Stat("notes.txt"); err != nil || info.Size() != want {
-				t.Fatalf("file info = %+v, %v; want size %d", info, err, want)
+			if tc.decline && !slices.Equal(questions.of(QuestionOverwrite), []string{offered.Name}) {
+				t.Fatal("expected a single overwrite prompt")
+			}
+			if tc.stdout || tc.decline {
+				if data, err := os.ReadFile(offered.Name); err != nil || string(data) != old {
+					t.Fatalf("existing file changed: %q, %v", data, err)
+				}
+			} else if info, err := os.Stat(offered.Name); err != nil || info.Size() != tc.size {
+				t.Fatalf("file info = %+v, %v; want size %d", info, err, tc.size)
 			}
 			requireReadOnly(t, "notes.txt")
 		})
