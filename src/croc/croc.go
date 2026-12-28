@@ -2723,7 +2723,13 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 		} else {
 			dir, openErr := root.Open(c.EmptyFoldersToTransfer[i].FolderRemote)
 			isEmpty := openErr == nil && isEmptyDir(dir)
-			if !isEmpty {
+			if !isEmpty && (c.Options.Overwrite || c.Options.Rename) {
+				// Like a yes: keeps what the folder holds, and fails if a file is in its place.
+				err = c.createEmptyFolder(i)
+				if err != nil {
+					return
+				}
+			} else if !isEmpty {
 				log.Debug("asking to overwrite")
 				output, colorEnabled := termui.Output(os.Stderr)
 				fmt.Fprintf(output, "\n%s already has some content in it. \nDo you want to %s it with an empty folder? %s ",
