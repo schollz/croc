@@ -789,24 +789,38 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 	// Get base name for zip structure
 	baseName := strings.TrimSuffix(filepath.Base(destination), ".zip")
 
-	// First pass: add the root directory with its modification time
-	rootInfo, err := os.Stat(source)
-	if err == nil && rootInfo.IsDir() {
-		header, err := zip.FileInfoHeader(rootInfo)
+	// Record only the headers actually written, after exclusions, link
+	// filtering and space conversion. Check the same manifest as extraction.
+	var entries []receivefs.Entry
+	createHeader := func(header *zip.FileHeader, kind receivefs.Kind) (io.Writer, error) {
+		out, err := writer.CreateHeader(header)
+		if err == nil {
+			entries = append(entries, receivefs.Entry{Path: header.Name, Kind: kind})
+		}
+		return out, err
+	}
+	addDirectory := func(name string, info os.FileInfo) error {
+		header, err := zip.FileInfoHeader(info)
 		if err != nil {
-			log.Error(err)
-		} else {
-			header.Name = receivefs.PlainSpaces(baseName) + "/" // Trailing slash indicates directory
-			header.Method = zip.Store
-			header.Modified = rootInfo.ModTime()
+			return err
+		}
+		header.Name = name + "/"
+		header.Method = zip.Store
+		header.Modified = info.ModTime()
+		if _, err = createHeader(header, receivefs.KindDirectory); err != nil {
+			return fmt.Errorf("write directory header %q: %w", name, err)
+		}
+		fmt.Fprintf(os.Stderr, "\r\033[2K\rAdding %s", header.Name)
+		return nil
+	}
 
-			_, err = writer.CreateHeader(header)
-			if err != nil {
-				log.Error(err)
-			} else {
-				fmt.Fprintf(os.Stderr, "\r\033[2K")
-				fmt.Fprintf(os.Stderr, "\rAdding %s", baseName+"/")
-			}
+	rootInfo, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	if rootInfo.IsDir() {
+		if err = addDirectory(receivefs.PlainSpaces(baseName), rootInfo); err != nil {
+			return err
 		}
 	}
 
@@ -826,26 +840,7 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 		zipPath = receivefs.PlainSpaces(zipPath) // --exclude matches the name on disk
 
 		if info.IsDir() {
-			// Add directory entry to zip with original modification time
-			header, err := zip.FileInfoHeader(info)
-			if err != nil {
-				log.Error(err)
-				return nil
-			}
-			header.Name = zipPath + "/" // Trailing slash indicates directory
-			header.Method = zip.Store
-			// Preserve the original modification time
-			header.Modified = info.ModTime()
-
-			_, err = writer.CreateHeader(header)
-			if err != nil {
-				log.Error(err)
-				return nil
-			}
-
-			fmt.Fprintf(os.Stderr, "\r\033[2K")
-			fmt.Fprintf(os.Stderr, "\rAdding %s", zipPath+"/")
-			return nil
+			return addDirectory(zipPath, info)
 		}
 
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -866,7 +861,7 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 				return err
 			}
 			header.Name, header.Method = zipPath, zip.Store
-			entry, err := writer.CreateHeader(header)
+			entry, err := createHeader(header, receivefs.KindSymlink)
 			if err != nil {
 				return fmt.Errorf("write symlink header %q: %w", zipPath, err)
 			}
@@ -891,7 +886,7 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 			header.Name = zipPath
 			header.Method = zip.Deflate
 
-			w1, err := writer.CreateHeader(header)
+			w1, err := createHeader(header, receivefs.KindFile)
 			if err != nil {
 				return fmt.Errorf("write file header %q: %w", zipPath, err)
 			}
@@ -914,6 +909,9 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 		return fmt.Errorf("error during directory walk: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "\n")
+	if err = receivefs.ValidateEntriesInPlace(ctx, entries); err != nil {
+		return fmt.Errorf("invalid file path in zip entry: %w", err)
+	}
 	ReportSkippedSymlinks(ctx, skippedSymlinks)
 	return nil
 }
@@ -1310,11 +1308,10 @@ func validateZipEntriesContext(ctx context.Context, files []*zip.File, maxExtrac
 			remainingDeclaredBytes -= f.UncompressedSize64
 		}
 	}
-	normalized, err := receivefs.ValidateEntries(entries)
-	if err != nil {
+	if err := receivefs.ValidateEntriesInPlace(ctx, entries); err != nil {
 		return nil, fmt.Errorf("invalid file path in zip entry: %w", err)
 	}
-	return planZipSymlinks(ctx, files, normalized, maxExtractedBytes)
+	return planZipSymlinks(ctx, files, entries, maxExtractedBytes)
 }
 
 func copyWithExtractedSizeLimit(destination io.Writer, source io.Reader, remainingBytes *int64) (int64, error) {

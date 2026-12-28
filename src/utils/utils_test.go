@@ -66,6 +66,33 @@ func TestGetInputContextCancelsBlockedRead(t *testing.T) {
 	}
 }
 
+func TestZipDirectoryRejectsInvalidWireNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  error
+	}{
+		{"reserved", []string{"aux.txt"}, receivefs.ErrUnsafePath},
+		{"space collision", []string{"a b", "a\u202fb"}, receivefs.ErrPathCollision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tc.name == "reserved" {
+				t.Skip("reserved device names cannot be created on Windows")
+			}
+			src := t.TempDir()
+			archive := filepath.Join(t.TempDir(), "out.zip")
+			for _, name := range tc.files {
+				if err := os.WriteFile(filepath.Join(src, name), []byte("data"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assert.ErrorIs(t, ZipDirectory(archive, src, nil, nil), tc.want)
+			assert.NoFileExists(t, archive)
+			assert.NoError(t, ZipDirectory(archive, src, nil, tc.files[:1]))
+		})
+	}
+}
+
 func TestZipDirectoryContextRemovesCanceledArchive(t *testing.T) {
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "file.txt"), []byte("data"), 0o600); err != nil {
@@ -1882,6 +1909,22 @@ func TestZipAndUnzipSymlinkRoundTrip(t *testing.T) {
 			t.Fatalf("%s: target = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+
+	// Send the same tree again with a different nested link. The receiver
+	// must replace the link itself and leave its previous target alone.
+	link := filepath.Join(src, "sub", "up.txt")
+	assert.NoError(t, os.Remove(link))
+	assert.NoError(t, os.Symlink("real.txt", link))
+	assert.NoError(t, os.Remove(archivePath))
+	assert.NoError(t, ZipDirectory(archivePath, src, nil, nil))
+	oldTarget := filepath.Join(root, "real.txt")
+	assert.NoError(t, os.WriteFile(oldTarget, []byte("local"), 0o600))
+	ctx := WithOverwritePrompt(t.Context(), func(context.Context, string) (bool, error) { return true, nil })
+	assert.NoError(t, UnzipDirectoryContext(ctx, out, archivePath))
+	got, err := os.Readlink(filepath.Join(root, "sub", "up.txt"))
+	assert.NoError(t, err)
+	assert.Equal(t, "real.txt", got)
+	verifyFileContent(t, oldTarget, "local")
 }
 
 func TestChunkRangesToChunksIgnoresTrailingStart(t *testing.T) {

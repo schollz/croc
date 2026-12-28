@@ -984,11 +984,29 @@ func validateReceiveSymlinkTarget(folder, target string) error {
 }
 
 func validateReceiveMetadata(files []FileInfo, emptyFolders []FileInfo) ([]FileInfo, []FileInfo, error) {
-	normalizedFiles := make([]FileInfo, len(files))
-	normalizedEmptyFolders := make([]FileInfo, len(emptyFolders))
+	return validateTransferMetadata(context.Background(), files, emptyFolders, false)
+}
+
+// Senders check wire names one entry at a time and keep their original disk
+// paths. Only receivers need a normalized copy of the complete manifest.
+func validateTransferMetadata(ctx context.Context, files, emptyFolders []FileInfo, outgoing bool) ([]FileInfo, []FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	var normalizedFiles, normalizedEmptyFolders []FileInfo
+	if !outgoing {
+		normalizedFiles = make([]FileInfo, len(files))
+		normalizedEmptyFolders = make([]FileInfo, len(emptyFolders))
+	}
 	entries := make([]receivefs.Entry, 0, len(files)+len(emptyFolders))
 
 	for i, fi := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if outgoing {
+			fi = fileInfoForWire(fi)
+		}
 		fi.skipReason = nil
 		cleanFolder, destination, err := normalizeReceiveFilePath(fi.FolderRemote, fi.Name)
 		if err != nil {
@@ -1005,22 +1023,32 @@ func validateReceiveMetadata(files []FileInfo, emptyFolders []FileInfo) ([]FileI
 			kind = receivefs.KindSymlink
 		}
 		entries = append(entries, receivefs.Entry{Path: destination, Kind: kind})
-		normalizedFiles[i] = fi
-		normalizedFiles[i].FolderRemote = cleanFolder
-		normalizedFiles[i].Name = path.Base(strings.ReplaceAll(fi.Name, "\\", "/"))
+		if !outgoing {
+			normalizedFiles[i] = fi
+			normalizedFiles[i].FolderRemote = cleanFolder
+			normalizedFiles[i].Name = path.Base(strings.ReplaceAll(fi.Name, "\\", "/"))
+		}
 	}
 
 	for i, fi := range emptyFolders {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if outgoing {
+			fi = fileInfoForWire(fi)
+		}
 		cleanFolder, err := normalizeReceiveFolder(fi.FolderRemote)
 		if err != nil {
 			return nil, nil, err
 		}
 		entries = append(entries, receivefs.Entry{Path: cleanFolder, Kind: receivefs.KindDirectory})
-		normalizedEmptyFolders[i] = fi
-		normalizedEmptyFolders[i].FolderRemote = cleanFolder
+		if !outgoing {
+			normalizedEmptyFolders[i] = fi
+			normalizedEmptyFolders[i].FolderRemote = cleanFolder
+		}
 	}
-	if _, err := receivefs.ValidateEntries(entries); err != nil {
-		return nil, nil, fmt.Errorf("duplicate destination path: %w", err)
+	if err := receivefs.ValidateEntriesInPlace(ctx, entries); err != nil {
+		return nil, nil, err
 	}
 
 	return normalizedFiles, normalizedEmptyFolders, nil
@@ -1824,10 +1852,13 @@ func (c *Client) receiverReconnectRelayAttempt(attempt int) error {
 }
 
 // countSendFolders includes parents that appear only implicitly in file paths.
-func countSendFolders(files, emptyFolders []FileInfo) (int, error) {
+func countSendFolders(ctx context.Context, files, emptyFolders []FileInfo) (int, error) {
 	folders := make(map[string]struct{})
 	for _, entries := range [][]FileInfo{files, emptyFolders} {
 		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
 			for dir := path.Clean(entry.FolderRemote); dir != "." && dir != "/"; dir = path.Dir(dir) {
 				if _, seen := folders[dir]; seen {
 					break // The ancestors were counted with this folder.
@@ -1840,6 +1871,9 @@ func countSendFolders(files, emptyFolders []FileInfo) (int, error) {
 	// that conversion. Use the receiver's portable comparison for both sides.
 	destinations := make(map[string]string)
 	for dir := range folders {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		dest := receivefs.PlainSpaces(dir)
 		if !strings.Contains(dest, " ") {
 			continue
@@ -1865,7 +1899,8 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
 	var skipped int
-	warningContext := c.symlinkWarningContext(c.clientContext())
+	ctx := c.clientContext()
+	warningContext := c.symlinkWarningContext(ctx)
 	filesInfo, skipped, err = prepareSendSymlinks(warningContext, filesInfo)
 	if err != nil {
 		return err
@@ -1880,15 +1915,15 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	filtered := skipped > 0 || len(c.Options.Exclude) > 0 || len(c.Options.ExcludeFile) > 0 || c.Options.GitIgnore
 	changesFolder := func(f FileInfo) bool { return receivefs.PlainSpaces(f.FolderRemote) != f.FolderRemote }
 	if filtered || slices.ContainsFunc(filesInfo, changesFolder) || slices.ContainsFunc(emptyFoldersToTransfer, changesFolder) {
-		totalNumberFolders, err = countSendFolders(filesInfo, emptyFoldersToTransfer)
+		totalNumberFolders, err = countSendFolders(ctx, filesInfo, emptyFoldersToTransfer)
 		if err != nil {
 			return err
 		}
 	}
 	// Receivers refuse the whole transfer over one bad name, so check the names
 	// they will see before showing a code.
-	if _, _, err = validateReceiveMetadata(fileInfosForWire(filesInfo), fileInfosForWire(emptyFoldersToTransfer)); err != nil {
-		return fmt.Errorf("receivers would refuse these files: %w", err)
+	if _, _, err = validateTransferMetadata(ctx, filesInfo, emptyFoldersToTransfer, true); err != nil {
+		return err
 	}
 	c.EmptyFoldersToTransfer = emptyFoldersToTransfer
 	c.TotalNumberFolders = totalNumberFolders
@@ -2554,7 +2589,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 			declined[path.Join(fi.FolderRemote, fi.Name)] = true
 		}
 	}
-	c.FilesToTransfer, c.EmptyFoldersToTransfer, err = validateReceiveMetadata(senderInfo.FilesToTransfer, senderInfo.EmptyFoldersToTransfer)
+	c.FilesToTransfer, c.EmptyFoldersToTransfer, err = validateTransferMetadata(c.clientContext(), senderInfo.FilesToTransfer, senderInfo.EmptyFoldersToTransfer, false)
 	if err != nil {
 		return true, err
 	}
