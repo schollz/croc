@@ -377,6 +377,38 @@ func (c *gitIgnoreCache) ancestorRules(abs, cwd string) ([]*gitIgnoreRule, bool,
 	return rules, false, nil
 }
 
+// A linked folder can be subject to rules from both its visible location and
+// its target repository. Keep each walk's nested rules and negations scoped to
+// that tree, and omit an entry if either tree excludes it.
+func (c *gitIgnoreCache) filterForSource(logical, cwd string, isDir bool) (func(string, bool) (bool, error), bool, error) {
+	visible, skip, err := c.filterFor(logical, cwd, isDir)
+	if err != nil || skip || !isDir {
+		return visible, skip, err
+	}
+	source, err := filepath.EvalSymlinks(logical)
+	if err != nil || source == logical {
+		return visible, skip, err
+	}
+	realCwd, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return nil, false, err
+	}
+	physical, skip, err := c.filterFor(source, realCwd, isDir)
+	if err != nil || skip {
+		return nil, skip, err
+	}
+	return func(name string, dir bool) (bool, error) {
+		if skip, err := visible(name, dir); err != nil || skip {
+			return skip, err
+		}
+		rel, err := filepath.Rel(logical, name)
+		if err != nil {
+			return false, err
+		}
+		return physical(filepath.Join(source, rel), dir)
+	}, false, nil
+}
+
 // filterFor checks the requested root against its ancestors, then scopes
 // nested rules to the directories visited by the normal file or ZIP walk.
 func (c *gitIgnoreCache) filterFor(abs, cwd string, isDir bool) (ignore func(string, bool) (bool, error), skipped bool, err error) {

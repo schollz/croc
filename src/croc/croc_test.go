@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
 	"net"
 	"os"
@@ -1670,6 +1671,62 @@ func TestGetFilesInfoDoesNotEnterOtherLinkedFolder(t *testing.T) {
 	assert.NoError(t, err)
 	for _, file := range files {
 		assert.NotEqual(t, "file.txt", file.Name)
+	}
+}
+
+func TestGetFilesInfoFollowsSelectedDirectory(t *testing.T) {
+	for _, zipFolder := range []bool{false, true} {
+		for _, tc := range []struct{ name, input string }{
+			{"inherited ignores", "alias/"},
+			{"parent after link", "link/../photos/"},
+		} {
+			t.Run(fmt.Sprintf("%s/zip=%v", tc.name, zipFolder), func(t *testing.T) {
+				if runtime.GOOS == "windows" && tc.input != "alias/" {
+					t.Skip("Windows resolves .. before links")
+				}
+				t.Chdir(t.TempDir())
+				for _, dir := range []string{"repo/.git", "repo/target", "repo/photos", "photos"} {
+					assert.NoError(t, os.MkdirAll(dir, 0o755))
+				}
+				for file, body := range map[string]string{
+					".gitignore": "alias/local.txt\n", "repo/.gitignore": "*.log\n",
+					"repo/photos/debug.log": "ignored", "repo/photos/keep.txt": "selected",
+					"photos/keep.txt": "unrelated",
+				} {
+					assert.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+				}
+				if err := os.Symlink("repo/photos", "alias"); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				assert.NoError(t, os.Symlink("repo/target", "link"))
+				if tc.input == "alias/" {
+					assert.NoError(t, os.WriteFile("repo/photos/local.txt", []byte("ignored"), 0o600))
+				}
+				files, empty, _, err := GetFilesInfo([]string{tc.input}, zipFolder, true, nil)
+				if err != nil || len(files) != 1 || len(empty) != 0 {
+					t.Fatalf("unexpected selection: %v, %v, %v", files, empty, err)
+				}
+				want := filepath.Base(tc.input) + "/keep.txt"
+				if !zipFolder {
+					assert.Equal(t, want, files[0].FolderRemote+files[0].Name)
+					body, err := os.ReadFile(sourceFilePath(files[0]))
+					assert.NoError(t, err)
+					assert.Equal(t, "selected", string(body))
+					return
+				}
+				zr, err := zip.OpenReader(sourceFilePath(files[0]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer zr.Close()
+				if len(zr.File) != 2 {
+					t.Fatalf("expected only root and keep.txt, got %d entries", len(zr.File))
+				}
+				body, err := fs.ReadFile(&zr.Reader, want)
+				assert.NoError(t, err)
+				assert.Equal(t, "selected", string(body))
+			})
+		}
 	}
 }
 

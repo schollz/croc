@@ -1147,21 +1147,28 @@ func GetFilesInfoWithExactExclusionsContext(ctx context.Context, fnames []string
 			return
 		}
 		filter := baseFilter
-		name, rel := filepath.Base(absPath), stat.Name()
+		rel := stat.Name()
 		if stat.IsDir() {
 			rel = "."
-			// After "cd link", the absolute path of "." is the link. For
-			// "link/../dir", it can be a link to another folder.
+			filter.SelectedRoot = stat
+			absPath, err = resolveSendDirectory(fpath, absPath, stat)
+			if err != nil {
+				return
+			}
+		} else if strings.Contains(fpath, "..") {
+			// Cleaning a path containing a link followed by .. can change its parent.
 			if entry, _ := os.Lstat(absPath); !os.SameFile(stat, entry) {
-				filter.LinkedFolder = stat
+				err = fmt.Errorf("cannot verify source file %q after resolving its parent", fpath)
+				return
 			}
 		}
+		name := filepath.Base(absPath)
 		if filter.Excluded(name, rel) {
 			continue
 		}
 		if ignoreGit {
 			var skip bool
-			filter.Ignore, skip, err = cache.filterFor(absPath, cwd, stat.IsDir())
+			filter.Ignore, skip, err = cache.filterForSource(absPath, cwd, stat.IsDir())
 			if err != nil {
 				return
 			}
@@ -1257,6 +1264,35 @@ func remoteFolderPath(parentDir, folderPath, separator string) string {
 		prefix += separator
 	}
 	return strings.ReplaceAll(strings.TrimPrefix(folderPath, prefix), separator, "/") + "/"
+}
+
+// filepath.Abs cleans .. lexically. On Unix, a link followed by .. may
+// select a different directory, even if the cleaned path also exists.
+func resolveSendDirectory(input, logical string, selected os.FileInfo) (string, error) {
+	if alias, _ := os.Stat(logical); os.SameFile(selected, alias) {
+		return logical, nil
+	}
+	raw := input
+	if !filepath.IsAbs(input) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Join would discard the link before resolving its parent.
+		raw = cwd + string(os.PathSeparator) + input
+	}
+	source, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return "", fmt.Errorf("resolve source directory %q: %w", input, err)
+	}
+	entry, err := os.Lstat(source)
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(selected, entry) {
+		return "", fmt.Errorf("resolved directory %q does not match selected directory %q", source, input)
+	}
+	return source, nil
 }
 
 func (c *Client) sendCollectFiles(filesInfo []FileInfo) (err error) {
