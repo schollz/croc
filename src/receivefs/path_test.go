@@ -1,11 +1,27 @@
 package receivefs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestValidateEntriesInPlace(t *testing.T) {
+	entries := []Entry{{Path: "folder/./file"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ValidateEntriesInPlace(ctx, entries); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled validation returned %v", err)
+	}
+	if _, err := ValidateEntries(entries); err != nil || entries[0].Path != "folder/./file" {
+		t.Fatalf("copying validation changed input: %v, %v", entries, err)
+	}
+	if err := ValidateEntriesInPlace(t.Context(), entries); err != nil || entries[0].Path != "folder/file" {
+		t.Fatalf("in-place normalization: %v, %v", entries, err)
+	}
+}
 
 func TestNormalizeRejectsUnsafePortablePaths(t *testing.T) {
 	tests := []string{

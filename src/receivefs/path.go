@@ -3,9 +3,11 @@
 package receivefs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -252,33 +254,54 @@ func CollisionKey(name string) string {
 // ValidateEntries normalizes a complete untrusted manifest and rejects exact,
 // case-folded, normalization-equivalent, and file/directory collisions.
 func ValidateEntries(entries []Entry) ([]Entry, error) {
-	normalized := make([]Entry, len(entries))
-	type destination struct {
-		path string
-		kind Kind
+	normalized := slices.Clone(entries)
+	if err := ValidateEntriesInPlace(context.Background(), normalized); err != nil {
+		return nil, err
 	}
-	byKey := make(map[string]destination, len(entries))
+	return normalized, nil
+}
+
+// ValidateEntriesInPlace validates and normalizes a scratch manifest. On error
+// the entries may be partially normalized and must be discarded.
+func ValidateEntriesInPlace(ctx context.Context, entries []Entry) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	byKey := make(map[string]Entry, len(entries))
 	for i, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		clean, err := Normalize(entry.Path, entry.Kind == KindDirectory)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		key := CollisionKey(clean)
 		if previous, exists := byKey[key]; exists {
-			return nil, fmt.Errorf("%w: %q conflicts with %q", ErrPathCollision, clean, previous.path)
+			return fmt.Errorf("%w: %q conflicts with %q", ErrPathCollision, clean, previous.Path)
 		}
-		byKey[key] = destination{path: clean, kind: entry.Kind}
-		normalized[i] = Entry{Path: clean, Kind: entry.Kind}
+		entries[i].Path = clean
+		byKey[key] = entries[i]
 	}
 
-	for _, entry := range normalized {
+	// Siblings in a directory walk share the same ancestors. The complete
+	// index is immutable here, so check consecutive siblings only once.
+	var lastParent string
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		ancestor := path.Dir(entry.Path)
+		if ancestor == lastParent {
+			continue
+		}
+		lastParent = ancestor
 		for ancestor != "." && ancestor != "/" {
-			if existing, ok := byKey[CollisionKey(ancestor)]; ok && existing.kind != KindDirectory {
-				return nil, fmt.Errorf("%w: %q is beneath non-directory %q", ErrPathCollision, entry.Path, existing.path)
+			if existing, ok := byKey[CollisionKey(ancestor)]; ok && existing.Kind != KindDirectory {
+				return fmt.Errorf("%w: %q is beneath non-directory %q", ErrPathCollision, entry.Path, existing.Path)
 			}
 			ancestor = path.Dir(ancestor)
 		}
 	}
-	return normalized, nil
+	return nil
 }

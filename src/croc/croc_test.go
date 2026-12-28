@@ -511,7 +511,7 @@ func TestHostileDuplicateDestinationRejected(t *testing.T) {
 	})
 	assert.True(t, done)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "duplicate destination path")
+	assert.ErrorIs(t, err, receivefs.ErrPathCollision)
 }
 
 func TestHostilePortableDestinationNamesRejected(t *testing.T) {
@@ -1408,7 +1408,7 @@ func TestGetFilesInfoZipFolderHonoursFilters(t *testing.T) {
 	if len(filesInfo) != 1 {
 		t.Fatalf("expected 1 FileInfo (the zip), got %d", len(filesInfo))
 	}
-	count, err := countSendFolders(filesInfo, emptyFolders)
+	count, err := countSendFolders(t.Context(), filesInfo, emptyFolders)
 	assert.NoError(t, err)
 	assert.Zero(t, count)
 	zipName := filesInfo[0].Name
@@ -1485,7 +1485,7 @@ func TestCountSendFoldersMatchesFolderWalk(t *testing.T) {
 	files, emptyFolders, walked, err := GetFilesInfo([]string{"top", "loose.txt"}, false, false, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, 4, walked)
-	count, err := countSendFolders(files, emptyFolders)
+	count, err := countSendFolders(t.Context(), files, emptyFolders)
 	assert.NoError(t, err)
 	assert.Equal(t, walked, count)
 }
@@ -1508,7 +1508,7 @@ func TestCountSendFolders(t *testing.T) {
 		{"empty folder excluded", []FileInfo{nested}, nil, 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			count, err := countSendFolders(tt.files, tt.folders)
+			count, err := countSendFolders(t.Context(), tt.files, tt.folders)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.want, count)
 		})
@@ -1561,9 +1561,31 @@ func TestSendRejectsNamesThatReceiversRefuse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assert.ErrorIs(t, sender.Send(tt.files, tt.folders, 1), tt.want)
+			output, err := captureStderr(t, func() error {
+				return sender.Send(tt.files, tt.folders, 1)
+			})
+			assert.ErrorIs(t, err, tt.want)
+			assert.NotContains(t, output, sender.Options.SharedSecret)
 		})
 	}
+}
+
+func TestOutgoingMetadataPreservesDiskNames(t *testing.T) {
+	files := []FileInfo{{Name: "a\u202fb", FolderSource: "local", FolderRemote: "docs/"}}
+	folders := []FileInfo{{FolderRemote: "empty\u00a0folder/"}}
+	beforeFiles, beforeFolders := slices.Clone(files), slices.Clone(folders)
+	got, empty, err := validateTransferMetadata(t.Context(), files, folders, true)
+	assert.NoError(t, err)
+	assert.Nil(t, got)
+	assert.Nil(t, empty)
+	assert.Equal(t, beforeFiles, files)
+	assert.Equal(t, beforeFolders, folders)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err = validateTransferMetadata(ctx, files, folders, true)
+	assert.ErrorIs(t, err, context.Canceled)
+	_, err = countSendFolders(ctx, files, folders)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestRemoteFolderPath(t *testing.T) {
