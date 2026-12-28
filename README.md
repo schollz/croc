@@ -200,6 +200,11 @@ If you prefer, you can [install Go](https://go.dev/dl/) and build from source (r
 ```bash
 go install github.com/schollz/croc/v11@latest
 ```
+### On Android (Mobile & TV)
+
+Community-maintained Android client:
+
+- [croc-app](https://f-droid.org/en/packages/com.dking.crocapp) - a native Android app that brings the full power of croc to mobile and TV, with a modern and intuitive graphical interface. [Open Source](https://github.com/Dking08/croc-app).
 
 ### On Desktop
 
