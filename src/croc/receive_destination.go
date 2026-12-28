@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"os"
 	"time"
+
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 // Manifest positions can change on reconnect. Match the normalized sender
@@ -39,6 +41,15 @@ func (f *FileInfo) renameDestination(name string) {
 type receiveDestination struct {
 	name               string
 	written, completed bool
+}
+
+// openDestination opens the file that a receive writes, even if it is read-only.
+// --stdout deletes the file after printing it, so there a read-only one is refused.
+func (c *Client) openDestination(root *receivefs.Root, name string, flag int) (*os.File, error) {
+	if c.Options.Stdout {
+		return root.OpenFile(name, flag, 0o666)
+	}
+	return root.OpenDestination(name, flag, 0o666)
 }
 
 func (c *Client) retainReceiveDestinations() {
