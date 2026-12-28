@@ -67,6 +67,65 @@ func TestRootAtomicWriteAndRename(t *testing.T) {
 	}
 }
 
+func TestRootOpenDestinationReadOnlyFile(t *testing.T) {
+	directory := t.TempDir()
+	name := writeReadOnlyFile(t, directory)
+	root, err := OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file, err := root.OpenDestination("target", os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if info, statErr := os.Stat(name); statErr != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("mode changed: %+v, %v", info, statErr)
+	}
+	if _, err = file.WriteAt([]byte("new"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, readErr := os.ReadFile(name); readErr != nil || string(got) != "new" {
+		t.Fatalf("contents = %q, %v", got, readErr)
+	}
+	if _, err = root.OpenDestination("missing", os.O_RDWR, 0o600); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file = %v", err)
+	}
+}
+
+func TestRootOpenDestinationRefusesSymlink(t *testing.T) {
+	directory := t.TempDir()
+	name := writeReadOnlyFile(t, directory)
+	if err := os.Symlink("target", filepath.Join(directory, "link")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	root, err := OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if file, openErr := root.OpenDestination("link", os.O_RDWR, 0o600); openErr == nil {
+		file.Close()
+		t.Fatal("opened a symlink destination")
+	}
+	if info, statErr := os.Stat(name); statErr != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("mode of the link target changed: %+v, %v", info, statErr)
+	}
+}
+
+func writeReadOnlyFile(t *testing.T, directory string) string {
+	t.Helper()
+	name := filepath.Join(directory, "target")
+	if err := os.WriteFile(name, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(name, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
 func TestRootWriteResistsParentReplacement(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("os.Root cannot guarantee race containment on js")

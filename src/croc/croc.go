@@ -3338,9 +3338,7 @@ func (c *Client) recipientInitializeFile() (err error) {
 		}
 	}
 	var errOpen error
-	c.CurrentFile, errOpen = root.OpenFile(
-		pathToFile,
-		os.O_RDWR, 0o666)
+	c.CurrentFile, errOpen = c.openDestination(root, pathToFile, os.O_RDWR)
 	defer func() {
 		if err != nil && c.CurrentFile != nil {
 			_ = c.CurrentFile.Close()
@@ -3487,7 +3485,7 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 			return
 		}
 	} else {
-		emptyFile, err = root.OpenFile(pathToFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
+		emptyFile, err = c.openDestination(root, pathToFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
 		if err != nil {
 			return err
 		}

@@ -68,6 +68,32 @@ func (r *Root) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, erro
 	return r.root.OpenFile(clean, flag, perm.Perm())
 }
 
+// OpenDestination is OpenFile for a file the user agreed to receive: it also
+// opens an existing read-only file, which keeps its mode. An interrupted
+// transfer leaves such files, because a new file gets the sender's mode before
+// its data arrives.
+func (r *Root) OpenDestination(name string, flag int, perm fs.FileMode) (*os.File, error) {
+	file, err := r.OpenFile(name, flag, perm)
+	if !errors.Is(err, fs.ErrPermission) {
+		return file, err
+	}
+	clean, cleanErr := native(name, false)
+	if cleanErr != nil {
+		return nil, cleanErr
+	}
+	info, statErr := r.root.Lstat(clean)
+	if statErr != nil || !info.Mode().IsRegular() || info.Mode()&0o200 != 0 {
+		return nil, err
+	}
+	mode := info.Mode().Perm()
+	if r.root.Chmod(clean, mode|0o600) != nil {
+		return nil, err
+	}
+	// The open file stays writable after its mode is back.
+	defer r.root.Chmod(clean, mode)
+	return r.OpenFile(name, flag, perm)
+}
+
 func (r *Root) Lstat(name string) (fs.FileInfo, error) {
 	clean, err := native(name, true)
 	if err != nil {
