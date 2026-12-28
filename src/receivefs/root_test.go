@@ -94,6 +94,50 @@ func TestRootOpenDestinationReadOnlyFile(t *testing.T) {
 	}
 }
 
+func TestRootOpenDestinationTruncatesReadOnlyFile(t *testing.T) {
+	dir := t.TempDir()
+	name := writeReadOnlyFile(t, dir)
+	root, err := OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file, err := root.OpenDestination("target", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if info, err := os.Stat(name); err != nil || info.Size() != 0 || info.Mode().Perm() != 0o444 {
+		t.Fatalf("expected an empty read-only file: %v, %v", info, err)
+	}
+}
+
+func TestRootOpenDestinationRefusesUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforced Unix permissions")
+	}
+	dir := t.TempDir()
+	name := writeReadOnlyFile(t, dir)
+	if err := os.Chmod(name, 0); err != nil {
+		t.Fatal(err)
+	}
+	root, err := OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file, err := root.OpenDestination("target", os.O_RDWR, 0o600)
+	if file != nil {
+		file.Close()
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("opening a file without read access: got %v, want permission denied", err)
+	}
+	if info, err := os.Stat(name); err != nil || info.Mode().Perm() != 0 {
+		t.Fatalf("changed permissions: %v, %v", info, err)
+	}
+}
+
 func TestRootOpenDestinationRefusesSymlink(t *testing.T) {
 	directory := t.TempDir()
 	name := writeReadOnlyFile(t, directory)
