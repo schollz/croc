@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
 	"net"
 	"os"
@@ -1609,6 +1610,148 @@ func TestGetFilesInfoEmptyFolderIsRelative(t *testing.T) {
 	}
 	if _, _, err := validateReceiveMetadata(files, emptyFolders); err != nil {
 		t.Fatalf("receiver rejected sender metadata: %v", err)
+	}
+}
+
+// TestGetFilesInfoEntersLinkedFolder covers "croc send ." after "cd link" and
+// "croc send link/": the files are sent in a folder named like the link. Links
+// inside the folder and a link sent by its name stay links, shown with "@".
+func TestGetFilesInfoEntersLinkedFolder(t *testing.T) {
+	kept := []string{"link/.gitignore", "link/empty/", "link/inner@", "link/sub/file.txt"}
+	all := append([]string{"link/a.log"}, kept...)
+	zipFolders := []string{"link/", "link/sub/"}
+	for _, tt := range []struct {
+		name, cwd, path string
+		zip, git        bool
+		want            []string
+	}{
+		{name: "current directory", cwd: "link", path: ".", want: all},
+		{name: "parent directory", cwd: "link/sub", path: "..", want: all},
+		{name: "trailing slash", cwd: ".", path: "link/", want: all},
+		{name: "git", cwd: "link", path: ".", git: true, want: kept},
+		{name: "zip", cwd: "link", path: ".", zip: true, want: append(zipFolders, all...)},
+		{name: "zip trailing slash", cwd: ".", path: "link/", zip: true, want: append(zipFolders, all...)},
+		{name: "git zip", cwd: "link", path: ".", zip: true, git: true, want: append(zipFolders, kept...)},
+		{name: "link name", cwd: ".", path: "link", want: []string{"./link@"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := t.TempDir()
+			target := filepath.Join(parent, "target")
+			assert.NoError(t, os.MkdirAll(filepath.Join(target, "empty"), 0o755))
+			assert.NoError(t, os.MkdirAll(filepath.Join(target, "sub"), 0o755))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, ".gitignore"), []byte("*.log\n"), 0o644))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, "a.log"), []byte("x"), 0o644))
+			assert.NoError(t, os.WriteFile(filepath.Join(target, "sub", "file.txt"), []byte("x"), 0o644))
+			if err := os.Symlink("sub", filepath.Join(target, "inner")); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+			assert.NoError(t, os.Symlink("target", filepath.Join(parent, "link")))
+			t.Chdir(filepath.Join(parent, filepath.FromSlash(tt.cwd)))
+
+			files, emptyFolders, _, err := GetFilesInfo([]string{tt.path}, tt.zip, tt.git, nil)
+			if err != nil {
+				t.Fatalf("GetFilesInfo: %v", err)
+			}
+			var got []string
+			add := func(name string, mode os.FileMode) {
+				if mode&os.ModeSymlink != 0 {
+					name += "@"
+				}
+				got = append(got, name)
+			}
+			for _, file := range append(files, emptyFolders...) {
+				add(file.FolderRemote+file.Name, file.Mode)
+			}
+			if tt.zip {
+				assert.Equal(t, []string{"./link.zip"}, got)
+				archive, err := zip.OpenReader("link.zip")
+				if err != nil {
+					t.Fatalf("open zip: %v", err)
+				}
+				defer archive.Close()
+				got = nil
+				for _, file := range archive.File {
+					add(file.Name, file.Mode())
+				}
+			}
+			assert.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
+
+// "link/../photos" is disk/photos here, not the linked folder called photos.
+func TestGetFilesInfoDoesNotEnterOtherLinkedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. before links")
+	}
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"disk/target", "disk/photos", "private"} {
+		assert.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	assert.NoError(t, os.WriteFile("private/file.txt", []byte("x"), 0o644))
+	assert.NoError(t, os.Symlink("disk/target", "link"))
+	assert.NoError(t, os.Symlink("private", "photos"))
+
+	files, _, _, err := GetFilesInfo([]string{"link/../photos/"}, false, false, nil)
+	assert.NoError(t, err)
+	for _, file := range files {
+		assert.NotEqual(t, "file.txt", file.Name)
+	}
+}
+
+func TestGetFilesInfoFollowsSelectedDirectory(t *testing.T) {
+	for _, zipFolder := range []bool{false, true} {
+		for _, tc := range []struct{ name, input string }{
+			{"inherited ignores", "alias/"},
+			{"parent after link", "link/../photos/"},
+		} {
+			t.Run(fmt.Sprintf("%s/zip=%v", tc.name, zipFolder), func(t *testing.T) {
+				if runtime.GOOS == "windows" && tc.input != "alias/" {
+					t.Skip("Windows resolves .. before links")
+				}
+				t.Chdir(t.TempDir())
+				for _, dir := range []string{"repo/.git", "repo/target", "repo/photos", "photos"} {
+					assert.NoError(t, os.MkdirAll(dir, 0o755))
+				}
+				for file, body := range map[string]string{
+					".gitignore": "alias/local.txt\n", "repo/.gitignore": "*.log\n",
+					"repo/photos/debug.log": "ignored", "repo/photos/keep.txt": "selected",
+					"photos/keep.txt": "unrelated",
+				} {
+					assert.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+				}
+				if err := os.Symlink("repo/photos", "alias"); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				assert.NoError(t, os.Symlink("repo/target", "link"))
+				if tc.input == "alias/" {
+					assert.NoError(t, os.WriteFile("repo/photos/local.txt", []byte("ignored"), 0o600))
+				}
+				files, empty, _, err := GetFilesInfo([]string{tc.input}, zipFolder, true, nil)
+				if err != nil || len(files) != 1 || len(empty) != 0 {
+					t.Fatalf("unexpected selection: %v, %v, %v", files, empty, err)
+				}
+				want := filepath.Base(tc.input) + "/keep.txt"
+				if !zipFolder {
+					assert.Equal(t, want, files[0].FolderRemote+files[0].Name)
+					body, err := os.ReadFile(sourceFilePath(files[0]))
+					assert.NoError(t, err)
+					assert.Equal(t, "selected", string(body))
+					return
+				}
+				zr, err := zip.OpenReader(sourceFilePath(files[0]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer zr.Close()
+				if len(zr.File) != 2 {
+					t.Fatalf("expected only root and keep.txt, got %d entries", len(zr.File))
+				}
+				body, err := fs.ReadFile(&zr.Reader, want)
+				assert.NoError(t, err)
+				assert.Equal(t, "selected", string(body))
+			})
+		}
 	}
 }
 

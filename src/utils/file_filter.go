@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,10 @@ type FileFilter struct {
 	substrings []string
 	exact      map[string]bool
 	Ignore     func(absPath string, isDir bool) (bool, error)
+
+	// SelectedRoot identifies the requested directory, which may have been
+	// entered through a link. Descendant links are never followed.
+	SelectedRoot os.FileInfo
 }
 
 // NewFileFilter normalizes command-line or library exclusions once per transfer.
@@ -52,13 +57,20 @@ func (f FileFilter) Walk(ctx context.Context, root, base string, visit func(absP
 	if err != nil {
 		return err
 	}
-	return filepath.WalkDir(root, func(absPath string, entry fs.DirEntry, walkErr error) error {
+	start := root
+	if f.SelectedRoot != nil {
+		// A trailing separator makes WalkDir enter a linked root. Check the
+		// identity of the directory it actually opened before visiting children.
+		start += string(os.PathSeparator)
+	}
+	return filepath.WalkDir(start, func(absPath string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if walkErr != nil {
 			return walkErr
 		}
+		absPath = filepath.Clean(absPath)
 		name := base
 		if absPath != root {
 			rel, err := filepath.Rel(root, absPath)
@@ -83,6 +95,9 @@ func (f FileFilter) Walk(ctx context.Context, root, base string, visit func(absP
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		if absPath == root && f.SelectedRoot != nil && !os.SameFile(f.SelectedRoot, info) {
+			return fmt.Errorf("source directory changed before walking %q", root)
 		}
 		return visit(absPath, name, info)
 	})
