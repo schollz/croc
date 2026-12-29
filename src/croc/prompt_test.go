@@ -3,6 +3,7 @@ package croc
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/message"
 )
 
 // promptTransfer sends files from a temp folder to a receiver in another temp
@@ -138,6 +142,29 @@ func TestPromptCanRefuse(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("refused transfer wrote %v", entries)
+	}
+}
+
+func TestPromptSenderCanRefuse(t *testing.T) {
+	log := questionLog{answer: func(q Question) bool { return q.Kind != QuestionSend }}
+	sender := recipientReadyTestClient(t, 1)
+	sender.Options.Ask = true
+	sender.Options.Prompt = log.prompt
+	local, peer := net.Pipe()
+	defer peer.Close()
+	sender.setConnection(0, comm.New(local))
+	messages := readStagedMessages(t, comm.New(peer), sender.Key, 1)
+
+	err := processRecipientReadyForTest(t, sender, RemoteFileRequest{})
+	local.Close()
+	if err == nil {
+		t.Fatal("the sender refused, want an error")
+	}
+	if !isFatalSenderRouteError(err) {
+		t.Error("sender refusal would wait for another route")
+	}
+	if got := <-messages; len(got) != 1 || got[0].Type != message.TypeError || got[0].Message != "refusing files" {
+		t.Errorf("refusal messages = %+v", got)
 	}
 }
 

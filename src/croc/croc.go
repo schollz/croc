@@ -3214,6 +3214,9 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 					Type:    message.TypeError,
 					Message: "refusing files",
 				})
+				if err == nil {
+					err = errors.New("refusing files")
+				}
 				done = true
 				return
 			}
