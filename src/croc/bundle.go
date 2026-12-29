@@ -274,8 +274,10 @@ func (c *Client) acceptBundleManifest(info SenderInfo) error {
 	return nil
 }
 
+// The receiver is not told about --zip and --stdout of the sender, so they must
+// not make the sender refuse a bundle. Archives are left out as TempFile.
 func (c *Client) bundleTransferEligible() bool {
-	return !c.Options.Stdout && !c.Options.SendingText && !c.Options.Ask && !c.Options.ZipFolder && c.Options.HashAlgorithm == defaultHashAlgorithm
+	return (c.Options.IsSender || !c.Options.Stdout) && !c.Options.SendingText && !c.Options.Ask && c.Options.HashAlgorithm == defaultHashAlgorithm
 }
 
 func (c *Client) bundleSessionEligible() bool {

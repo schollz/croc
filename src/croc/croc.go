@@ -2439,6 +2439,9 @@ controlLoop:
 	if c.Options.IsSender && state.Successful {
 		for _, file := range c.FilesToTransfer {
 			if file.TempFile {
+				if display := c.progressDisplaySnapshot(); display != nil {
+					display.close(true)
+				}
 				fmt.Println("Removing " + file.Name)
 				os.Remove(file.Name)
 			}
