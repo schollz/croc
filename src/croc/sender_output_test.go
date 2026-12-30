@@ -1,7 +1,6 @@
 package croc
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -179,38 +178,28 @@ func TestFormatSendInstructionsQuotesSecret(t *testing.T) {
 	}
 }
 
-func TestSendShowsCustomRelay(t *testing.T) {
-	const address = "127.0.0.1:1" // Nothing listens there, so Send stops after the instructions.
+func TestReceiveInstructionsRelay(t *testing.T) {
+	const link = "https://getcroc.com/?code=1234-relay-flag-test"
 	tests := []struct {
-		name          string
-		relay, relay6 string
-		wantCommand   string
-		wantLink      string
+		name               string
+		opts               Options
+		wantFlags, wantURL string
 	}{
-		{"relay", address, "", "croc --relay 127.0.0.1:1 1234-relay-flag-test\n", "?code=1234-relay-flag-test&relay=127.0.0.1%3A1\n"},
-		{"relay6", "", address, "croc --relay6 127.0.0.1:1 1234-relay-flag-test\n", "?code=1234-relay-flag-test&relay=127.0.0.1%3A1\n"},
+		{"relay", Options{RelayAddress: "127.0.0.1:9010"}, "--relay 127.0.0.1:9010 ", link + "&relay=127.0.0.1%3A9010"},
+		{"relay6", Options{RelayAddress6: "[::1]:9010"}, "--relay6 '[::1]:9010' ", link + "&relay=%5B%3A%3A1%5D%3A9010"},
+		{"default port", Options{RelayAddress: "relay.example"}, "--relay relay.example ", link + "&relay=relay.example%3A9009"},
+		{"bare ipv6", Options{RelayAddress6: "::1"}, "--relay6 ::1 ", link + "&relay=%5B%3A%3A1%5D%3A9009"},
+		{"public", Options{PublicRelay: true, RelayAddress: "relay.example:9009"}, "", link},
+		{"local", Options{OnlyLocal: true}, "", link},
+		{"derp", Options{Transport: TransportDERP, RelayAddress: "relay.example:9010"}, "--relay relay.example:9010 ", ""},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			output, err := captureStderr(t, func() error {
-				client, err := New(Options{
-					IsSender: true, SharedSecret: "1234-relay-flag-test", Curve: "p256",
-					RelayAddress: test.relay, RelayAddress6: test.relay6, RelayPassword: models.DEFAULT_PASSPHRASE,
-					DisableLocal: true, DisableClipboard: true, Transport: TransportRelay,
-				})
-				if err != nil {
-					return err
-				}
-				return client.Send(nil, nil, 0)
-			})
-			if !errors.Is(err, ErrRelayConnection) {
-				t.Fatalf("Send error = %v; want ErrRelayConnection", err)
-			}
-			if !strings.Contains(output, test.wantCommand) {
-				t.Errorf("instructions lack the command %q:\n%s", test.wantCommand, output)
-			}
-			if !strings.Contains(output, test.wantLink) {
-				t.Errorf("instructions lack the link %q:\n%s", test.wantLink, output)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.SharedSecret = "1234-relay-flag-test"
+			tc.opts.RelayPassword = models.DEFAULT_PASSPHRASE
+			flags, webURL := receiveInstructions(tc.opts)
+			if flags != tc.wantFlags || webURL != tc.wantURL {
+				t.Errorf("got (%q, %q), want (%q, %q)", flags, webURL, tc.wantFlags, tc.wantURL)
 			}
 		})
 	}

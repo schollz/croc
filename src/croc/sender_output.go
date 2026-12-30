@@ -2,8 +2,11 @@ package croc
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
+	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/termui"
 )
 
@@ -37,6 +40,51 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// The printed command and extended clipboard use the same flags.
+func receiveInstructions(opts Options) (string, string) {
+	var flags strings.Builder
+	// A custom --relay6 is used on its own and leaves RelayAddress empty.
+	relayFlag, relayAddress := "--relay ", opts.RelayAddress
+	if relayAddress == "" && opts.RelayAddress6 != "" {
+		relayFlag, relayAddress = "--relay6 ", opts.RelayAddress6
+	}
+	// Public relay codes already determine the rendezvous address on receivers.
+	if opts.PublicRelay {
+		relayAddress = ""
+	}
+	if relayAddress != "" && relayAddress != models.DEFAULT_RELAY && !opts.OnlyLocal {
+		flags.WriteString(relayFlag + shellQuote(relayAddress) + " ")
+	}
+	if opts.RelayPassword != models.DEFAULT_PASSPHRASE {
+		flags.WriteString("--pass " + shellQuote(opts.RelayPassword) + " ")
+	}
+	if opts.PAKE == pakekey.ModePQ {
+		flags.WriteString("--pake pq ")
+	}
+	webURL := ""
+	if opts.Transport != TransportDERP {
+		// Receive links require a port even if the sender omitted it.
+		webURL = webReceiveURL(opts.WebOrigin, opts.SharedSecret, normalizeRelayAddress(relayAddress))
+		if opts.PAKE == pakekey.ModePQ {
+			webURL += "&pake=pq"
+		}
+	}
+	return flags.String(), webURL
+}
+
+func webReceiveURL(origin, code string, relay ...string) string {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		origin = "https://getcroc.com"
+	}
+	origin = strings.TrimSuffix(origin, "/")
+	link := origin + "/?code=" + url.QueryEscape(code)
+	if len(relay) > 0 && relay[0] != "" {
+		link += "&relay=" + url.QueryEscape(relay[0])
+	}
+	return link
 }
 
 func formatSendInstructions(secret, flags, webURL, clipboardNotice string, colorEnabled bool) string {

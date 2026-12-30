@@ -423,6 +423,13 @@ func TestBundleWithSenderOnlyOptions(t *testing.T) {
 	go func() { results <- sender.Send(files, folders, count) }()
 	go func() { results <- receiver.Receive() }()
 	waitForTransferResults(t, results, 2, 20*time.Second, sender, receiver)
+	for _, file := range files {
+		if file.TempFile {
+			if _, err := os.Stat(file.Name); !os.IsNotExist(err) {
+				t.Errorf("temporary archive %q left behind: %v", file.Name, err)
+			}
+		}
+	}
 	for _, name := range names {
 		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != name {
 			t.Errorf("%s: got %q, %v", name, got, err)
