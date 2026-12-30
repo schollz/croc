@@ -210,7 +210,6 @@ type SimpleMessage struct {
 
 // Client holds the state of the croc transfer
 type Client struct {
-	receiveChoices                  map[int]bool
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
 	receiveDestinations             map[receiveIdentity]receiveDestination
@@ -370,6 +369,8 @@ type FileInfo struct {
 	// declined is set on the receiver when the user refuses to overwrite
 	// or resume the file, so nothing was written for it.
 	declined bool
+	// approved is set on the receiver when the user agrees to it.
+	approved bool
 	// skipReason is receiver-local; manifest indexes remain unchanged.
 	skipReason error
 
@@ -844,7 +845,6 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.peerImplicitTailcatReady = false
 	c.resetExactHashes()
 	c.bundles = bundleClientState{}
-	c.receiveChoices = nil
 	c.clearIncomingFileManifest()
 	c.tailcat.peerCapable = false
 	c.tailcat.peerRequired = false

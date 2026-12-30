@@ -620,6 +620,92 @@ func TestRenameReconnectLateHashRejectsCollision(t *testing.T) {
 	}
 }
 
+// answerOverwrite replaces the terminal: it counts the overwrite questions and
+// gives each the same answer. An empty answer is what a closed stdin gives.
+func answerOverwrite(t *testing.T, answer string) *int {
+	t.Helper()
+	asked := 0
+	originalInput := receiveOverwriteInput
+	receiveOverwriteInput = func(context.Context, string) (string, error) {
+		asked++
+		if answer == "" {
+			return "", io.EOF
+		}
+		return answer, nil
+	}
+	t.Cleanup(func() { receiveOverwriteInput = originalInput })
+	return &asked
+}
+
+func TestReconnectResumesWithoutAsking(t *testing.T) {
+	asked := answerOverwrite(t, "")
+	err := runReconnectDropTest(t, 1, false, func(_, receiver *Client) {
+		receiver.Options.Overwrite = false
+	})
+	if err != nil || *asked != 0 {
+		t.Fatalf("receiver asked %d times about its own partial file, err %v", *asked, err)
+	}
+}
+
+func TestHashMismatchFailsWithoutAsking(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "data.db", FolderRemote: ".", Size: 4096, Mode: 0o644, Hash: []byte("offered!")}
+	asked := answerOverwrite(t, "")
+	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true})
+	if err := client.updateIfRecipientHasFileInfo(); err != nil {
+		t.Fatal(err)
+	}
+	// The whole file arrived, but its content doesn't match the offer.
+	client.updateLifecycle(func(state *transferLifecycle) { state.RecipientRequested = false })
+	if err := client.updateIfRecipientHasFileInfo(); err == nil || *asked != 0 {
+		t.Fatalf("mismatch was not reported: asked %d times, err %v", *asked, err)
+	}
+}
+
+func TestOverwriteApprovalSurvivesReconnect(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	if err := os.WriteFile(offered.Name, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := answerOverwrite(t, "y")
+	client := overwriteTestClient(t, FileInfo{}, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Curve: "p256"})
+	client.pakePassphrase, client.nextReconnectRoom = "passphrase", "next-room"
+	client.FilesToTransfer = []FileInfo{offered}
+	// A bundle of earlier files can be planned past this one: the user has
+	// answered, but the connection drops before the file is opened.
+	if decision, err := client.preflightReceiveFile(0); err != nil || !decision.requested {
+		t.Fatalf("approved file was not requested: %+v, %v", decision, err)
+	}
+	for attempt := 1; attempt < 3; attempt++ {
+		offerAgain(t, client, attempt, offered)
+		if !client.lifecycleSnapshot().RecipientRequested || client.FilesToTransfer[0].declined {
+			t.Fatalf("attempt %d: approved file was not requested", attempt)
+		}
+	}
+	if *asked != 1 {
+		t.Fatalf("asked %d times, want once", *asked)
+	}
+}
+
+func TestCompletedFileChangedLaterStillAsks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "sheet.csv", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	const edited = "edited while the other files arrive"
+	if err := os.WriteFile(offered.Name, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := answerOverwrite(t, "n")
+	client := overwriteTestClient(t, offered, Options{HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Curve: "p256"})
+	client.pakePassphrase, client.nextReconnectRoom = "passphrase", "next-room"
+	client.FilesToTransfer[0].written = true
+	client.FilesHasFinished[0] = struct{}{}
+	offerAgain(t, client, 1, offered)
+	if data, err := os.ReadFile(offered.Name); err != nil || string(data) != edited || *asked != 1 {
+		t.Fatalf("completed file: asked %d times, now %d bytes, err %v", *asked, len(data), err)
+	}
+}
+
 func TestDeclinedFileIsNotPromptedAgain(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeTestZip(t, "keep.zip", map[string]string{"mine.txt": "mine"})

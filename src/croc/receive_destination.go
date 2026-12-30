@@ -42,8 +42,8 @@ func (f *FileInfo) renameDestination(name string) {
 // Planning a rename doesn't mean we opened the file. Likewise an unchanged
 // local file can be complete without ever having been written by this client.
 type receiveDestination struct {
-	name               string
-	written, completed bool
+	name                         string
+	written, completed, approved bool
 }
 
 // Apply the sender's permissions only to new files. An approved overwrite
@@ -71,7 +71,7 @@ func (c *Client) openDestination(root *receivefs.Root, name string, mode os.File
 func (c *Client) retainReceiveDestinations() {
 	for i, file := range c.FilesToTransfer {
 		_, completed := c.FilesHasFinished[i]
-		if !completed && !file.written && file.offeredName == "" {
+		if !completed && !file.written && !file.approved && file.offeredName == "" {
 			continue
 		}
 		if c.receiveDestinations == nil {
@@ -81,6 +81,7 @@ func (c *Client) retainReceiveDestinations() {
 			name:      file.Name,
 			written:   file.written,
 			completed: completed || file.completedBefore || file.printed,
+			approved:  file.approved,
 		}
 	}
 }
@@ -108,7 +109,7 @@ func (c *Client) restoreDestinations(files []FileInfo) error {
 		if !ok {
 			continue
 		}
-		file.written, file.completedBefore = dest.written, dest.completed
+		file.written, file.completedBefore, file.approved = dest.written, dest.completed, dest.approved
 		// Every text offer gets a new temporary name.
 		if file.Name != dest.name && !c.Options.SendingText {
 			file.renameDestination(dest.name)

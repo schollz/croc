@@ -103,7 +103,10 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		c.FilesToTransfer[index].renameDestination(name)
 		return receiveDecision{requested: true, fresh: true}, nil
 	}
-	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !c.receiveChoices[index] {
+	// Do not ask about an unfinished file that croc wrote itself or that the user
+	// already agreed to replace. A completed file can hold later local changes.
+	consented := (file.written || file.approved) && !file.completedBefore
+	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !consented {
 		accepted, err := c.askReceiveOverwrite(c.clientContext(), root, file, file.Size > 0 && file.Symlink == "" && stat.Mode().IsRegular())
 		if err != nil {
 			return receiveDecision{}, err
@@ -112,10 +115,8 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			c.FilesToTransfer[index].declined = true
 			return receiveDecision{}, nil
 		}
-		if c.receiveChoices == nil {
-			c.receiveChoices = make(map[int]bool)
-		}
-		c.receiveChoices[index] = true
+		c.FilesToTransfer[index].approved = true
+		c.FilesToTransfer[index].completedBefore = false
 	}
 	return receiveDecision{requested: true, fresh: !exists}, nil
 }
