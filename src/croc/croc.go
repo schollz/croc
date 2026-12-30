@@ -1938,9 +1938,14 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		hashResult <- prepareErr
 	}()
 	flags := &strings.Builder{}
+	// A custom --relay6 is used on its own and leaves RelayAddress empty.
+	relayFlag, relayAddress := "--relay ", c.Options.RelayAddress
+	if relayAddress == "" && c.Options.RelayAddress6 != "" {
+		relayFlag, relayAddress = "--relay6 ", c.Options.RelayAddress6
+	}
 	// Public relay codes already determine the rendezvous address on receivers.
-	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
-		flags.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
+	if !c.Options.PublicRelay && relayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
+		flags.WriteString(relayFlag + shellQuote(relayAddress) + " ")
 	}
 	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
 		flags.WriteString("--pass " + shellQuote(c.Options.RelayPassword) + " ")
@@ -1950,7 +1955,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	}
 	webURL := ""
 	if c.Options.Transport != TransportDERP {
-		relayHint := c.Options.RelayAddress
+		relayHint := relayAddress
 		if c.Options.PublicRelay {
 			relayHint = ""
 		}

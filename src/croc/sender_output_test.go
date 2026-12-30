@@ -1,8 +1,11 @@
 package croc
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/schollz/croc/v11/src/models"
 )
 
 func TestFormatSendInstructionsPlain(t *testing.T) {
@@ -173,5 +176,42 @@ func TestFormatSendInstructionsQuotesSecret(t *testing.T) {
 	got := formatSendInstructions("my code", "--pass 'foo&bar' ", "", "", false)
 	if got != want {
 		t.Fatalf("instructions differ:\nwant: %q\n got: %q", want, got)
+	}
+}
+
+func TestSendShowsCustomRelay(t *testing.T) {
+	const address = "127.0.0.1:1" // Nothing listens there, so Send stops after the instructions.
+	tests := []struct {
+		name          string
+		relay, relay6 string
+		wantCommand   string
+		wantLink      string
+	}{
+		{"relay", address, "", "croc --relay 127.0.0.1:1 1234-relay-flag-test\n", "?code=1234-relay-flag-test&relay=127.0.0.1%3A1\n"},
+		{"relay6", "", address, "croc --relay6 127.0.0.1:1 1234-relay-flag-test\n", "?code=1234-relay-flag-test&relay=127.0.0.1%3A1\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			output, err := captureStderr(t, func() error {
+				client, err := New(Options{
+					IsSender: true, SharedSecret: "1234-relay-flag-test", Curve: "p256",
+					RelayAddress: test.relay, RelayAddress6: test.relay6, RelayPassword: models.DEFAULT_PASSPHRASE,
+					DisableLocal: true, DisableClipboard: true, Transport: TransportRelay,
+				})
+				if err != nil {
+					return err
+				}
+				return client.Send(nil, nil, 0)
+			})
+			if !errors.Is(err, ErrRelayConnection) {
+				t.Fatalf("Send error = %v; want ErrRelayConnection", err)
+			}
+			if !strings.Contains(output, test.wantCommand) {
+				t.Errorf("instructions lack the command %q:\n%s", test.wantCommand, output)
+			}
+			if !strings.Contains(output, test.wantLink) {
+				t.Errorf("instructions lack the link %q:\n%s", test.wantLink, output)
+			}
+		})
 	}
 }
