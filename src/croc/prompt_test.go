@@ -150,18 +150,25 @@ func TestPromptSenderCanRefuse(t *testing.T) {
 	sender := recipientReadyTestClient(t, 1)
 	sender.Options.Ask = true
 	sender.Options.Prompt = log.prompt
+	sender.receiveMutex = new(sync.Mutex)
 	local, peer := net.Pipe()
 	defer peer.Close()
 	sender.setConnection(0, comm.New(local))
-	messages := readStagedMessages(t, comm.New(peer), sender.Key, 1)
-
-	err := processRecipientReadyForTest(t, sender, RemoteFileRequest{})
-	local.Close()
-	if err == nil {
-		t.Fatal("the sender refused, want an error")
+	control := comm.New(peer)
+	result := make(chan error, 1)
+	go func() { result <- sender.transfer() }()
+	if err := message.Send(control, sender.Key, message.Message{Type: message.TypeRecipientReady, Bytes: []byte("{}")}); err != nil {
+		t.Fatal(err)
 	}
-	if !isFatalSenderRouteError(err) {
-		t.Error("sender refusal would wait for another route")
+	// Read until the sender closes the control connection or sends a duplicate.
+	messages := readStagedMessages(t, control, sender.Key, 2)
+	select {
+	case err := <-result:
+		if !isFatalSenderRouteError(err) {
+			t.Errorf("sender refusal must stop all routes, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sender did not stop after refusing")
 	}
 	if got := <-messages; len(got) != 1 || got[0].Type != message.TypeError || got[0].Message != "refusing files" {
 		t.Errorf("refusal messages = %+v", got)

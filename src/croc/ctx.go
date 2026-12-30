@@ -130,7 +130,7 @@ func (c *Client) SendError() {
 	if c.Key != nil && control != nil {
 		message.Send(control, c.Key, message.Message{
 			Type:    message.TypeError,
-			Message: "refusing files",
+			Message: refusalMessage,
 		})
 		time.Sleep(time.Millisecond)
 	}
