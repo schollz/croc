@@ -287,3 +287,37 @@ func TestPromptAnswersEmptyFolderOverwrite(t *testing.T) {
 		t.Errorf("overwrite questions = %v, want only full", got)
 	}
 }
+
+func TestEmptyFolderFlagsSkipPrompt(t *testing.T) {
+	for name, receiver := range map[string]Options{"overwrite": {Overwrite: true}, "rename": {Rename: true}} {
+		t.Run(name, func(t *testing.T) {
+			log := questionLog{answer: func(Question) bool { return true }}
+			receiver.NoPrompt, receiver.Prompt = true, log.prompt
+			dir, sendErr, receiveErr := promptTransfer(t,
+				map[string]string{"full/": ""}, map[string]string{"full/keep.txt": "keep"},
+				Options{NoPrompt: true}, receiver)
+			if sendErr != nil || receiveErr != nil {
+				t.Fatalf("send error %v, receive error %v", sendErr, receiveErr)
+			}
+			if got := log.of(QuestionOverwrite); len(got) != 0 {
+				t.Errorf("overwrite questions = %v, want none", got)
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "full", "keep.txt")); string(got) != "keep" {
+				t.Errorf("full/keep.txt = %q, want it kept", got)
+			}
+		})
+	}
+}
+
+// Skipping the folder would report success for something that was not received.
+func TestEmptyFolderBlockedByFileFails(t *testing.T) {
+	dir, sendErr, receiveErr := promptTransfer(t,
+		map[string]string{"full/": ""}, map[string]string{"full": "keep"},
+		Options{NoPrompt: true}, Options{NoPrompt: true, Overwrite: true})
+	if sendErr == nil || receiveErr == nil {
+		t.Errorf("send error %v, receive error %v; want both to fail", sendErr, receiveErr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "full")); string(got) != "keep" {
+		t.Errorf("full = %q, want the file kept", got)
+	}
+}
