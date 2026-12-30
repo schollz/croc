@@ -8,16 +8,19 @@ import (
 	"net"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
 	"github.com/schollz/croc/v11/src/receivefs"
 )
 
-func overwriteTestClient(t *testing.T, file FileInfo, options Options) *Client {
+// discardingPeer returns a connection to a peer that reads everything.
+func discardingPeer(t *testing.T) *comm.Comm {
 	t.Helper()
 	local, remote := net.Pipe()
 	go func() {
@@ -27,12 +30,17 @@ func overwriteTestClient(t *testing.T, file FileInfo, options Options) *Client {
 		_ = local.Close()
 		_ = remote.Close()
 	})
+	return comm.New(local)
+}
+
+func overwriteTestClient(t *testing.T, file FileInfo, options Options) *Client {
+	t.Helper()
 	client := &Client{
 		Options:               options,
 		FilesToTransfer:       []FileInfo{file},
 		FilesHasFinished:      make(map[int]struct{}),
 		TotalNumberOfContents: 1,
-		conn:                  []*comm.Comm{comm.New(local)},
+		conn:                  []*comm.Comm{discardingPeer(t)},
 		receiveMutex:          new(sync.Mutex),
 	}
 	client.updateLifecycle(func(state *transferLifecycle) { state.FileInfoTransferred = true })
@@ -431,6 +439,16 @@ func renameTestClient(t *testing.T, algorithm string) *Client {
 	return client
 }
 
+// disconnect ends the attempt the way a dropped connection does.
+func disconnect(t *testing.T, client *Client) {
+	t.Helper()
+	if err := client.finishTransferAttempt(new(transferAttemptState)); err != nil {
+		t.Fatal(err)
+	}
+	client.CurrentFile = nil
+	client.conn = []*comm.Comm{discardingPeer(t)}
+}
+
 // offerAgain hands the client the file list the way a sender does, first (attempt 0)
 // or after a reconnect.
 func offerAgain(t *testing.T, client *Client, attempt int, offered ...FileInfo) {
@@ -438,10 +456,7 @@ func offerAgain(t *testing.T, client *Client, attempt int, offered ...FileInfo) 
 	if attempt == 0 {
 		client.resetLifecycle()
 	} else {
-		if client.CurrentFile != nil {
-			_ = client.CurrentFile.Close()
-			client.CurrentFile = nil
-		}
+		disconnect(t, client)
 		if err := client.resetForReconnectAttempt(attempt); err != nil {
 			t.Fatal(err)
 		}
@@ -656,6 +671,10 @@ func TestHashMismatchFailsWithoutAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The whole file arrived, but its content doesn't match the offer.
+	client.CurrentFileIsClosed = true
+	if err := client.finishReceiveFile(client.CurrentFile); err != nil {
+		t.Fatal(err)
+	}
 	client.updateLifecycle(func(state *transferLifecycle) { state.RecipientRequested = false })
 	if err := client.updateIfRecipientHasFileInfo(); err == nil || *asked != 0 {
 		t.Fatalf("mismatch was not reported: asked %d times, err %v", *asked, err)
@@ -685,6 +704,141 @@ func TestOverwriteApprovalSurvivesReconnect(t *testing.T) {
 	}
 	if *asked != 1 {
 		t.Fatalf("asked %d times, want once", *asked)
+	}
+}
+
+// replaceFile puts another file of the same size and modification time in the
+// place of name, so only its identity tells the two apart.
+func replaceFile(t *testing.T, name string) (contents string) {
+	t.Helper()
+	old, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = strings.Repeat("u", int(old.Size()))
+	if err = os.WriteFile("new", []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes("new", old.ModTime(), old.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename("new", name); err != nil {
+		t.Fatal(err)
+	}
+	return contents
+}
+
+func editFile(t *testing.T, name string) (contents string) {
+	t.Helper()
+	old, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = strings.Repeat("e", int(old.Size()))
+	if err = os.WriteFile(name, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := old.ModTime().Add(time.Minute)
+	if err = os.Chtimes(name, later, later); err != nil {
+		t.Fatal(err)
+	}
+	return contents
+}
+
+func TestReplacedPartialFileIsKeptAfterReconnect(t *testing.T) {
+	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	for name, tc := range map[string]struct {
+		change    func(*testing.T, string) string
+		hanging   bool // croc hasn't noticed the disconnect yet
+		rename    bool
+		drops     int // attempts that end before the file is checked again
+		wantAsked int
+		wantName  string
+	}{
+		"replaced":               {replaceFile, false, false, 0, 1, "big.iso"},
+		"edited":                 {editFile, false, false, 0, 1, "big.iso"},
+		"replaced while hanging": {replaceFile, true, false, 0, 1, "big.iso"},
+		"edited while hanging":   {editFile, true, false, 0, 1, "big.iso"},
+		"replaced, second drop":  {replaceFile, false, false, 1, 1, "big.iso"},
+		"edited, second drop":    {editFile, false, false, 1, 1, "big.iso"},
+		"replaced with --rename": {replaceFile, false, true, 0, 0, "big (1).iso"},
+		"edited with --rename":   {editFile, false, true, 0, 0, "big (1).iso"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "replaced while hanging" && runtime.GOOS == "windows" {
+				t.Skip("Windows does not replace an open file")
+			}
+			t.Chdir(t.TempDir())
+			asked := answerOverwrite(t, "n")
+			client := renameTestClient(t, defaultHashAlgorithm)
+			client.Options.Rename = tc.rename
+			offerAgain(t, client, 0, offered)
+			if !tc.hanging {
+				disconnect(t, client)
+			}
+			contents := tc.change(t, offered.Name)
+			if tc.hanging {
+				disconnect(t, client)
+			}
+			for attempt := range tc.drops {
+				if err := client.resetForReconnectAttempt(attempt + 1); err != nil {
+					t.Fatal(err)
+				}
+				info := SenderInfo{FilesToTransfer: []FileInfo{offered}, HashAlgorithm: defaultHashAlgorithm, NextReconnectRoom: "next-room"}
+				if _, err := client.processSenderInfo(info); err != nil {
+					t.Fatal(err)
+				}
+				disconnect(t, client)
+			}
+			offerAgain(t, client, tc.drops+1, offered)
+			if got, err := os.ReadFile(offered.Name); err != nil || string(got) != contents {
+				t.Fatalf("the user's new file was overwritten: %d bytes, err %v", len(got), err)
+			}
+			if got := client.FilesToTransfer[0].Name; got != tc.wantName || *asked != tc.wantAsked {
+				t.Fatalf("receiving %q, asked %d times, want %q and %d", got, *asked, tc.wantName, tc.wantAsked)
+			}
+		})
+	}
+}
+
+func TestReplacedFileAfterApprovalIsAskedAbout(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	if err := os.WriteFile(offered.Name, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := answerOverwrite(t, "y")
+	client := renameTestClient(t, defaultHashAlgorithm)
+	client.Options.Rename = false
+	client.nextReconnectRoom = "next-room"
+	client.FilesToTransfer = []FileInfo{offered}
+	if _, err := client.preflightReceiveFile(0); err != nil || *asked != 1 {
+		t.Fatalf("asked %d times, err %v", *asked, err)
+	}
+	contents := replaceFile(t, offered.Name)
+	askedAgain := answerOverwrite(t, "n")
+	offerAgain(t, client, 1, offered)
+	if got, err := os.ReadFile(offered.Name); err != nil || string(got) != contents || *askedAgain != 1 {
+		t.Fatalf("approval was used for another file: asked again %d times, %d bytes, err %v", *askedAgain, len(got), err)
+	}
+}
+
+func TestSecondDropBeforeOpenStillResumes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	asked := answerOverwrite(t, "")
+	client := renameTestClient(t, defaultHashAlgorithm)
+	client.Options.Rename = false
+	offerAgain(t, client, 0, offered)
+	disconnect(t, client)
+	// The second attempt ends before the sender offers its files.
+	if err := client.resetForReconnectAttempt(1); err != nil {
+		t.Fatal(err)
+	}
+	client.nextReconnectRoom = "next-room"
+	offerAgain(t, client, 2, offered)
+	if *asked != 0 || !client.lifecycleSnapshot().RecipientRequested || client.CurrentFileIsClosed {
+		t.Fatalf("partial file was not resumed, asked %d times", *asked)
 	}
 }
 

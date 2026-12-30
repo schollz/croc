@@ -581,7 +581,6 @@ func TestBundlePlanRechecksCompletedIndividualFile(t *testing.T) {
 	}
 	c.bundles.peerHandshake, c.bundles.manifest = true, true
 	c.bundles.peerLimits = bundle.NativeLimits()
-	c.FilesToTransfer[0].approved = true
 	c.updateLifecycle(func(state *transferLifecycle) {
 		state.ChannelSecured, state.FileInfoTransferred, state.RecipientRequested = true, true, true
 	})

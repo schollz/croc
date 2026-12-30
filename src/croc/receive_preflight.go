@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path"
@@ -93,7 +94,9 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		return receiveDecision{}, nil
 	}
 	textArtifact := c.Options.SendingText && strings.HasPrefix(path.Base(file.Name), "croc-stdin-")
-	if exists && !textArtifact && c.Options.Rename && !file.written {
+	// Look again: hashing can take minutes, and the user may replace the file.
+	foreign := exists && !textArtifact && !file.mayReplace(root)
+	if foreign && c.Options.Rename {
 		name, err := c.unusedReceiveName(root, index)
 		if err != nil {
 			return receiveDecision{}, err
@@ -103,10 +106,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		c.FilesToTransfer[index].renameDestination(name)
 		return receiveDecision{requested: true, fresh: true}, nil
 	}
-	// Do not ask about an unfinished file that croc wrote itself or that the user
-	// already agreed to replace. A completed file can hold later local changes.
-	consented := (file.written || file.approved) && !file.completedBefore
-	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !consented {
+	if foreign && !c.Options.Overwrite {
 		accepted, err := c.askReceiveOverwrite(c.clientContext(), root, file, file.Size > 0 && file.Symlink == "" && stat.Mode().IsRegular())
 		if err != nil {
 			return receiveDecision{}, err
@@ -115,8 +115,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			c.FilesToTransfer[index].declined = true
 			return receiveDecision{}, nil
 		}
-		c.FilesToTransfer[index].approved = true
-		c.FilesToTransfer[index].completedBefore = false
+		c.FilesToTransfer[index].replaceable = stat
 	}
 	return receiveDecision{requested: true, fresh: !exists}, nil
 }
@@ -130,7 +129,7 @@ func (c *Client) unusedReceiveName(root *receivefs.Root, index int) (string, err
 		}
 	}
 	for n := 1; ; n++ {
-		name := utils.NumberedFilename(file.Name, n)
+		name := utils.NumberedFilename(cmp.Or(file.offeredName, file.Name), n)
 		destination := path.Join(file.FolderRemote, name)
 		if reserved[receivefs.CollisionKey(destination)] {
 			continue

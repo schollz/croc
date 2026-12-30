@@ -42,18 +42,21 @@ func (c *Client) recordReceiveWrite(index int, name string, file *os.File) error
 // Stream from the handle we wrote. A retry may need the archive again for
 // extraction, but it must not print a second copy.
 func (c *Client) finishReceiveFile(file *os.File) error {
-	if !c.Options.Stdout {
-		return file.Close()
-	}
-	dest := &c.FilesToTransfer[c.FilesToTransferCurrentNum]
-	if !dest.completedBefore {
+	index := c.FilesToTransferCurrentNum
+	dest := &c.FilesToTransfer[index]
+	if c.Options.Stdout && !dest.completedBefore {
 		if _, err := io.CopyN(os.Stdout, io.NewSectionReader(file, 0, dest.Size), dest.Size); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("write to stdout: %w", err)
 		}
 		dest.printed = true
 	}
-	return file.Close()
+	opened, _ := file.Stat()
+	if err := file.Close(); err != nil {
+		return err
+	}
+	c.rememberUnfinishedFile(index, opened)
+	return nil
 }
 
 // Run after the receive workers have stopped and all file handles are closed.
