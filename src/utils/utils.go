@@ -871,6 +871,11 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 			return nil
 		}
 
+		if IsSpecialFile(info.Mode()) {
+			WarnSkippedSpecialFile(ctx, path)
+			return nil
+		}
+
 		if info.Mode().IsRegular() {
 			f1, err := os.Open(path)
 			if err != nil {
