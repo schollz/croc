@@ -182,6 +182,32 @@ func WithOverwritePrompt(ctx context.Context, ask func(ctx context.Context, name
 	return context.WithValue(ctx, overwritePromptKey{}, ask)
 }
 
+type renameExistingKey struct{}
+
+// WithRenameExisting makes an extraction under the returned context call keep
+// an existing file and write the zip member under an unused name instead.
+func WithRenameExisting(ctx context.Context) context.Context {
+	return context.WithValue(ctx, renameExistingKey{}, true)
+}
+
+// unusedMemberName numbers name until it is free on disk and in reserved, the
+// collision keys of every path the archive writes, and then reserves it.
+func unusedMemberName(root *receivefs.Root, name string, reserved map[string]bool) (string, error) {
+	for n := 1; ; n++ {
+		candidate := NumberedFilename(name, n)
+		key := receivefs.CollisionKey(candidate)
+		if reserved[key] {
+			continue
+		}
+		if _, err := root.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			reserved[key] = true
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+}
+
 type contextReader struct {
 	ctx    context.Context
 	reader io.Reader
@@ -1081,6 +1107,7 @@ func unzipDirectoryFromReaderWithLimit(
 		}
 		defer root.Close()
 	}
+	renameExisting, _ := ctx.Value(renameExistingKey{}).(bool)
 	for _, entry := range normalized {
 		if err = ctx.Err(); err != nil {
 			return err
@@ -1089,8 +1116,9 @@ func unzipDirectoryFromReaderWithLimit(
 			continue
 		}
 		checked := entry.Path
-		if entry.Kind == receivefs.KindSymlink {
+		if entry.Kind == receivefs.KindSymlink || renameExisting && entry.Kind == receivefs.KindFile {
 			// A link replaces what is at its own path and doesn't write through it.
+			// A renamed file leaves what is there alone.
 			checked = path.Dir(checked)
 		}
 		if err = root.RejectSymlinkPath(checked); err != nil {
@@ -1133,6 +1161,12 @@ func unzipDirectoryFromReaderWithLimit(
 	}
 	ReportSkippedSymlinks(ctx, skippedSymlinks)
 	selected := make([]bool, len(archive.File))
+	destinations := make([]string, len(normalized))
+	reserved := make(map[string]bool, len(normalized))
+	for i, entry := range normalized {
+		destinations[i] = entry.Path
+		reserved[receivefs.CollisionKey(entry.Path)] = true
+	}
 
 	for i, f := range archive.File {
 		if err = ctx.Err(); err != nil {
@@ -1159,7 +1193,12 @@ func unzipDirectoryFromReaderWithLimit(
 			continue
 		}
 
-		if _, statErr := root.Lstat(filePath); statErr == nil {
+		if _, statErr := root.Lstat(filePath); statErr == nil && renameExisting {
+			if destinations[i], err = unusedMemberName(root, filePath, reserved); err != nil {
+				return fmt.Errorf("rename zip entry %q: %w", filePath, err)
+			}
+			fmt.Fprintf(os.Stderr, "\nReceiving '%s' as '%s'\n", filePath, path.Base(destinations[i]))
+		} else if statErr == nil {
 			var overwrite bool
 			var inputErr error
 			if ask, ok := ctx.Value(overwritePromptKey{}).(func(context.Context, string) (bool, error)); ok {
@@ -1249,7 +1288,7 @@ func unzipDirectoryFromReaderWithLimit(
 		if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
 			return fmt.Errorf("commit parent for zip entry %q: %w", entry.Path, err)
 		}
-		if err = root.Rename(path.Join(staging, entry.Path), entry.Path); err != nil {
+		if err = root.Rename(path.Join(staging, entry.Path), destinations[i]); err != nil {
 			return fmt.Errorf("commit zip entry %q: %w", entry.Path, err)
 		}
 	}

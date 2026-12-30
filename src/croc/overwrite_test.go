@@ -376,6 +376,59 @@ func TestOverwriteRefusesSymlinkAtArchiveMember(t *testing.T) {
 	}
 }
 
+func TestRenameKeepsExistingArchiveMembers(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "folder.zip", map[string]string{
+		"folder/a.txt":     "new",
+		"folder/a (1).txt": "sent with a number",
+		"folder/b.txt":     "no conflict",
+		"folder/link.txt":  "new link",
+	})
+	if err := os.Mkdir("folder", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("folder/a.txt", []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"folder/a.txt":     "old",
+		"folder/a (1).txt": "sent with a number",
+		"folder/a (2).txt": "new",
+		"folder/b.txt":     "no conflict",
+		"folder/link.txt":  "new link",
+	}
+	if err := os.Symlink("a.txt", "folder/link.txt"); err != nil {
+		t.Logf("symlinks are unavailable: %v", err)
+	} else {
+		want["folder/link.txt"] = "old"
+		want["folder/link (1).txt"] = "new link"
+	}
+	client := overwriteTestClient(t, FileInfo{Name: "folder.zip", FolderRemote: ".", TempFile: true}, Options{
+		HashAlgorithm: defaultHashAlgorithm,
+		NoPrompt:      true,
+		Rename:        true,
+		Prompt: func(_ context.Context, question Question) (bool, error) {
+			t.Errorf("prompted for %q", question.Name)
+			return false, nil
+		},
+	})
+	if err := client.extractReceivedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range want {
+		if got, err := os.ReadFile(name); err != nil || string(got) != content {
+			t.Errorf("%s = %q, %v, want %q", name, got, err, content)
+		}
+	}
+	entries, err := os.ReadDir("folder")
+	if err != nil || len(entries) != len(want) {
+		t.Errorf("folder has %d entries, %v, want %d", len(entries), err, len(want))
+	}
+	if _, err := os.Stat("folder.zip"); !os.IsNotExist(err) {
+		t.Errorf("extracted archive was not removed: %v", err)
+	}
+}
+
 // declineOnce answers no to the first overwrite prompt and reports any later
 // prompt, accepting it the way a user changing their mind would.
 func declineOnce(t *testing.T) {
