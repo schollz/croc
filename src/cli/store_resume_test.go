@@ -12,6 +12,7 @@ import (
 
 	storeapi "github.com/schollz/croc/v11/src/store"
 	"github.com/schollz/croc/v11/src/storeclient"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +24,47 @@ func TestStoredResumeRequiresConsentForPendingDestination(t *testing.T) {
 	testStoredResume(t, true)
 }
 
-func testStoredResume(t *testing.T, existingDestination bool) {
+func TestStoredReceiveRenameKeepsExistingFiles(t *testing.T) {
+	server := httptest.NewServer(newStoredTestService(t))
+	t.Cleanup(server.Close)
+	source := t.TempDir()
+	var paths []string
+	// a.txt goes first, so its new name must avoid a file that is still to come.
+	for _, file := range [][2]string{{"a.txt", "incoming"}, {"a (1).txt", "sibling"}, {"same.txt", "same"}} {
+		path := filepath.Join(source, file[0])
+		require.NoError(t, os.WriteFile(path, []byte(file[1]), 0600))
+		paths = append(paths, path)
+	}
+	for _, flags := range [][]string{{"--rename"}, {"--overwrite", "--rename"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			uploaded, err := new(storeclient.Client).Upload(t.Context(), server.URL, paths, storeclient.Callbacks{})
+			require.NoError(t, err)
+			token, err := uploaded.Share.CLIToken()
+			require.NoError(t, err)
+			t.Setenv("CROC_STORE_TOKEN", token)
+
+			output := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(output, "a.txt"), []byte("keep"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(output, "same.txt"), []byte("same"), 0600))
+			args := append([]string{"croc", "--ignore-stdin", "--disable-clipboard", "--quiet", "--yes", "--out", output}, flags...)
+			assert.NoError(t, newApp().RunContext(t.Context(), args))
+
+			got := map[string]string{}
+			entries, err := os.ReadDir(output)
+			require.NoError(t, err)
+			for _, entry := range entries {
+				content, err := os.ReadFile(filepath.Join(output, entry.Name()))
+				require.NoError(t, err)
+				got[entry.Name()] = string(content)
+			}
+			assert.Equal(t, map[string]string{
+				"a.txt": "keep", "a (1).txt": "sibling", "a (2).txt": "incoming", "same.txt": "same",
+			}, got)
+		})
+	}
+}
+
+func newStoredTestService(t *testing.T) http.Handler {
 	t.Helper()
 	configDir := t.TempDir()
 	t.Setenv("CROC_CONFIG_DIR", configDir)
@@ -35,6 +76,12 @@ func testStoredResume(t *testing.T, existingDestination bool) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	return service
+}
+
+func testStoredResume(t *testing.T, existingDestination bool) {
+	t.Helper()
+	service := newStoredTestService(t)
 	// While interrupt is set, only the first file's chunk can be downloaded.
 	var interrupt atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

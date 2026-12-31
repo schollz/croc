@@ -34,3 +34,14 @@ func ReportSkippedSymlinks(ctx context.Context, count int) {
 		fmt.Fprintf(symlinkWarningOutput(ctx), "Skipped %d symlink(s) with absolute targets.\n", count)
 	}
 }
+
+// IsSpecialFile reports whether mode belongs to a named pipe, socket, or device.
+// These have no contents to transfer, and opening a pipe can block forever.
+func IsSpecialFile(mode os.FileMode) bool {
+	return mode&(os.ModeNamedPipe|os.ModeSocket|os.ModeDevice) != 0
+}
+
+// WarnSkippedSpecialFile reports an intentional omission even when progress is quiet.
+func WarnSkippedSpecialFile(ctx context.Context, name string) {
+	fmt.Fprintf(symlinkWarningOutput(ctx), "Warning: skipping %q: pipes, sockets, and devices are unsupported\n", name)
+}

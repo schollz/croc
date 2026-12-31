@@ -900,18 +900,17 @@ func ConnectToTCPServerControl(address, password, room string, timelimit ...time
 // ConnectToTCPServerControlContext joins a control room and closes the
 // connection if the caller cancels during dialing or relay authentication.
 func ConnectToTCPServerControlContext(ctx context.Context, address, password, room string, timelimit ...time.Duration) (c *comm.Comm, banner string, ipaddr string, capability string, err error) {
+	return connectToTCPServerControl(ctx, address, password, room, 0, timelimit...)
+}
+
+func connectToTCPServerControl(ctx context.Context, address, password, room string, handshakeTimeout time.Duration, timelimit ...time.Duration) (c *comm.Comm, banner string, ipaddr string, capability string, err error) {
 	defer func() { err = redact.Error(err, password, room) }()
 	c, err = comm.NewConnectionContext(ctx, address, timelimit...)
 	if err != nil {
 		log.Debug(err)
 		return
 	}
-	stopClose := context.AfterFunc(ctx, c.Close)
-	defer stopClose()
-	banner, ipaddr, capability, err = HandshakeTCPServerCapability(c, password, room)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		err = ctxErr
-	}
+	banner, ipaddr, capability, err = HandshakeTCPServerCapabilityContext(ctx, c, password, room, handshakeTimeout)
 	if err != nil {
 		c.Close()
 		c = nil
@@ -929,51 +928,101 @@ func ConnectToTCPServerWithCapability(address, password, room, capability string
 // ConnectToTCPServerWithCapabilityContext is
 // ConnectToTCPServerWithCapability with cancellation support.
 func ConnectToTCPServerWithCapabilityContext(ctx context.Context, address, password, room, capability string, timelimit ...time.Duration) (c *comm.Comm, banner string, ipaddr string, fast bool, err error) {
+	return ConnectToTCPServerWithCapabilityHandshakeTimeout(ctx, address, password, room, capability, 0, timelimit...)
+}
+
+// ConnectToTCPServerWithCapabilityHandshakeTimeout is
+// ConnectToTCPServerWithCapabilityContext with a separate deadline applied to
+// each relay handshake after TCP/proxy dialing completes.
+func ConnectToTCPServerWithCapabilityHandshakeTimeout(ctx context.Context, address, password, room, capability string, handshakeTimeout time.Duration, timelimit ...time.Duration) (c *comm.Comm, banner string, ipaddr string, fast bool, err error) {
 	defer func() { err = redact.Error(err, password, room, capability) }()
 	if capability != "" {
-		timeout := 30 * time.Second
-		if len(timelimit) > 0 {
-			timeout = timelimit[0]
-		}
-		c, err = comm.NewConnectionContext(ctx, address, timeout)
+		c, err = comm.NewConnectionContext(ctx, address, timelimit...)
 		if err == nil {
-			stopClose := context.AfterFunc(ctx, c.Close)
-			defer stopClose()
-			var request []byte
-			request, err = encodeFastAdmissionRequest(capability, room)
+			err = runRelayHandshake(ctx, c, handshakeTimeout, func() error {
+				return fastAdmission(c, capability, room)
+			})
 			if err == nil {
-				err = c.Send(request)
+				return c, "", "", true, nil
 			}
-			if err == nil {
-				var confirmation []byte
-				confirmation, err = c.Receive()
-				if err == nil && bytes.Equal(confirmation, []byte("ok")) {
-					if !stopClose() || ctx.Err() != nil {
-						c.Close()
-						return nil, "", "", false, ctx.Err()
-					}
-					if err = c.Connection().SetWriteDeadline(time.Time{}); err != nil {
-						c.Close()
-						return nil, "", "", false, err
-					}
-					return c, "", "", true, nil
-				}
-				if err == nil && bytes.Equal(confirmation, []byte("rate limited")) {
-					c.Close()
-					return nil, "", "", false, ErrAdmissionLimited
-				}
-				if err == nil && bytes.Equal(confirmation, []byte("room full")) {
-					c.Close()
-					return nil, "", "", false, errors.New("relay room full")
-				}
-			}
-			stopClose()
 			c.Close()
+			if !errors.Is(err, errFastAdmissionUnavailable) {
+				return nil, "", "", false, err
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, "", "", false, ctx.Err()
 		}
 		log.Debug("fast relay admission unavailable; retrying legacy handshake")
 	}
-	c, banner, ipaddr, _, err = ConnectToTCPServerControlContext(ctx, address, password, room, timelimit...)
+	c, banner, ipaddr, _, err = connectToTCPServerControl(ctx, address, password, room, handshakeTimeout, timelimit...)
 	return c, banner, ipaddr, false, err
+}
+
+// Older relays can close the connection or return an unrecognized response.
+// Only these compatibility failures warrant redialing with a legacy handshake.
+var errFastAdmissionUnavailable = errors.New("fast relay admission unavailable")
+
+func fastAdmission(c *comm.Comm, capability, room string) error {
+	request, err := encodeFastAdmissionRequest(capability, room)
+	if err != nil {
+		return err
+	}
+	if err = c.Send(request); err != nil {
+		return errFastAdmissionUnavailable
+	}
+	confirmation, err := c.Receive()
+	if err != nil {
+		return errFastAdmissionUnavailable
+	}
+	switch string(confirmation) {
+	case "ok":
+		return c.Connection().SetWriteDeadline(time.Time{})
+	case "rate limited":
+		return ErrAdmissionLimited
+	case "room full":
+		return errors.New("relay room full")
+	default:
+		return errFastAdmissionUnavailable
+	}
+}
+
+// Bound admission only, after dialing. Detach the close callback before
+// canceling the timer so a successful connection survives the handshake.
+func runRelayHandshake(ctx context.Context, c *comm.Comm, timeout time.Duration, handshake func() error) error {
+	handshakeCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		handshakeCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	stopClose := context.AfterFunc(handshakeCtx, c.Close)
+	err := handshake()
+	stopped := stopClose()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if handshakeCtx.Err() != nil {
+		return fmt.Errorf("relay handshake timed out: %w", handshakeCtx.Err())
+	}
+	if !stopped {
+		return context.Canceled
+	}
+	return err
+}
+
+// HandshakeTCPServerCapabilityContext joins a room on a connected socket.
+// A zero timeout uses only the caller's context. Cancellation closes the socket.
+func HandshakeTCPServerCapabilityContext(ctx context.Context, c *comm.Comm, password, room string, timeout time.Duration) (banner, ipaddr, capability string, err error) {
+	err = runRelayHandshake(ctx, c, timeout, func() error {
+		var handshakeErr error
+		banner, ipaddr, capability, handshakeErr = HandshakeTCPServerCapability(c, password, room)
+		return handshakeErr
+	})
+	if err != nil {
+		return "", "", "", err
+	}
+	return
 }
 
 // HandshakeTCPServer authenticates and joins a room over an already-open TCP

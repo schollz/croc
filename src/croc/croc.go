@@ -210,6 +210,7 @@ type SimpleMessage struct {
 // Client holds the state of the croc transfer
 type Client struct {
 	receiveChoices                  map[int]bool
+	reservedNames                   utils.ReservedNames
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
 	receiveDestinations             map[receiveIdentity]receiveDestination
@@ -272,6 +273,7 @@ type Client struct {
 	sasPending                 bool
 	nextReconnectRoom          string
 	relayControlAddress        string
+	relayHandshakeTimeout      time.Duration
 	relayCapability            string
 	relayControlPeerToPeer     bool
 	reconnectRelayAddresses    []string
@@ -1801,9 +1803,21 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 	}
 	var reconnectErrors []string
 	for _, address := range candidates {
-		conn, banner, ipaddr, capability, err := tcp.ConnectToTCPServerControlContext(c.stop.ctx, address, c.Options.RelayPassword, room)
+		conn, err := comm.NewConnectionContext(c.stop.ctx, address)
 		if err != nil {
 			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
+			if c.stop.ctx.Err() != nil {
+				return c.stop.ctx.Err()
+			}
+			continue
+		}
+		banner, ipaddr, capability, err := tcp.HandshakeTCPServerCapabilityContext(c.stop.ctx, conn, c.Options.RelayPassword, room, c.handshakeTimeout())
+		if err != nil {
+			conn.Close()
+			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
+			if c.stop.ctx.Err() != nil {
+				return c.stop.ctx.Err()
+			}
 			continue
 		}
 		errc := make(chan error, 1)
@@ -1897,15 +1911,19 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
-	var skipped int
 	ctx := c.clientContext()
 	warningContext := c.symlinkWarningContext(ctx)
-	filesInfo, skipped, err = prepareSendSymlinks(warningContext, filesInfo)
+	originalCount := len(filesInfo)
+	filesInfo, skippedLinks, err := prepareSendFiles(warningContext, filesInfo)
 	if err != nil {
 		return err
 	}
-	utils.ReportSkippedSymlinks(warningContext, skipped)
+	utils.ReportSkippedSymlinks(warningContext, skippedLinks)
+	skipped := originalCount - len(filesInfo)
 	if skipped > 0 && len(filesInfo) == 0 && len(emptyFoldersToTransfer) == 0 {
+		if skipped > skippedLinks {
+			return errors.New("no supported files to transfer")
+		}
 		fmt.Fprintln(c.symlinkWarningOutput(), "No supported files to transfer.")
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		return nil
@@ -2112,32 +2130,18 @@ func (c *Client) Receive() (err error) {
 		return err
 	}
 	defer c.closeReceiveFilesystem()
-	// recipient will look for peers first
-	// and continue if it doesn't find any within 100 ms
 	usingLocal := false
-	isIPset := false
-
-	if c.Options.OnlyLocal || c.Options.IP != "" {
-		c.Options.RelayAddress = ""
+	// An explicit address replaces both public candidates. The relay dialer
+	// supplies the default port and resolves hostnames and IP literals.
+	direct := c.Options.IP != ""
+	if c.Options.OnlyLocal || direct {
+		c.Options.RelayAddress = c.Options.IP
 		c.Options.RelayAddress6 = ""
-	}
-
-	if c.Options.IP != "" {
-		// check ip version
-		if strings.Count(c.Options.IP, ":") >= 2 {
-			log.Debug("assume ipv6")
-			c.Options.RelayAddress6 = c.Options.IP
-		}
-		if strings.Contains(c.Options.IP, ".") {
-			log.Debug("assume ipv4")
-			c.Options.RelayAddress = c.Options.IP
-		}
-		isIPset = true
 	}
 
 	c.setReceiveStatus(receiveStatusConnecting)
 	var route relayControlResult
-	if !c.Options.DisableLocal && !isIPset {
+	if !c.Options.DisableLocal && !direct {
 		log.Debug("racing peer discovery with the public relay")
 		route, usingLocal, err = c.connectReceiverRelayControl(c.Options.RelayAddress6, c.Options.RelayAddress)
 	} else {
@@ -2156,7 +2160,7 @@ func (c *Client) Receive() (err error) {
 	defer stopClose()
 	defer route.connection.Close()
 	c.setConnection(0, route.connection)
-	c.setRelayControlRoute(route.address, route.capability, usingLocal || isIPset)
+	c.setRelayControlRoute(route.address, route.capability, usingLocal || direct)
 	log.Debugf("receiver connection established: %+v", c.connection(0))
 	log.Debugf("banner: %s", route.banner)
 	banner := route.banner
@@ -2164,7 +2168,7 @@ func (c *Client) Receive() (err error) {
 	if c.Options.TestFlag {
 		log.Debugf("TEST FLAG ENABLED, TESTING LOCAL IPS")
 	}
-	if c.Options.TestFlag || (!usingLocal && !c.Options.DisableLocal && !isIPset) {
+	if c.Options.TestFlag || (!usingLocal && !c.Options.DisableLocal && !direct) {
 		// ask the sender for their local ips and port
 		// and try to connect to them
 		var ips []string
@@ -2449,7 +2453,7 @@ func (c *Client) extractReceivedArchives() error {
 	} else if c.Options.Prompt != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
-			return choice == "y", err
+			return utils.IsAffirmative(choice), err
 		})
 	}
 	root, err := c.receiveFilesystem()
@@ -2511,7 +2515,7 @@ func (c *Client) receiveEmptyFolder(name string) error {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		if !strings.EqualFold(choice, "y") && !strings.EqualFold(choice, "yes") {
+		if !utils.IsAffirmative(choice) {
 			return nil
 		}
 	}
@@ -2913,12 +2917,13 @@ func (c *Client) openRelayDataChannels(attempt *transferAttemptState, indices []
 			defer wg.Done()
 			server := net.JoinHostPort(relayHost, c.Options.RelayPorts[j])
 			log.Debugf("connecting to %s", server)
-			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityContext(
+			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityHandshakeTimeout(
 				c.stop.ctx,
 				server,
 				c.Options.RelayPassword,
 				fmt.Sprintf("%s-%d", c.Options.RoomName, j),
 				relayCapability,
+				c.handshakeTimeout(),
 			)
 			if connErr != nil {
 				errc <- connErr
@@ -3486,8 +3491,7 @@ func (c *Client) askReceiveOverwrite(ctx context.Context, root *receivefs.Root, 
 	if errors.Is(inputErr, context.Canceled) || errors.Is(inputErr, context.DeadlineExceeded) {
 		return false, inputErr
 	}
-	choice = strings.ToLower(choice)
-	if choice != "y" && choice != "yes" {
+	if inputErr != nil || !utils.IsAffirmative(choice) {
 		fmt.Fprintf(output, "Skipping %s\n", quotedFilename(destination, colorEnabled))
 		return false, nil
 	}

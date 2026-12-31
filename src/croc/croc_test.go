@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/schollz/croc/v11/internal/testrelay"
 	"github.com/schollz/croc/v11/src/comm"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
@@ -1844,55 +1845,35 @@ func TestNewCtxCancellationClosesBlockedControlConnection(t *testing.T) {
 }
 
 func TestReceiveCancellationClosesPendingRelayConnection(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	accepted := make(chan struct{})
-	closed := make(chan struct{})
-	go func() {
-		connection, acceptErr := listener.Accept()
-		if acceptErr != nil {
-			return
-		}
-		close(accepted)
-		_, _ = io.Copy(io.Discard, connection)
-		_ = connection.Close()
-		close(closed)
-	}()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	client, err := NewCtx(ctx, Options{
-		SharedSecret:  "cancel-pending-receive",
-		RelayAddress:  listener.Addr().String(),
-		RelayPassword: "pass",
-		DisableLocal:  true,
-		Curve:         "p256",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := make(chan error, 1)
-	go func() { result <- client.Receive() }()
-	select {
-	case <-accepted:
-	case <-time.After(time.Second):
-		t.Fatal("receiver did not open its relay connection")
-	}
-	started := time.Now()
-	cancel()
-	select {
-	case err = <-result:
-		assert.ErrorIs(t, err, context.Canceled)
-		assert.Less(t, time.Since(started), 500*time.Millisecond)
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("receiver did not stop after cancellation")
-	}
-	select {
-	case <-closed:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("receiver cancellation did not close the relay connection")
+	for _, tc := range []struct {
+		name, host string
+		direct     bool
+	}{
+		{"relay", "127.0.0.1", false},
+		{"direct IPv4", "127.0.0.1", true},
+		{"direct single-label hostname", "localhost", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err := testrelay.Stall(t, tc.host, cancel, func(address string) error {
+				options := Options{
+					SharedSecret: "cancel-pending-receive", RelayPassword: "pass",
+					DisableLocal: true, Curve: "p256",
+				}
+				if tc.direct {
+					options.IP = address
+				} else {
+					options.RelayAddress = address
+				}
+				client, err := NewCtx(ctx, options)
+				if err != nil {
+					return err
+				}
+				return client.Receive()
+			})
+			assert.ErrorIs(t, err, context.Canceled)
+		})
 	}
 }
 

@@ -15,32 +15,36 @@ import (
 type symlinkIdentity struct{ name, target string }
 
 // Filter before preparation assigns indexes, snapshots, and bundle identities.
-func prepareSendSymlinks(ctx context.Context, files []FileInfo) ([]FileInfo, int, error) {
+func prepareSendFiles(ctx context.Context, files []FileInfo) ([]FileInfo, int, error) {
 	selected := make([]FileInfo, 0, len(files))
-	skipped := 0
+	skippedLinks := 0
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
-			return nil, skipped, err
+			return nil, skippedLinks, err
+		}
+		if utils.IsSpecialFile(file.Mode) {
+			utils.WarnSkippedSpecialFile(ctx, sourceFilePath(file))
+			continue
 		}
 		if file.Mode&os.ModeSymlink != 0 {
 			name := sourceFilePath(file)
 			target, err := os.Readlink(name)
 			if err != nil {
-				return nil, skipped, fmt.Errorf("read symlink %q: %w", name, err)
+				return nil, skippedLinks, fmt.Errorf("read symlink %q: %w", name, err)
 			}
 			if _, err = receivefs.NormalizeSymlinkTarget(receivefs.PlainSpaces(file.FolderRemote), target); err != nil {
 				if !errors.Is(err, receivefs.ErrAbsoluteSymlinkTarget) {
-					return nil, skipped, fmt.Errorf("symlink %q: %w", name, err)
+					return nil, skippedLinks, fmt.Errorf("symlink %q: %w", name, err)
 				}
 				utils.WarnSkippedSymlink(ctx, name, target)
-				skipped++
+				skippedLinks++
 				continue
 			}
 			file.Symlink = target
 		}
 		selected = append(selected, file)
 	}
-	return selected, skipped, nil
+	return selected, skippedLinks, nil
 }
 
 func (c *Client) warnSkippedSymlinks() {
