@@ -1905,6 +1905,14 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		return err
 	}
 	utils.ReportSkippedSymlinks(warningContext, skipped)
+	supported := skipSpecialFiles(warningContext, filesInfo)
+	if special := len(filesInfo) - len(supported); special > 0 {
+		if len(supported) == 0 && len(emptyFoldersToTransfer) == 0 {
+			return errors.New("no supported files to transfer")
+		}
+		filesInfo = supported
+		skipped += special
+	}
 	if skipped > 0 && len(filesInfo) == 0 && len(emptyFoldersToTransfer) == 0 {
 		fmt.Fprintln(c.symlinkWarningOutput(), "No supported files to transfer.")
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })

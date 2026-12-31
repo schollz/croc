@@ -43,6 +43,20 @@ func prepareSendSymlinks(ctx context.Context, files []FileInfo) ([]FileInfo, int
 	return selected, skipped, nil
 }
 
+// skipSpecialFiles drops the pipes, sockets, and devices found in a folder or
+// named by the user. Preparing them would block or fail the whole transfer.
+func skipSpecialFiles(ctx context.Context, files []FileInfo) []FileInfo {
+	selected := make([]FileInfo, 0, len(files))
+	for _, file := range files {
+		if utils.IsSpecialFile(file.Mode) {
+			utils.WarnSkippedSpecialFile(ctx, sourceFilePath(file))
+			continue
+		}
+		selected = append(selected, file)
+	}
+	return selected
+}
+
 func (c *Client) warnSkippedSymlinks() {
 	ctx := c.symlinkWarningContext(c.clientContext())
 	newWarnings := 0
