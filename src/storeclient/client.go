@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -103,13 +102,14 @@ type claimResponse struct {
 }
 
 type downloadState struct {
-	Version      int             `json:"version"`
-	ID           string          `json:"id"`
-	ManifestHash string          `json:"manifestHash"`
-	ClaimToken   string          `json:"claimToken"`
-	Completed    map[int64]bool  `json:"completed"`
-	Renamed      map[string]bool `json:"renamed"`
-	Verified     bool            `json:"verified"`
+	Version      int                  `json:"version"`
+	ID           string               `json:"id"`
+	ManifestHash string               `json:"manifestHash"`
+	ClaimToken   string               `json:"claimToken"`
+	Completed    map[int64]bool       `json:"completed"`
+	Renamed      map[string]bool      `json:"renamed"`
+	PartTimes    map[string]time.Time `json:"partTimes,omitempty"`
+	Verified     bool                 `json:"verified"`
 }
 
 type downloadSession struct {
@@ -119,7 +119,7 @@ type downloadSession struct {
 	state           downloadState
 	replace         map[string]bool
 	options         ReceiveOptions
-	manifest        storecrypto.Manifest
+	reserved        utils.ReservedNames
 	refs            []storecrypto.ChunkRef
 	fileCount       int
 	transferred     int64
@@ -1012,6 +1012,13 @@ func (c *Client) startDownload(
 			return nil, err
 		}
 	}
+	var reserved utils.ReservedNames
+	if options.Rename {
+		reserved = make(utils.ReservedNames, len(manifest.Files))
+		for _, file := range manifest.Files {
+			reserved.Reserve(file.Name)
+		}
+	}
 	keepRoot = true
 	return &downloadSession{
 		share:     share,
@@ -1020,7 +1027,7 @@ func (c *Client) startDownload(
 		state:     state,
 		replace:   replace,
 		options:   options,
-		manifest:  manifest,
+		reserved:  reserved,
 		refs:      storecrypto.ChunkRefs(manifest),
 		fileCount: len(manifest.Files),
 		total:     manifestSize(manifest),
@@ -1042,6 +1049,7 @@ func (c *Client) receiveFile(
 	file storecrypto.ManifestFile,
 	fileIndex int,
 ) error {
+	partPath := "." + file.Name + ".croc-" + session.share.ID + ".part"
 	if session.options.Rename {
 		// An identical file needs no second copy, as in live transfers.
 		identical, err := matchesExisting(ctx, session.root, file)
@@ -1049,6 +1057,9 @@ func (c *Client) receiveFile(
 			return err
 		}
 		if identical {
+			if err := session.discardPartial(file, partPath); err != nil {
+				return err
+			}
 			// Not recorded, so a resumed download checks the file again.
 			session.transferred += file.Size
 			progress(session.callbacks, Progress{
@@ -1059,10 +1070,6 @@ func (c *Client) receiveFile(
 			return nil
 		}
 	}
-	partPath := path.Join(
-		".",
-		"."+file.Name+".croc-"+session.share.ID+".part",
-	)
 	handle, err := session.root.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -1071,21 +1078,22 @@ func (c *Client) receiveFile(
 		handle.Close()
 		return err
 	}
-	err = c.writeFileChunks(ctx, session, file, fileIndex, handle)
-	if err != nil {
-		handle.Close()
-		return err
+	transferErr := c.writeFileChunks(ctx, session, file, fileIndex, handle)
+	if err := session.checkpointPartial(file.Name, partPath, handle); err != nil {
+		return errors.Join(transferErr, err)
 	}
-	if err = handle.Sync(); err != nil {
-		handle.Close()
-		return err
-	}
-	if err = handle.Close(); err != nil {
-		return err
+	if transferErr != nil {
+		return transferErr
 	}
 	destination := file
 	if session.options.Rename {
-		if destination.Name, err = unusedDestination(session.root, session.manifest, file.Name); err != nil {
+		if _, err := session.root.Lstat(file.Name); err == nil {
+			name, err := session.reserved.Next(session.root, file.Name)
+			if err != nil {
+				return err
+			}
+			destination.Name = name
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -1102,8 +1110,61 @@ func (c *Client) receiveFile(
 	if destination.Name != file.Name && session.options.Renamed != nil {
 		session.options.Renamed(file.Name, destination.Name)
 	}
+	delete(session.state.PartTimes, file.Name)
 	session.state.Renamed[file.Name] = true
 	return writeStateRoot(session.root, session.statePath, session.state)
+}
+
+// Save the final chunk offsets even if the transfer was interrupted before
+// the first periodic checkpoint. Workers have stopped. On Windows the mtime
+// can change when the last writer closes, so inspect the path after close.
+func (s *downloadSession) checkpointPartial(name, partPath string, handle *os.File) error {
+	opened, err := handle.Stat()
+	if err := errors.Join(err, handle.Sync(), handle.Close()); err != nil {
+		return err
+	}
+	current, err := s.root.Lstat(partPath)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) {
+		return fmt.Errorf("stored download staging file changed: %s", partPath)
+	}
+	if s.state.PartTimes == nil {
+		s.state.PartTimes = make(map[string]time.Time)
+	}
+	s.state.PartTimes[name] = current.ModTime()
+	s.checkpointCount = 0
+	return writeStateRoot(s.root, s.statePath, s.state)
+}
+
+// Only remove a part recorded by this transfer that still matches its
+// checkpoint. A coincidentally named file or symlink belongs to the user.
+func (s *downloadSession) discardPartial(file storecrypto.ManifestFile, partPath string) error {
+	modified, tracked := s.state.PartTimes[file.Name]
+	if !tracked {
+		return nil
+	}
+	// A subsequent interruption may require downloading this file again.
+	// Invalidate its chunk offsets before removing their backing file.
+	for _, ref := range s.refs[file.FirstChunk : file.FirstChunk+file.ChunkCount] {
+		delete(s.state.Completed, ref.ObjectIndex)
+	}
+	if err := writeStateRoot(s.root, s.statePath, s.state); err != nil {
+		return err
+	}
+	delete(s.state.PartTimes, file.Name)
+	info, err := s.root.Lstat(partPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != file.Size || !info.ModTime().Equal(modified) {
+		return nil
+	}
+	return s.root.Remove(partPath)
 }
 
 func matchesExisting(ctx context.Context, root *receivefs.Root, file storecrypto.ManifestFile) (bool, error) {
@@ -1124,27 +1185,6 @@ func matchesExisting(ctx context.Context, root *receivefs.Root, file storecrypto
 		return false, err
 	}
 	return storecrypto.EncodeBase64URL(hash) == file.SHA256, nil
-}
-
-// unusedDestination returns name, or else its first numbered variant that
-// neither exists nor belongs to another file of the transfer.
-func unusedDestination(root *receivefs.Root, manifest storecrypto.Manifest, name string) (string, error) {
-	reserved := make(map[string]bool, len(manifest.Files))
-	for _, file := range manifest.Files {
-		reserved[receivefs.CollisionKey(file.Name)] = true
-	}
-	candidate := name
-	for n := 1; ; n++ {
-		_, err := root.Lstat(candidate)
-		if errors.Is(err, os.ErrNotExist) {
-			if candidate == name || !reserved[receivefs.CollisionKey(candidate)] {
-				return candidate, nil
-			}
-		} else if err != nil {
-			return "", err
-		}
-		candidate = utils.NumberedFilename(name, n)
-	}
 }
 
 func (c *Client) writeFileChunks(
@@ -1241,14 +1281,7 @@ func (c *Client) writeFileChunks(
 		})
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return firstErr
-	}
-	session.stateMu.Lock()
-	err := writeStateRoot(session.root, session.statePath, session.state)
-	session.checkpointCount = 0
-	session.stateMu.Unlock()
-	return err
+	return firstErr
 }
 
 func installVerifiedFile(

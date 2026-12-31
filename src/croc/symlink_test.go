@@ -54,7 +54,7 @@ func TestSymlinkSendFiltering(t *testing.T) {
 	output, err := captureStderr(t, func() error {
 		var skipped int
 		var err error
-		selected, skipped, err = prepareSendSymlinks(context.Background(), files)
+		selected, skipped, err = prepareSendFiles(context.Background(), files)
 		if skipped != 1 {
 			t.Fatalf("skipped = %d", skipped)
 		}
@@ -83,7 +83,7 @@ func TestSymlinkSendFiltering(t *testing.T) {
 	if err = os.Remove(filepath.Join(directory, "relative")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = prepareSendSymlinks(context.Background(), files); !errors.Is(err, os.ErrNotExist) {
+	if _, _, err = prepareSendFiles(context.Background(), files); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("read failure swallowed: %v", err)
 	}
 }
