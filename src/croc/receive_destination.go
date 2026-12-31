@@ -70,52 +70,44 @@ func (c *Client) openDestination(root *receivefs.Root, name string, mode os.File
 	return file, nil
 }
 
-// FAT rounds modification times to two seconds.
-const modTimeSlack = 2 * time.Second
-
-// openReceiveFile identifies the file that this attempt is still writing. It
-// returns nil if there is none, so a file that an earlier attempt left is not
-// taken for croc's again after the user replaced it.
-func (c *Client) openReceiveFile() os.FileInfo {
+// detachReceiveFile takes over the file that this attempt is still writing, so
+// the workers can end their writes before it is closed. It returns nil if there
+// is none: a file that an earlier attempt left may not be croc's anymore.
+func (c *Client) detachReceiveFile() *receiveWrites {
 	c.receiveMutex.Lock()
 	defer c.receiveMutex.Unlock()
 	if c.CurrentFile == nil || c.CurrentFileIsClosed {
 		return nil
 	}
-	info, err := c.CurrentFile.Stat()
-	if err != nil {
-		return nil
-	}
-	return info
+	c.CurrentFileIsClosed = true
+	return c.receiveWrites
 }
 
-// Call this once the file is closed and nothing writes to it, because Windows
-// may update the modification time as late as that. opened identifies the file
-// croc wrote. If its name now belongs to another file, that one is not croc's.
-// Neither is a file that was modified after croc's last write: a lost
-// connection can go unnoticed for long while croc still has the file open.
-func (c *Client) rememberUnfinishedFile(index int, opened os.FileInfo) {
+// closeReceiveFile closes a file that nothing writes to anymore and remembers
+// it as croc's own, unless it was changed or its name belongs to another file.
+func (c *Client) closeReceiveFile(index int, writes *receiveWrites) error {
 	file := &c.FilesToTransfer[index]
 	file.replaceable = nil
-	c.receiveMutex.Lock()
-	lastWrite := c.lastReceiveWrite
-	c.receiveMutex.Unlock()
+	left, err := writes.close()
+	if err != nil {
+		return err
+	}
 	root, err := c.receiveFilesystem()
 	if err != nil {
-		return
+		return err
 	}
 	current, err := root.Lstat(path.Join(file.FolderRemote, file.Name))
-	if err == nil && os.SameFile(opened, current) && !current.ModTime().After(lastWrite.Add(modTimeSlack)) {
+	if err == nil && os.SameFile(left, current) && current.Size() == file.Size {
 		file.replaceable = current
 	}
+	return nil
 }
 
 // mayReplace reports whether the destination is still the file that croc or
 // the user left to be replaced, and not one that was put there or edited since.
 func (f FileInfo) mayReplace(root *receivefs.Root) bool {
 	current, err := root.Lstat(path.Join(f.FolderRemote, f.Name))
-	return err == nil && os.SameFile(f.replaceable, current) &&
-		f.replaceable.Size() == current.Size() && f.replaceable.ModTime().Equal(current.ModTime())
+	return err == nil && os.SameFile(f.replaceable, current) && sameVersion(f.replaceable, current)
 }
 
 func (c *Client) retainReceiveDestinations() {

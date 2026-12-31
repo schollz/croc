@@ -801,6 +801,116 @@ func TestReplacedPartialFileIsKeptAfterReconnect(t *testing.T) {
 	}
 }
 
+func TestReconnectPreservesImmediateResize(t *testing.T) {
+	t.Chdir(t.TempDir())
+	client := renameTestClient(t, defaultHashAlgorithm)
+	client.Options.Rename = false
+	asked := answerOverwrite(t, "n")
+	file := FileInfo{Name: "data", FolderRemote: ".", Size: 4096, Mode: 0644}
+	offerAgain(t, client, 0, file)
+	if err := os.WriteFile(file.Name, make([]byte, 8192), 0644); err != nil {
+		t.Fatal(err)
+	}
+	offerAgain(t, client, 1, file)
+	info, err := os.Stat(file.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *asked != 1 || info.Size() != 8192 {
+		t.Fatalf("prompts = %d, size = %d", *asked, info.Size())
+	}
+}
+
+// writeAndSettle writes a chunk as a receive worker does and waits until croc
+// has seen the metadata that it left.
+func writeAndSettle(t *testing.T, client *Client, position int64) {
+	t.Helper()
+	writes := client.receiveWrites
+	if _, err := writes.WriteAt([]byte("from the sender"), position); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForReconnectCondition(5*time.Second, func() bool {
+		writes.mu.Lock()
+		defer writes.mu.Unlock()
+		return writes.settled != nil
+	}) {
+		t.Fatal("writes did not settle")
+	}
+}
+
+// The edits keep their real modification times, right after croc's last write.
+func TestReconnectPreservesImmediateEdit(t *testing.T) {
+	file := FileInfo{Name: "data", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	for name, tc := range map[string]struct {
+		size      int
+		rename    bool
+		recovered bool // the connection delivers one more chunk before it drops
+	}{
+		"same size":                  {4096, false, false},
+		"same size with --rename":    {4096, true, false},
+		"same size, then a chunk":    {4096, false, true},
+		"larger":                     {8192, false, false},
+		"larger with --rename":       {8192, true, false},
+		"smaller":                    {100, false, false},
+		"smaller, then a chunk":      {100, false, true},
+		"same size, chunk, --rename": {4096, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			client := renameTestClient(t, defaultHashAlgorithm)
+			client.Options.Rename = tc.rename
+			asked := answerOverwrite(t, "n")
+			offerAgain(t, client, 0, file)
+			writeAndSettle(t, client, 0)
+			if err := os.WriteFile(file.Name, []byte(strings.Repeat("e", tc.size)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recovered {
+				writeAndSettle(t, client, 2048)
+			}
+			want, err := os.ReadFile(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offerAgain(t, client, 1, file)
+			got, err := os.ReadFile(file.Name)
+			if err != nil || string(got) != string(want) {
+				t.Fatalf("the edit was lost: %d bytes, err %v", len(got), err)
+			}
+			wantName, wantAsked := "data", 1
+			if tc.rename {
+				wantName, wantAsked = "data (1)", 0
+			}
+			if name := client.FilesToTransfer[0].Name; name != wantName || *asked != wantAsked {
+				t.Fatalf("receiving %q, asked %d times, want %q and %d", name, *asked, wantName, wantAsked)
+			}
+		})
+	}
+}
+
+func TestReconnectResumesUntouchedFileWithoutAsking(t *testing.T) {
+	t.Chdir(t.TempDir())
+	file := FileInfo{Name: "data", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	client := renameTestClient(t, defaultHashAlgorithm)
+	client.Options.Rename = false
+	asked := answerOverwrite(t, "")
+	for attempt := range 4 {
+		offerAgain(t, client, attempt, file)
+		if *asked != 0 || !client.lifecycleSnapshot().RecipientRequested {
+			t.Fatalf("attempt %d: partial file was not resumed, asked %d times", attempt, *asked)
+		}
+		switch attempt {
+		case 0: // the connection hangs before it drops
+			writeAndSettle(t, client, 0)
+		case 1: // hangs, recovers and drops at once
+			writeAndSettle(t, client, 1024)
+			if _, err := client.receiveWrites.WriteAt([]byte("last chunk"), 2048); err != nil {
+				t.Fatal(err)
+			}
+		} // and drops without any data
+	}
+}
+
 func TestReplacedFileAfterApprovalIsAskedAbout(t *testing.T) {
 	t.Chdir(t.TempDir())
 	offered := FileInfo{Name: "big.iso", FolderRemote: ".", Size: 4096, Mode: 0o644}

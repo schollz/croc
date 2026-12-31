@@ -176,13 +176,15 @@ func (c *Client) finishTransferAttempt(attempt *transferAttemptState) error {
 	attempt.dataMu.Lock()
 	attempt.dataClosed = true
 	attempt.dataMu.Unlock()
-	unfinished := c.openReceiveFile()
+	unfinished := c.detachReceiveFile()
 	c.closeAttempt()
 	c.joinSenderUnit()
 	c.fread = nil
 	attempt.dataWorkers.Wait()
 	if unfinished != nil {
-		c.rememberUnfinishedFile(c.FilesToTransferCurrentNum, unfinished)
+		if err := c.closeReceiveFile(c.FilesToTransferCurrentNum, unfinished); err != nil {
+			log.Tracef("closing current receive file: %v", err)
+		}
 	}
 	c.bundleState().receive.Store(nil)
 	return errors.Join(c.removeBundleStage(), c.removeBundleSpool())

@@ -51,12 +51,7 @@ func (c *Client) finishReceiveFile(file *os.File) error {
 		}
 		dest.printed = true
 	}
-	opened, _ := file.Stat()
-	if err := file.Close(); err != nil {
-		return err
-	}
-	c.rememberUnfinishedFile(index, opened)
-	return nil
+	return c.closeReceiveFile(index, c.receiveWrites)
 }
 
 // Run after the receive workers have stopped and all file handles are closed.

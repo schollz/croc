@@ -244,7 +244,7 @@ type Client struct {
 	CurrentFileChunkRanges []int64
 	CurrentFileChunkCount  int
 	CurrentFileIsClosed    bool
-	lastReceiveWrite       time.Time // guarded by receiveMutex
+	receiveWrites          *receiveWrites
 	lastRequest            *fileRequest
 	LastFolder             string
 
@@ -3290,12 +3290,13 @@ func (c *Client) recipientInitializeFile() (err error) {
 		if err := c.CurrentFile.Truncate(offered.Size); err != nil {
 			return fmt.Errorf("could not truncate %s: %w", pathToFile, err)
 		}
-	} else if !c.retryingFile() && !c.Options.Stdout {
+	}
+	c.receiveWrites = trackReceiveWrites(c.CurrentFile)
+	if stat.Size() == offered.Size && !c.retryingFile() && !c.Options.Stdout {
 		// Resume only once. A failed verification needs a full copy, as
 		// does --stdout, which prints before the next verification.
 		c.CurrentFileChunkRanges = utils.MissingChunksFile(c.CurrentFile, offered.Size, models.TCP_BUFFER_SIZE/2)
 	}
-	c.lastReceiveWrite = time.Now()
 	return c.recordReceiveWrite(c.FilesToTransferCurrentNum, pathToFile, c.CurrentFile)
 }
 
@@ -3738,19 +3739,18 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 			}
 			return
 		}
-		receiveFile := c.CurrentFile
+		receiveFile, writes := c.CurrentFile, c.receiveWrites
 		c.receiveMutex.Unlock()
 
-		// os.File supports concurrent WriteAt calls. Keep disk I/O outside the
+		// receiveWrites supports concurrent WriteAt calls. Keep disk I/O outside the
 		// state lock so all relay connections can write in parallel.
-		_, err = receiveFile.WriteAt(data[8:], positionInt64)
+		_, err = writes.WriteAt(data[8:], positionInt64)
 		if err != nil {
 			attempt.report(err)
 			return
 		}
 
 		c.receiveMutex.Lock()
-		c.lastReceiveWrite = time.Now()
 		if c.CurrentFileIsClosed || c.CurrentFile != receiveFile {
 			c.receiveMutex.Unlock()
 			return
