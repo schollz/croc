@@ -2132,6 +2132,9 @@ func (c *Client) Receive() (err error) {
 			log.Debug("assume ipv4")
 			c.Options.RelayAddress = c.Options.IP
 		}
+		if c.Options.RelayAddress == "" && c.Options.RelayAddress6 == "" {
+			c.Options.RelayAddress = c.Options.IP
+		}
 		isIPset = true
 	}
 
