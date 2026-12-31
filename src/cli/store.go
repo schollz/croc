@@ -397,22 +397,25 @@ func receiveStored(c *cli.Context, value string) error {
 	return err
 }
 
+var storedReceiveInput = utils.GetInputContext
+
 func confirmStoredReceive(c *cli.Context, output string, existing []string, colorEnabled bool) error {
 	for _, name := range existing {
 		destination := filepath.Join(output, name)
 		if c.Bool("yes") {
 			return fmt.Errorf("destination already exists (use --overwrite): %s", destination)
 		}
-		choice, inputErr := utils.GetInputContext(c.Context, fmt.Sprintf(
+		choice, inputErr := storedReceiveInput(c.Context, fmt.Sprintf(
 			"Replace %s? (y/N) ",
 			termui.Filename(destination, colorEnabled),
 		))
-		if inputErr != nil || !strings.EqualFold(strings.TrimSpace(choice), "y") {
+		choice = strings.ToLower(strings.TrimSpace(choice))
+		if inputErr != nil || (choice != "y" && choice != "yes") {
 			return errors.New("stored transfer refused")
 		}
 	}
 	if !c.Bool("yes") {
-		choice, inputErr := utils.GetInputContext(c.Context, "Receive these files? (Y/n) ")
+		choice, inputErr := storedReceiveInput(c.Context, "Receive these files? (Y/n) ")
 		if inputErr != nil {
 			return inputErr
 		}
