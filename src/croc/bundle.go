@@ -677,6 +677,9 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 	if err != nil {
 		return err
 	}
+	publisher := root.NewPublisher()
+	// Runs before the deferred stage removal, which needs its directory closed.
+	defer func() { result = errors.Join(result, publisher.Close()) }()
 	folders := make(map[string]struct{})
 	for i, index := range s.request.Indices {
 		if err = c.bundleContextErr(); err != nil {
@@ -691,8 +694,8 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 			}
 			folders[folder] = struct{}{}
 		}
-		// PublishNew rejects symlinked components and never replaces an entry.
-		if err = root.PublishNew(staged[i], destination); err != nil {
+		// Publishing rejects symlinked components and never replaces an entry.
+		if err = publisher.Publish(staged[i], destination); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return fmt.Errorf("bundle destination appeared after preflight: %s: %w", destination, err)
 			}
