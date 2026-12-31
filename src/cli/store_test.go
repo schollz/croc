@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/rivo/uniseg"
+	"github.com/schollz/croc/v11/internal/cli"
 	"github.com/schollz/croc/v11/src/storeclient"
 	"github.com/schollz/croc/v11/src/termui"
 )
@@ -234,6 +237,29 @@ func TestStoreCommandUploads(t *testing.T) {
 			require.Len(t, receipts, 1)
 			require.Equal(t, server.URL, receipts[0].Origin)
 			require.WithinDuration(t, started.Add(wantExpiration), receipts[0].ExpiresAt, 5*time.Second)
+		})
+	}
+}
+
+func TestStoredReceiveReplaceAnswers(t *testing.T) {
+	c := cli.NewContext(newApp(), flag.NewFlagSet("croc", flag.ContinueOnError), nil)
+	for answer, accepted := range map[string]bool{
+		"y": true, "Y": true, "yes": true, "Yes": true, "YES": true, " yEs ": true,
+		"": false, "n": false, "no": false, "yess": false,
+	} {
+		t.Run(answer, func(t *testing.T) {
+			read := func(_ context.Context, prompt string) (string, error) {
+				if strings.HasPrefix(prompt, "Replace ") {
+					return answer, nil
+				}
+				return "", nil
+			}
+			err := confirmStoredReceive(c, t.TempDir(), []string{"notes.txt"}, false, read)
+			if accepted {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, "stored transfer refused")
+			}
 		})
 	}
 }

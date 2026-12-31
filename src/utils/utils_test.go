@@ -24,6 +24,7 @@ import (
 	"github.com/schollz/croc/v11/src/codephrase"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const TCP_BUFFER_SIZE = 1024 * 64
@@ -284,6 +285,21 @@ func TestUnusedFilename(t *testing.T) {
 	assert.Equal(t, "noext (1)", UnusedFilename(folder, "noext"))
 	os.WriteFile(filepath.Join(folder, ".bashrc"), []byte("d"), 0o644)
 	assert.Equal(t, ".bashrc (1)", UnusedFilename(folder, ".bashrc"))
+}
+
+func TestReservedNames(t *testing.T) {
+	root, err := receivefs.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer root.Close()
+	require.NoError(t, root.WriteFileAtomic("a (1).txt", []byte("keep"), 0600))
+	names := make(ReservedNames)
+	names.Reserve("A (2).txt")
+	names.Reserve("a (3).txt/sub/b")
+	for _, want := range []string{"a (4).txt", "a (5).txt"} {
+		name, err := names.Next(root, "a.txt")
+		require.NoError(t, err)
+		require.Equal(t, want, name)
+	}
 }
 
 func TestNumberedFilename(t *testing.T) {

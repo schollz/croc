@@ -189,6 +189,81 @@ func TestStoredReceivePreservesDestinationCreatedAfterApproval(t *testing.T) {
 	require.Equal(t, []byte("incoming"), mustReadFile(t, destination))
 }
 
+func TestStoredReceiveRenameRechecksIdenticalFileOnResume(t *testing.T) {
+	client, origin := testStack(t)
+	source, output := t.TempDir(), t.TempDir()
+	paths := []string{filepath.Join(source, "same.txt"), filepath.Join(source, "next.txt")}
+	for _, path := range paths {
+		require.NoError(t, os.WriteFile(path, []byte("incoming"), 0600))
+	}
+	result, err := client.Upload(t.Context(), origin, paths, Callbacks{})
+	require.NoError(t, err)
+	manifest, _, err := client.Inspect(t.Context(), result.Share)
+	require.NoError(t, err)
+
+	destination := filepath.Join(output, "same.txt")
+	require.NoError(t, os.WriteFile(destination, []byte("incoming"), 0600))
+	ctx, interrupt := context.WithCancel(t.Context())
+	defer interrupt()
+	options := ReceiveOptions{Rename: true}
+	err = client.ReceiveWithOptions(ctx, result.Share, manifest, output, options, Callbacks{Status: func(status string) {
+		if status == "Downloading next.txt" {
+			interrupt()
+		}
+	}})
+	require.ErrorIs(t, err, context.Canceled)
+
+	require.NoError(t, os.WriteFile(destination, []byte("edited"), 0600))
+	require.NoError(t, client.ReceiveWithOptions(t.Context(), result.Share, manifest, output, options, Callbacks{}))
+	require.Equal(t, []byte("edited"), mustReadFile(t, destination))
+	require.Equal(t, []byte("incoming"), mustReadFile(t, filepath.Join(output, "same (1).txt")))
+}
+
+func TestStoredRenameCleansOnlyInterruptedPart(t *testing.T) {
+	client, origin := testStack(t)
+	const contents = "incoming"
+	source := filepath.Join(t.TempDir(), "data")
+	require.NoError(t, os.WriteFile(source, []byte(contents), 0600))
+	for _, scenario := range []string{"interrupted", "changed", "untracked"} {
+		t.Run(scenario, func(t *testing.T) {
+			output := t.TempDir()
+			result, err := client.Upload(t.Context(), origin, []string{source}, Callbacks{})
+			require.NoError(t, err)
+			manifest, _, err := client.Inspect(t.Context(), result.Share)
+			require.NoError(t, err)
+			part := filepath.Join(output, ".data.croc-"+result.Share.ID+".part")
+			options := ReceiveOptions{Rename: true}
+			if scenario != "untracked" {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				err = client.ReceiveWithOptions(ctx, result.Share, manifest, output, options, Callbacks{
+					Status: func(status string) {
+						if status == "Downloading data" {
+							cancel()
+						}
+					},
+				})
+				require.ErrorIs(t, err, context.Canceled)
+				require.FileExists(t, part)
+			}
+			if scenario != "interrupted" {
+				require.NoError(t, os.WriteFile(part, []byte("personal"), 0600))
+				earlier := time.Now().Add(-time.Hour)
+				require.NoError(t, os.Chtimes(part, earlier, earlier))
+			}
+			dst := filepath.Join(output, "data")
+			require.NoError(t, os.WriteFile(dst, []byte(contents), 0600))
+			require.NoError(t, client.ReceiveWithOptions(t.Context(), result.Share, manifest, output, options, Callbacks{}))
+			require.Equal(t, contents, string(mustReadFile(t, dst)))
+			if scenario == "interrupted" {
+				require.NoFileExists(t, part)
+			} else {
+				require.Equal(t, "personal", string(mustReadFile(t, part)))
+			}
+		})
+	}
+}
+
 func TestSenderRevocation(t *testing.T) {
 	client, origin := testStack(t)
 	file := filepath.Join(t.TempDir(), "secret.txt")

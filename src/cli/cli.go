@@ -291,8 +291,7 @@ Do you wish to continue to DISABLE the classic mode? (y/N) `, colorEnabled))
 				if inputErr != nil {
 					return inputErr
 				}
-				choice = strings.ToLower(choice)
-				if choice == "y" || choice == "yes" {
+				if utils.IsAffirmative(choice) {
 					os.Remove(classicFile)
 					fmt.Print("\nClassic mode DISABLED.\n\n")
 					fmt.Print(`To send and receive, export the CROC_SECRET variable with the code phrase:
@@ -320,8 +319,7 @@ Do you wish to continue to enable the classic mode? (y/N) `, colorEnabled))
 				if inputErr != nil {
 					return inputErr
 				}
-				choice = strings.ToLower(choice)
-				if choice == "y" || choice == "yes" {
+				if utils.IsAffirmative(choice) {
 					fmt.Print("\nClassic mode ENABLED.\n\n")
 					os.WriteFile(classicFile, []byte("enabled"), 0o644)
 					fmt.Print(`To send and receive, use the code phrase:
@@ -348,8 +346,7 @@ Do you wish to continue to enable the classic mode? (y/N) `, colorEnabled))
 			if errInput != nil {
 				return fmt.Errorf("could not read confirmation (use 'croc send' to send without one): %w", errInput)
 			}
-			choice = strings.ToLower(choice)
-			if choice == "" || choice == "y" || choice == "yes" {
+			if choice == "" || utils.IsAffirmative(choice) {
 				return send(c)
 			}
 		}

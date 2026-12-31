@@ -3,6 +3,7 @@ package croc
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/schollz/croc/v11/src/comm"
+	"github.com/schollz/croc/v11/src/message"
 )
 
 // promptTransfer sends files from a temp folder to a receiver in another temp
@@ -138,6 +142,36 @@ func TestPromptCanRefuse(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("refused transfer wrote %v", entries)
+	}
+}
+
+func TestPromptSenderCanRefuse(t *testing.T) {
+	log := questionLog{answer: func(q Question) bool { return q.Kind != QuestionSend }}
+	sender := recipientReadyTestClient(t, 1)
+	sender.Options.Ask = true
+	sender.Options.Prompt = log.prompt
+	sender.receiveMutex = new(sync.Mutex)
+	local, peer := net.Pipe()
+	defer peer.Close()
+	sender.setConnection(0, comm.New(local))
+	control := comm.New(peer)
+	result := make(chan error, 1)
+	go func() { result <- sender.transfer() }()
+	if err := message.Send(control, sender.Key, message.Message{Type: message.TypeRecipientReady, Bytes: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	// Read until the sender closes the control connection or sends a duplicate.
+	messages := readStagedMessages(t, control, sender.Key, 2)
+	select {
+	case err := <-result:
+		if !isFatalSenderRouteError(err) {
+			t.Errorf("sender refusal must stop all routes, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sender did not stop after refusing")
+	}
+	if got := <-messages; len(got) != 1 || got[0].Type != message.TypeError || got[0].Message != "refusing files" {
+		t.Errorf("refusal messages = %+v", got)
 	}
 }
 
@@ -285,5 +319,39 @@ func TestPromptAnswersEmptyFolderOverwrite(t *testing.T) {
 	}
 	if got := log.of(QuestionOverwrite); !slices.Equal(got, []string{"full"}) {
 		t.Errorf("overwrite questions = %v, want only full", got)
+	}
+}
+
+func TestEmptyFolderFlagsSkipPrompt(t *testing.T) {
+	for name, receiver := range map[string]Options{"overwrite": {Overwrite: true}, "rename": {Rename: true}} {
+		t.Run(name, func(t *testing.T) {
+			log := questionLog{answer: func(Question) bool { return true }}
+			receiver.NoPrompt, receiver.Prompt = true, log.prompt
+			dir, sendErr, receiveErr := promptTransfer(t,
+				map[string]string{"full/": ""}, map[string]string{"full/keep.txt": "keep"},
+				Options{NoPrompt: true}, receiver)
+			if sendErr != nil || receiveErr != nil {
+				t.Fatalf("send error %v, receive error %v", sendErr, receiveErr)
+			}
+			if got := log.of(QuestionOverwrite); len(got) != 0 {
+				t.Errorf("overwrite questions = %v, want none", got)
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "full", "keep.txt")); string(got) != "keep" {
+				t.Errorf("full/keep.txt = %q, want it kept", got)
+			}
+		})
+	}
+}
+
+// Skipping the folder would report success for something that was not received.
+func TestEmptyFolderBlockedByFileFails(t *testing.T) {
+	dir, sendErr, receiveErr := promptTransfer(t,
+		map[string]string{"full/": ""}, map[string]string{"full": "keep"},
+		Options{NoPrompt: true}, Options{NoPrompt: true, Overwrite: true})
+	if sendErr == nil || receiveErr == nil {
+		t.Errorf("send error %v, receive error %v; want both to fail", sendErr, receiveErr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "full")); string(got) != "keep" {
+		t.Errorf("full = %q, want the file kept", got)
 	}
 }

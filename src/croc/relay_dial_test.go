@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schollz/croc/v11/internal/testrelay"
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/stretchr/testify/require"
 )
@@ -167,56 +168,83 @@ func TestRaceRelayTCPCancelsPendingDial(t *testing.T) {
 }
 
 func TestRelayControlCancellationClosesPendingHandshake(t *testing.T) {
-	t.Run("local", func(t *testing.T) { testRelayHandshakeCancellation(t, true) })
-	t.Run("public", func(t *testing.T) { testRelayHandshakeCancellation(t, false) })
+	for _, local := range []bool{true, false} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client := &Client{Options: Options{RelayPassword: "pass", RoomName: "room"}}
+			err := testrelay.Stall(t, "127.0.0.1", cancel, func(address string) error {
+				if local {
+					_, err := client.connectLocalRelayControlContext(ctx, "", address)
+					return err
+				}
+				_, err := client.connectRelayControlContext(ctx, address)
+				return err
+			})
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }
 
-func testRelayHandshakeCancellation(t *testing.T, local bool) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		connection, acceptErr := listener.Accept()
-		if acceptErr == nil {
-			accepted <- connection
-		}
-	}()
+func TestRelayControlTimesOutPendingHandshake(t *testing.T) {
+	client := &Client{Options: Options{RelayPassword: "pass", RoomName: "room"}, relayHandshakeTimeout: 80 * time.Millisecond}
+	err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+		_, err := client.connectRelayControlContext(t.Context(), address)
+		return err
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "relay handshake timed out")
+}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+func TestRelayControlRespectsShorterCallerDeadline(t *testing.T) {
 	client := &Client{Options: Options{RelayPassword: "pass", RoomName: "room"}}
-	result := make(chan error, 1)
-	go func() {
-		var connectErr error
-		if local {
-			_, connectErr = client.connectLocalRelayControlContext(ctx, "", listener.Addr().String())
-		} else {
-			_, connectErr = client.connectRelayControlContext(ctx, listener.Addr().String())
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+		_, err := client.connectRelayControlContext(ctx, address)
+		return err
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotContains(t, err.Error(), "relay handshake timed out")
+}
+
+func TestReconnectRelayAttemptTimesOutPendingHandshake(t *testing.T) {
+	err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+		client := &Client{
+			Options:             Options{RelayPassword: "pass"},
+			relayControlAddress: address, nextReconnectRoom: "reconnect-room",
+			relayHandshakeTimeout: 80 * time.Millisecond, stop: newStop(t.Context()),
 		}
-		result <- connectErr
-	}()
-	var serverConnection net.Conn
-	select {
-	case serverConnection = <-accepted:
-		defer serverConnection.Close()
-	case <-time.After(time.Second):
-		t.Fatal("relay handshake was not started")
-	}
-	cancel()
-	select {
-	case err := <-result:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(time.Second):
-		t.Fatal("canceled relay handshake remained blocked")
-	}
+		return client.reconnectRelayAttempt(func(*comm.Comm) error { return nil })
+	})
+	require.ErrorContains(t, err, "relay handshake timed out")
+	require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+}
+
+func TestOpenRelayDataChannelsTimesOutPendingHandshake(t *testing.T) {
+	err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+		_, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		client := &Client{
+			Options: Options{
+				RelayAddress: address, RelayPorts: []string{port},
+				RelayPassword: "pass", RoomName: "room",
+			},
+			relayHandshakeTimeout: 80 * time.Millisecond, stop: newStop(t.Context()),
+		}
+		return client.openRelayDataChannels(&transferAttemptState{}, []int{0}, false)
+	})
+	require.ErrorIs(t, err, ErrRelayConnection)
+	require.ErrorContains(t, err, "relay handshake timed out")
+	require.ErrorContains(t, err, context.DeadlineExceeded.Error())
 }
 
 func TestNormalizeRelayAddress(t *testing.T) {
 	for address, want := range map[string]string{
 		"":                       "",
+		"localhost":              "localhost:9009",
 		"relay.example":          "relay.example:9009",
 		"relay.example:9010":     "relay.example:9010",
 		"relay.example:":         "relay.example:9009",

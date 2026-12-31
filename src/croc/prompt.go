@@ -2,6 +2,7 @@ package croc
 
 import (
 	"context"
+	"errors"
 
 	"github.com/schollz/croc/v11/src/utils"
 )
@@ -47,4 +48,22 @@ func (c *Client) answer(ctx context.Context, q Question) (string, error) {
 		return "n", ctx.Err() // an error other than ctx's is a no
 	}
 	return "y", nil
+}
+
+const refusalMessage = "refusing files"
+
+// Accept and send default to yes on an empty line. The transfer loop
+// reports the error to the peer once, before closing the control connection.
+func (c *Client) confirmTransfer(q Question) error {
+	choice, err := c.answer(c.clientContext(), q)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if err == nil && (choice == "" || utils.IsAffirmative(choice)) {
+		return nil
+	}
+	if q.Kind == QuestionSend {
+		return errors.New(refusalMessage)
+	}
+	return errors.New("refused files")
 }

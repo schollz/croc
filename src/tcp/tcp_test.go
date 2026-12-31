@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schollz/croc/v11/internal/testrelay"
 	"github.com/schollz/croc/v11/src/comm"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
@@ -1051,4 +1052,37 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, got)
+}
+
+func TestConnectToTCPServerWithCapabilityHandshakeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, capability string
+		callerDeadline   bool
+	}{
+		{"legacy", "", false},
+		{"fast_admission", "cap-token", false},
+		{"shorter_caller_deadline", "cap-token", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			timeout := 80 * time.Millisecond
+			if tc.callerDeadline {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
+				defer cancel()
+				timeout = 5 * time.Second
+			}
+			err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+				_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
+					ctx, address, "pass", "room", tc.capability, timeout, 5*time.Second)
+				return err
+			})
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			if tc.callerDeadline {
+				require.NotContains(t, err.Error(), "relay handshake timed out")
+			} else {
+				require.ErrorContains(t, err, "relay handshake timed out")
+			}
+		})
+	}
 }

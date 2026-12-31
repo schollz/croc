@@ -3,6 +3,8 @@ package croc
 import (
 	"strings"
 	"testing"
+
+	"github.com/schollz/croc/v11/src/models"
 )
 
 func TestFormatSendInstructionsPlain(t *testing.T) {
@@ -173,5 +175,32 @@ func TestFormatSendInstructionsQuotesSecret(t *testing.T) {
 	got := formatSendInstructions("my code", "--pass 'foo&bar' ", "", "", false)
 	if got != want {
 		t.Fatalf("instructions differ:\nwant: %q\n got: %q", want, got)
+	}
+}
+
+func TestReceiveInstructionsRelay(t *testing.T) {
+	const link = "https://getcroc.com/?code=1234-relay-flag-test"
+	tests := []struct {
+		name               string
+		opts               Options
+		wantFlags, wantURL string
+	}{
+		{"relay", Options{RelayAddress: "127.0.0.1:9010"}, "--relay 127.0.0.1:9010 ", link + "&relay=127.0.0.1%3A9010"},
+		{"relay6", Options{RelayAddress6: "[::1]:9010"}, "--relay6 '[::1]:9010' ", link + "&relay=%5B%3A%3A1%5D%3A9010"},
+		{"default port", Options{RelayAddress: "relay.example"}, "--relay relay.example ", link + "&relay=relay.example%3A9009"},
+		{"bare ipv6", Options{RelayAddress6: "::1"}, "--relay6 ::1 ", link + "&relay=%5B%3A%3A1%5D%3A9009"},
+		{"public", Options{PublicRelay: true, RelayAddress: "relay.example:9009"}, "", link},
+		{"local", Options{OnlyLocal: true}, "", link},
+		{"derp", Options{Transport: TransportDERP, RelayAddress: "relay.example:9010"}, "--relay relay.example:9010 ", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.SharedSecret = "1234-relay-flag-test"
+			tc.opts.RelayPassword = models.DEFAULT_PASSPHRASE
+			flags, webURL := receiveInstructions(tc.opts)
+			if flags != tc.wantFlags || webURL != tc.wantURL {
+				t.Errorf("got (%q, %q), want (%q, %q)", flags, webURL, tc.wantFlags, tc.wantURL)
+			}
+		})
 	}
 }

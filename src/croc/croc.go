@@ -14,7 +14,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -210,6 +209,7 @@ type SimpleMessage struct {
 
 // Client holds the state of the croc transfer
 type Client struct {
+	reservedNames                   utils.ReservedNames
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
 	receiveDestinations             map[receiveIdentity]receiveDestination
@@ -273,6 +273,7 @@ type Client struct {
 	sasPending                 bool
 	nextReconnectRoom          string
 	relayControlAddress        string
+	relayHandshakeTimeout      time.Duration
 	relayCapability            string
 	relayControlPeerToPeer     bool
 	reconnectRelayAddresses    []string
@@ -1751,7 +1752,7 @@ func isFatalSenderRouteError(err error) bool {
 	}
 	errString := err.Error()
 	return strings.Contains(errString, "could not secure channel") ||
-		strings.Contains(errString, "refusing files") ||
+		strings.Contains(errString, refusalMessage) ||
 		strings.Contains(errString, "bad password") ||
 		strings.Contains(errString, "message authentication failed")
 }
@@ -1805,9 +1806,21 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 	}
 	var reconnectErrors []string
 	for _, address := range candidates {
-		conn, banner, ipaddr, capability, err := tcp.ConnectToTCPServerControlContext(c.stop.ctx, address, c.Options.RelayPassword, room)
+		conn, err := comm.NewConnectionContext(c.stop.ctx, address)
 		if err != nil {
 			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
+			if c.stop.ctx.Err() != nil {
+				return c.stop.ctx.Err()
+			}
+			continue
+		}
+		banner, ipaddr, capability, err := tcp.HandshakeTCPServerCapabilityContext(c.stop.ctx, conn, c.Options.RelayPassword, room, c.handshakeTimeout())
+		if err != nil {
+			conn.Close()
+			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
+			if c.stop.ctx.Err() != nil {
+				return c.stop.ctx.Err()
+			}
 			continue
 		}
 		errc := make(chan error, 1)
@@ -1901,15 +1914,19 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	go c.stop.done()
 	defer c.stop.Cancel()
 	defer c.closeTailcatBundle()
-	var skipped int
 	ctx := c.clientContext()
 	warningContext := c.symlinkWarningContext(ctx)
-	filesInfo, skipped, err = prepareSendSymlinks(warningContext, filesInfo)
+	originalCount := len(filesInfo)
+	filesInfo, skippedLinks, err := prepareSendFiles(warningContext, filesInfo)
 	if err != nil {
 		return err
 	}
-	utils.ReportSkippedSymlinks(warningContext, skipped)
+	utils.ReportSkippedSymlinks(warningContext, skippedLinks)
+	skipped := originalCount - len(filesInfo)
 	if skipped > 0 && len(filesInfo) == 0 && len(emptyFoldersToTransfer) == 0 {
+		if skipped > skippedLinks {
+			return errors.New("no supported files to transfer")
+		}
 		fmt.Fprintln(c.symlinkWarningOutput(), "No supported files to transfer.")
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		return nil
@@ -1933,6 +1950,8 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	c.TotalNumberOfContents = len(filesInfo)
 	c.FilesToTransfer = filesInfo
 	c.tailcat.transferBytes.Store(totalLogicalTransferSize(filesInfo))
+	// File preparation may update Options.HashAlgorithm.
+	flags, webURL := receiveInstructions(c.Options)
 	c.startTailcatPreparation()
 	hashResult := make(chan error, 1)
 	go func() {
@@ -1940,31 +1959,9 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		c.finishFilePreparation(prepareErr)
 		hashResult <- prepareErr
 	}()
-	flags := &strings.Builder{}
-	// Public relay codes already determine the rendezvous address on receivers.
-	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
-		flags.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
-	}
-	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
-		flags.WriteString("--pass " + shellQuote(c.Options.RelayPassword) + " ")
-	}
-	if c.Options.PAKE == pakekey.ModePQ {
-		flags.WriteString("--pake pq ")
-	}
-	webURL := ""
-	if c.Options.Transport != TransportDERP {
-		relayHint := c.Options.RelayAddress
-		if c.Options.PublicRelay {
-			relayHint = ""
-		}
-		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret, relayHint)
-		if c.Options.PAKE == pakekey.ModePQ {
-			webURL += "&pake=pq"
-		}
-	}
 	clipboardNotice := ""
 	if !c.Options.DisableClipboard {
-		clipboardText := formatClipboardText(c.Options.SharedSecret, flags.String(), c.Options.ExtendedClipboard)
+		clipboardText := formatClipboardText(c.Options.SharedSecret, flags, c.Options.ExtendedClipboard)
 		if copyToClipboard(clipboardText, true, c.Options.ExtendedClipboard) {
 			clipboardNotice = "code copied to clipboard"
 			if c.Options.ExtendedClipboard {
@@ -1973,7 +1970,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		}
 	}
 	output, colorEnabled := termui.Output(os.Stderr)
-	fmt.Fprint(output, formatSendInstructions(c.Options.SharedSecret, flags.String(), webURL, clipboardNotice, colorEnabled))
+	fmt.Fprint(output, formatSendInstructions(c.Options.SharedSecret, flags, webURL, clipboardNotice, colorEnabled))
 	if c.Options.ShowQrCode && webURL != "" {
 		showReceiveCommandQrCode(webURL)
 	}
@@ -2046,19 +2043,6 @@ func showReceiveCommandQrCode(command string) {
 // ShowReceiveCommandQrCode prints a QR code for a share URL.
 func ShowReceiveCommandQrCode(command string) {
 	showReceiveCommandQrCode(command)
-}
-
-func webReceiveURL(origin, code string, relay ...string) string {
-	origin = strings.TrimSpace(origin)
-	if origin == "" {
-		origin = "https://getcroc.com"
-	}
-	origin = strings.TrimSuffix(origin, "/")
-	link := origin + "/?code=" + url.QueryEscape(code)
-	if len(relay) > 0 && relay[0] != "" {
-		link += "&relay=" + url.QueryEscape(relay[0])
-	}
-	return link
 }
 
 type peerDiscoveryResult struct {
@@ -2149,32 +2133,18 @@ func (c *Client) Receive() (err error) {
 		return err
 	}
 	defer c.closeReceiveFilesystem()
-	// recipient will look for peers first
-	// and continue if it doesn't find any within 100 ms
 	usingLocal := false
-	isIPset := false
-
-	if c.Options.OnlyLocal || c.Options.IP != "" {
-		c.Options.RelayAddress = ""
+	// An explicit address replaces both public candidates. The relay dialer
+	// supplies the default port and resolves hostnames and IP literals.
+	direct := c.Options.IP != ""
+	if c.Options.OnlyLocal || direct {
+		c.Options.RelayAddress = c.Options.IP
 		c.Options.RelayAddress6 = ""
-	}
-
-	if c.Options.IP != "" {
-		// check ip version
-		if strings.Count(c.Options.IP, ":") >= 2 {
-			log.Debug("assume ipv6")
-			c.Options.RelayAddress6 = c.Options.IP
-		}
-		if strings.Contains(c.Options.IP, ".") {
-			log.Debug("assume ipv4")
-			c.Options.RelayAddress = c.Options.IP
-		}
-		isIPset = true
 	}
 
 	c.setReceiveStatus(receiveStatusConnecting)
 	var route relayControlResult
-	if !c.Options.DisableLocal && !isIPset {
+	if !c.Options.DisableLocal && !direct {
 		log.Debug("racing peer discovery with the public relay")
 		route, usingLocal, err = c.connectReceiverRelayControl(c.Options.RelayAddress6, c.Options.RelayAddress)
 	} else {
@@ -2193,7 +2163,7 @@ func (c *Client) Receive() (err error) {
 	defer stopClose()
 	defer route.connection.Close()
 	c.setConnection(0, route.connection)
-	c.setRelayControlRoute(route.address, route.capability, usingLocal || isIPset)
+	c.setRelayControlRoute(route.address, route.capability, usingLocal || direct)
 	log.Debugf("receiver connection established: %+v", c.connection(0))
 	log.Debugf("banner: %s", route.banner)
 	banner := route.banner
@@ -2201,7 +2171,7 @@ func (c *Client) Receive() (err error) {
 	if c.Options.TestFlag {
 		log.Debugf("TEST FLAG ENABLED, TESTING LOCAL IPS")
 	}
-	if c.Options.TestFlag || (!usingLocal && !c.Options.DisableLocal && !isIPset) {
+	if c.Options.TestFlag || (!usingLocal && !c.Options.DisableLocal && !direct) {
 		// ask the sender for their local ips and port
 		// and try to connect to them
 		var ips []string
@@ -2258,8 +2228,6 @@ func (c *Client) Receive() (err error) {
 			}
 			fmt.Fprint(summaryOutput, formatNoTransferSummary(c.FilesToTransfer, c.numberOfUnchangedFiles, colorEnabled))
 		}
-	} else if !isTransferDisconnectError(err) {
-		c.SendError()
 	}
 	return
 }
@@ -2304,11 +2272,21 @@ func (c *Client) transfer() (err error) {
 			}
 			err = bundleVisibleError(err)
 		}
+		success := err == nil && c.lifecycleSnapshot().Successful
 		if display := c.progressDisplaySnapshot(); display != nil {
-			display.close(err == nil && c.lifecycleSnapshot().Successful)
+			display.close(success)
 			c.barMu.Lock()
 			c.progressDisplay = nil
 			c.barMu.Unlock()
+		}
+		// Finish the shared progress line before printing any archive names.
+		if success && c.Options.IsSender {
+			for _, file := range c.FilesToTransfer {
+				if file.TempFile {
+					fmt.Println("Removing " + file.Name)
+					os.Remove(file.Name)
+				}
+			}
 		}
 	}()
 
@@ -2439,15 +2417,6 @@ controlLoop:
 		}
 		err = nil
 	}
-	if c.Options.IsSender && state.Successful {
-		for _, file := range c.FilesToTransfer {
-			if file.TempFile {
-				fmt.Println("Removing " + file.Name)
-				os.Remove(file.Name)
-			}
-		}
-	}
-
 	if state.Successful && !c.Options.IsSender {
 		if extractErr := c.extractReceivedArchives(); extractErr != nil {
 			c.updateLifecycle(func(state *transferLifecycle) { state.Successful = false })
@@ -2485,7 +2454,7 @@ func (c *Client) extractReceivedArchives() error {
 	} else if c.Options.Prompt != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
 			choice, err := c.answer(ctx, Question{Kind: QuestionOverwrite, Name: name, Required: true})
-			return choice == "y", err
+			return utils.IsAffirmative(choice), err
 		})
 	}
 	root, err := c.receiveFilesystem()
@@ -2525,27 +2494,42 @@ func (c *Client) extractReceivedArchives() error {
 	return nil
 }
 
-func (c *Client) createEmptyFolder(i int) (err error) {
-	folderRemote, err := normalizeReceiveFolder(c.EmptyFoldersToTransfer[i].FolderRemote)
-	if err != nil {
-		return
-	}
-	c.EmptyFoldersToTransfer[i].FolderRemote = folderRemote
+func (c *Client) receiveEmptyFolder(name string) error {
 	root, err := c.receiveFilesystem()
 	if err != nil {
 		return err
 	}
-	err = root.MkdirAll(c.EmptyFoldersToTransfer[i].FolderRemote, os.ModePerm)
-	if err != nil {
-		return
+	output, color := termui.Output(os.Stderr)
+	info, err := root.Stat(name)
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	output, colorEnabled := termui.Output(os.Stderr)
+	if info != nil && info.IsDir() {
+		if dir, err := root.Open(name); err == nil && isEmptyDir(dir) {
+			return nil
+		}
+	}
+	if info != nil && !c.Options.Overwrite && !c.Options.Rename {
+		fmt.Fprintf(output, "\n%s already has some content in it. \nDo you want to %s it with an empty folder? %s ",
+			termui.Filename(name, color), termui.Warning("overwrite", color), termui.PromptChoices("(y/N)", color))
+		choice, err := c.answer(c.clientContext(), Question{Kind: QuestionOverwrite, Name: name, Required: true})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if !utils.IsAffirmative(choice) {
+			return nil
+		}
+	}
+	// MkdirAll preserves existing contents and rejects a file blocking the folder.
+	if err := root.MkdirAll(name, os.ModePerm); err != nil {
+		return err
+	}
 	if c.ensureProgressDisplay(false) == nil {
-		fmt.Fprintln(output, termui.Filename(c.EmptyFoldersToTransfer[i].FolderRemote, colorEnabled))
+		fmt.Fprintln(output, termui.Filename(name, color))
 	}
 	c.setProgressBar(c.newProgressBar(1, " ", 0))
 	c.finishProgress()
-	return
+	return nil
 }
 
 func (c *Client) processMessageFileInfo(m message.Message) (done bool, err error) {
@@ -2690,62 +2674,19 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 		fmt.Fprintf(output, "\rReceiving %s (%s) \n", fname, utils.ByteCountDecimal(totalSize))
 	}
 	if required || c.Options.Prompt != nil {
-		choice, errInput := c.answer(c.clientContext(), Question{
+		if err := c.confirmTransfer(Question{
 			Kind: QuestionAccept, Name: senderID, Required: required,
 			Files: slices.Clone(c.FilesToTransfer), EmptyFolders: len(c.EmptyFoldersToTransfer),
-		})
-		choice = strings.ToLower(choice)
-		if errors.Is(errInput, context.Canceled) || errors.Is(errInput, context.DeadlineExceeded) {
-			return true, errInput
-		}
-		if errInput != nil || (choice != "" && choice != "y" && choice != "yes") {
-			err = message.Send(c.connection(0), c.Key, message.Message{
-				Type:    message.TypeError,
-				Message: "refusing files",
-			})
-			if err != nil {
-				return false, err
-			}
-			return true, fmt.Errorf("refused files")
+		}); err != nil {
+			return true, err
 		}
 	}
 	output, _ := termui.Output(os.Stderr)
 	fmt.Fprintf(output, "\nReceiving (%s)\n", c.transferDirection())
 
-	for i := 0; i < len(c.EmptyFoldersToTransfer); i += 1 {
-		root, rootErr := c.receiveFilesystem()
-		if rootErr != nil {
-			return false, rootErr
-		}
-		_, errExists := root.Stat(c.EmptyFoldersToTransfer[i].FolderRemote)
-		if os.IsNotExist(errExists) {
-			err = c.createEmptyFolder(i)
-			if err != nil {
-				return
-			}
-		} else {
-			dir, openErr := root.Open(c.EmptyFoldersToTransfer[i].FolderRemote)
-			isEmpty := openErr == nil && isEmptyDir(dir)
-			if !isEmpty {
-				log.Debug("asking to overwrite")
-				output, colorEnabled := termui.Output(os.Stderr)
-				fmt.Fprintf(output, "\n%s already has some content in it. \nDo you want to %s it with an empty folder? %s ",
-					termui.Filename(c.EmptyFoldersToTransfer[i].FolderRemote, colorEnabled),
-					termui.Warning("overwrite", colorEnabled),
-					termui.PromptChoices("(y/N)", colorEnabled),
-				)
-				choice, inputErr := c.answer(c.clientContext(), Question{Kind: QuestionOverwrite, Name: c.EmptyFoldersToTransfer[i].FolderRemote, Required: true})
-				if errors.Is(inputErr, context.Canceled) || errors.Is(inputErr, context.DeadlineExceeded) {
-					return false, inputErr
-				}
-				choice = strings.ToLower(choice)
-				if choice == "y" || choice == "yes" {
-					err = c.createEmptyFolder(i)
-					if err != nil {
-						return
-					}
-				}
-			}
+	for _, folder := range c.EmptyFoldersToTransfer {
+		if err := c.receiveEmptyFolder(folder.FolderRemote); err != nil {
+			return false, err
 		}
 	}
 
@@ -2977,12 +2918,13 @@ func (c *Client) openRelayDataChannels(attempt *transferAttemptState, indices []
 			defer wg.Done()
 			server := net.JoinHostPort(relayHost, c.Options.RelayPorts[j])
 			log.Debugf("connecting to %s", server)
-			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityContext(
+			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityHandshakeTimeout(
 				c.stop.ctx,
 				server,
 				c.Options.RelayPassword,
 				fmt.Sprintf("%s-%d", c.Options.RoomName, j),
 				relayCapability,
+				c.handshakeTimeout(),
 			)
 			if connErr != nil {
 				errc <- connErr
@@ -3205,20 +3147,8 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 				receiverID,
 				termui.PromptChoices("(Y/n)", colorEnabled),
 			)
-			choice, errInput := c.answer(c.clientContext(), Question{Kind: QuestionSend, Name: receiverID, Required: true})
-			choice = strings.ToLower(choice)
-			if errors.Is(errInput, context.Canceled) || errors.Is(errInput, context.DeadlineExceeded) {
-				done = true
-				err = errInput
-				return
-			}
-			if errInput != nil || (choice != "" && choice != "y" && choice != "yes") {
-				err = message.Send(c.connection(0), c.Key, message.Message{
-					Type:    message.TypeError,
-					Message: "refusing files",
-				})
-				done = true
-				return
+			if err := c.confirmTransfer(Question{Kind: QuestionSend, Name: receiverID, Required: true}); err != nil {
+				return true, err
 			}
 		}
 	case message.TypeCloseSender:
@@ -3563,8 +3493,7 @@ func (c *Client) askReceiveOverwrite(ctx context.Context, root *receivefs.Root, 
 	if errors.Is(inputErr, context.Canceled) || errors.Is(inputErr, context.DeadlineExceeded) {
 		return false, inputErr
 	}
-	choice = strings.ToLower(choice)
-	if choice != "y" && choice != "yes" {
+	if inputErr != nil || !utils.IsAffirmative(choice) {
 		fmt.Fprintf(output, "Skipping %s\n", quotedFilename(destination, colorEnabled))
 		return false, nil
 	}

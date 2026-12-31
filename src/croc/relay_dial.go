@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,10 @@ const (
 	localDataPortProbeTimeout     = 1500 * time.Millisecond
 	maxConcurrentRelayCandidates  = 8
 )
+
+func (c *Client) handshakeTimeout() time.Duration {
+	return cmp.Or(c.relayHandshakeTimeout, 12*time.Second)
+}
 
 func relayCandidateTimeout(index int) time.Duration {
 	if index == 0 {
@@ -226,20 +231,10 @@ func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...st
 		return relayControlResult{}, err
 	}
 	connection := route.connection
-	stopClose := context.AfterFunc(ctx, connection.Close)
-	banner, externalIP, capability, err := tcp.HandshakeTCPServerCapability(connection, c.Options.RelayPassword, c.Options.RoomName)
-	closeStopped := stopClose()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		connection.Close()
-		return relayControlResult{}, ctxErr
-	}
+	banner, externalIP, capability, err := tcp.HandshakeTCPServerCapabilityContext(ctx, connection, c.Options.RelayPassword, c.Options.RoomName, c.handshakeTimeout())
 	if err != nil {
 		connection.Close()
 		return relayControlResult{}, err
-	}
-	if !closeStopped {
-		connection.Close()
-		return relayControlResult{}, context.Canceled
 	}
 	route.banner, route.externalIP, route.capability = banner, externalIP, capability
 	return route, nil

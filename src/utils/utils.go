@@ -104,6 +104,38 @@ func NumberedFilename(name string, n int) string {
 	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
 }
 
+// ReservedNames tracks planned receive paths, including implicit parent
+// directories. Paths use the same portable collision keys as the manifest.
+type ReservedNames map[string]bool
+
+// Reserve marks a path and all its parent directories as taken.
+func (names ReservedNames) Reserve(name string) {
+	for name = path.Clean(name); name != "." && name != "/"; name = path.Dir(name) {
+		key := receivefs.CollisionKey(name)
+		if names[key] {
+			break // Its parents were reserved with it.
+		}
+		names[key] = true
+	}
+}
+
+// Next reserves a numbered sibling absent from the plan and the receive root.
+// The caller still needs to handle a concurrent file creation at publication.
+func (names ReservedNames) Next(root *receivefs.Root, name string) (string, error) {
+	for n := 1; ; n++ {
+		candidate := NumberedFilename(name, n)
+		if names[receivefs.CollisionKey(candidate)] {
+			continue
+		}
+		if _, err := root.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			names.Reserve(candidate)
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+}
+
 // UnusedFilename returns a filename in folder that does not exist yet,
 // appending " (1)", " (2)", etc. before the extension of name until an
 // unused one is found.
@@ -117,6 +149,16 @@ func UnusedFilename(folder, name string) string {
 			return candidate
 		}
 	}
+}
+
+// IsAffirmative recognizes an explicit yes. Callers decide whether an empty
+// line is acceptable and must check input errors before granting consent.
+func IsAffirmative(answer string) bool {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true
+	}
+	return false
 }
 
 // stdinReader is shared by all prompts so that piped or typed-ahead
@@ -871,6 +913,11 @@ func ZipDirectoryFiltered(ctx context.Context, destination, source string, filte
 			return nil
 		}
 
+		if IsSpecialFile(info.Mode()) {
+			WarnSkippedSpecialFile(ctx, path)
+			return nil
+		}
+
 		if info.Mode().IsRegular() {
 			f1, err := os.Open(path)
 			if err != nil {
@@ -1167,8 +1214,7 @@ func unzipDirectoryFromReaderWithLimit(
 			} else {
 				var choice string
 				choice, inputErr = GetInputContext(ctx, fmt.Sprintf("\nOverwrite '%s'? (y/N) ", filePath))
-				choice = strings.ToLower(choice)
-				overwrite = choice == "y" || choice == "yes"
+				overwrite = IsAffirmative(choice)
 			}
 			if inputErr != nil {
 				return inputErr

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -375,6 +376,67 @@ func TestBundleManifestRoundTripCarriesLimits(t *testing.T) {
 	got := fileInfoManifestHeaderFromSenderInfo(info).senderInfo(nil, nil)
 	if got.BundleLimits == nil || *got.BundleLimits != limits {
 		t.Fatal("lost chunked manifest limits")
+	}
+}
+
+// The receiver is not told about --zip and --stdout of the sender. The files
+// next to a zipped folder are bundled as usual.
+func TestBundleWithSenderOnlyOptions(t *testing.T) {
+	relay := startTestRelay(t, 4)
+	source, outDir := t.TempDir(), t.TempDir()
+	t.Chdir(t.TempDir()) // GetFilesInfo writes the archive here
+	names := []string{"a.txt", "folder/inner.txt", "b.txt", "c.txt", "d.txt", "e.txt"}
+	var paths []string
+	for _, name := range names {
+		file := filepath.Join(source, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		top, _, _ := strings.Cut(name, "/")
+		paths = append(paths, filepath.Join(source, top))
+	}
+	files, folders, count, err := GetFilesInfo(paths, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := Options{
+		SharedSecret: fmt.Sprintf("bundle-zip-%d", time.Now().UnixNano()), RelayAddress: relay.address, RelayPassword: "pass123",
+		DisableLocal: true, DisableClipboard: true, NoPrompt: true, Curve: "siec",
+	}
+	sendOptions, receiveOptions := options, options
+	sendOptions.IsSender, sendOptions.ZipFolder, sendOptions.Stdout = true, true, true
+	sendOptions.Transport, sendOptions.RelayPorts = TransportRelay, slices.Clone(relay.allPorts)
+	receiveOptions.OutDir = outDir
+	sender, err := newTestClient(sendOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := newTestClient(receiveOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancelClients(sender, receiver) })
+	results := make(chan error, 2)
+	go func() { results <- sender.Send(files, folders, count) }()
+	go func() { results <- receiver.Receive() }()
+	waitForTransferResults(t, results, 2, 20*time.Second, sender, receiver)
+	for _, file := range files {
+		if file.TempFile {
+			if _, err := os.Stat(file.Name); !os.IsNotExist(err) {
+				t.Errorf("temporary archive %q left behind: %v", file.Name, err)
+			}
+		}
+	}
+	for _, name := range names {
+		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != name {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+	if got := receiver.bundleState().lifecycle.LastID; got != 1 {
+		t.Errorf("received %d bundles, want 1", got)
 	}
 }
 

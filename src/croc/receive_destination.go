@@ -140,6 +140,7 @@ func (c *Client) beginReceiveManifest() error {
 	// Always run preflight again, even for previously completed files.
 	c.FilesHasFinished = make(map[int]struct{})
 	c.FilesToTransferCurrentNum = 0
+	c.reservedNames = nil
 	return c.restoreDestinations(c.FilesToTransfer)
 }
 
@@ -167,6 +168,7 @@ func (c *Client) restoreDestinations(files []FileInfo) error {
 		}
 	}
 	if renamed {
+		c.reservedNames = nil // A late progressive hash can restore a different path.
 		_, _, err := validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer)
 		return err
 	}
