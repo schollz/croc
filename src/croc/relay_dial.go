@@ -31,6 +31,8 @@ const (
 	maxConcurrentRelayCandidates  = 8
 )
 
+var relayControlHandshakeTimeout = 12 * time.Second
+
 func relayCandidateTimeout(index int) time.Duration {
 	if index == 0 {
 		// Give the code-selected relay time for relay authentication and
@@ -219,6 +221,27 @@ func (c *Client) connectRelayControl(addresses ...string) (relayControlResult, e
 	return c.connectRelayControlContext(ctx, addresses...)
 }
 
+func handshakeRelayControlContext(ctx context.Context, connection *comm.Comm, password, room string) (banner, externalIP, capability string, err error) {
+	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, relayControlHandshakeTimeout)
+	defer cancelHandshake()
+	stopClose := context.AfterFunc(handshakeCtx, connection.Close)
+	banner, externalIP, capability, err = tcp.HandshakeTCPServerCapability(connection, password, room)
+	closeStopped := stopClose()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", "", "", ctxErr
+	}
+	if handshakeErr := handshakeCtx.Err(); handshakeErr != nil {
+		return "", "", "", fmt.Errorf("relay control handshake timed out: %w", handshakeErr)
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	if !closeStopped {
+		return "", "", "", context.Canceled
+	}
+	return banner, externalIP, capability, nil
+}
+
 func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...string) (relayControlResult, error) {
 	race := relayRace{stagger: relayHappyEyeballsDelay, dial: relayDialer(5 * time.Second)}
 	route, err := race.run(ctx, addresses)
@@ -226,20 +249,10 @@ func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...st
 		return relayControlResult{}, err
 	}
 	connection := route.connection
-	stopClose := context.AfterFunc(ctx, connection.Close)
-	banner, externalIP, capability, err := tcp.HandshakeTCPServerCapability(connection, c.Options.RelayPassword, c.Options.RoomName)
-	closeStopped := stopClose()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		connection.Close()
-		return relayControlResult{}, ctxErr
-	}
+	banner, externalIP, capability, err := handshakeRelayControlContext(ctx, connection, c.Options.RelayPassword, c.Options.RoomName)
 	if err != nil {
 		connection.Close()
 		return relayControlResult{}, err
-	}
-	if !closeStopped {
-		connection.Close()
-		return relayControlResult{}, context.Canceled
 	}
 	route.banner, route.externalIP, route.capability = banner, externalIP, capability
 	return route, nil
