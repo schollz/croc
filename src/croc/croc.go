@@ -3409,6 +3409,11 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 	if err != nil {
 		return err
 	}
+	if emptyFile != nil && !fileInfo.ModTime.IsZero() {
+		if err := root.Chtimes(pathToFile, fileInfo.ModTime, fileInfo.ModTime); err != nil {
+			log.Warnf("chtimes: %v", err)
+		}
+	}
 	// setup the progressbar
 	description := fmt.Sprintf("%-*s", c.longestFilename, c.FilesToTransfer[i].Name)
 	if len(c.FilesToTransfer) == 1 {
