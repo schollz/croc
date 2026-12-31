@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,7 +32,9 @@ const (
 	maxConcurrentRelayCandidates  = 8
 )
 
-var relayControlHandshakeTimeout = 12 * time.Second
+func (c *Client) handshakeTimeout() time.Duration {
+	return cmp.Or(c.relayHandshakeTimeout, 12*time.Second)
+}
 
 func relayCandidateTimeout(index int) time.Duration {
 	if index == 0 {
@@ -221,27 +224,6 @@ func (c *Client) connectRelayControl(addresses ...string) (relayControlResult, e
 	return c.connectRelayControlContext(ctx, addresses...)
 }
 
-func handshakeRelayControlContext(ctx context.Context, connection *comm.Comm, password, room string) (banner, externalIP, capability string, err error) {
-	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, relayControlHandshakeTimeout)
-	defer cancelHandshake()
-	stopClose := context.AfterFunc(handshakeCtx, connection.Close)
-	banner, externalIP, capability, err = tcp.HandshakeTCPServerCapability(connection, password, room)
-	closeStopped := stopClose()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", "", "", ctxErr
-	}
-	if handshakeErr := handshakeCtx.Err(); handshakeErr != nil {
-		return "", "", "", fmt.Errorf("relay control handshake timed out: %w", handshakeErr)
-	}
-	if err != nil {
-		return "", "", "", err
-	}
-	if !closeStopped {
-		return "", "", "", context.Canceled
-	}
-	return banner, externalIP, capability, nil
-}
-
 func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...string) (relayControlResult, error) {
 	race := relayRace{stagger: relayHappyEyeballsDelay, dial: relayDialer(5 * time.Second)}
 	route, err := race.run(ctx, addresses)
@@ -249,7 +231,7 @@ func (c *Client) connectRelayControlContext(ctx context.Context, addresses ...st
 		return relayControlResult{}, err
 	}
 	connection := route.connection
-	banner, externalIP, capability, err := handshakeRelayControlContext(ctx, connection, c.Options.RelayPassword, c.Options.RoomName)
+	banner, externalIP, capability, err := tcp.HandshakeTCPServerCapabilityContext(ctx, connection, c.Options.RelayPassword, c.Options.RoomName, c.handshakeTimeout())
 	if err != nil {
 		connection.Close()
 		return relayControlResult{}, err

@@ -3,7 +3,6 @@ package croc
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/schollz/croc/v11/src/utils"
 )
@@ -60,7 +59,7 @@ func (c *Client) confirmTransfer(q Question) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	if err == nil && (choice == "" || strings.EqualFold(choice, "y") || strings.EqualFold(choice, "yes")) {
+	if err == nil && (choice == "" || utils.IsAffirmative(choice)) {
 		return nil
 	}
 	if q.Kind == QuestionSend {

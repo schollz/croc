@@ -122,22 +122,18 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 
 func (c *Client) unusedReceiveName(root *receivefs.Root, index int) (string, error) {
 	file := c.FilesToTransfer[index]
-	reserved := make(map[string]bool, len(c.FilesToTransfer))
-	for i, other := range c.FilesToTransfer {
-		if i != index {
-			reserved[receivefs.CollisionKey(path.Join(other.FolderRemote, other.Name))] = true
+	if c.reservedNames == nil {
+		c.reservedNames = make(utils.ReservedNames, len(c.FilesToTransfer))
+		for _, other := range c.FilesToTransfer {
+			c.reservedNames.Reserve(path.Join(other.FolderRemote, other.Name))
+		}
+		for _, folder := range c.EmptyFoldersToTransfer {
+			c.reservedNames.Reserve(folder.FolderRemote)
 		}
 	}
-	for n := 1; ; n++ {
-		name := utils.NumberedFilename(file.Name, n)
-		destination := path.Join(file.FolderRemote, name)
-		if reserved[receivefs.CollisionKey(destination)] {
-			continue
-		}
-		if _, err := root.Lstat(destination); os.IsNotExist(err) {
-			return name, nil
-		} else if err != nil {
-			return "", err
-		}
+	name, err := c.reservedNames.Next(root, path.Join(file.FolderRemote, file.Name))
+	if err != nil {
+		return "", err
 	}
+	return path.Base(name), nil
 }

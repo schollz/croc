@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schollz/croc/v11/internal/testrelay"
 	"github.com/schollz/croc/v11/src/comm"
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
@@ -1054,90 +1055,34 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 }
 
 func TestConnectToTCPServerWithCapabilityHandshakeTimeout(t *testing.T) {
-	startStallListener := func(t *testing.T) (string, <-chan net.Conn) {
-		t.Helper()
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		t.Cleanup(func() { listener.Close() })
-		accepted := make(chan net.Conn, 1)
-		go func() {
-			conn, acceptErr := listener.Accept()
-			if acceptErr == nil {
-				accepted <- conn
-			}
-		}()
-		return listener.Addr().String(), accepted
-	}
-
 	for _, tc := range []struct {
-		name       string
-		capability string
+		name, capability string
+		callerDeadline   bool
 	}{
-		{name: "legacy", capability: ""},
-		{name: "fast_admission", capability: "cap-token"},
+		{"legacy", "", false},
+		{"fast_admission", "cap-token", false},
+		{"shorter_caller_deadline", "cap-token", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, accepted := startStallListener(t)
-			start := time.Now()
-			result := make(chan error, 1)
-			go func() {
-				_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
-					t.Context(),
-					addr,
-					"pass",
-					"room",
-					tc.capability,
-					80*time.Millisecond,
-					5*time.Second,
-				)
-				result <- err
-			}()
-			select {
-			case conn := <-accepted:
-				defer conn.Close()
-			case <-time.After(time.Second):
-				t.Fatal("handshake was not started")
+			ctx := t.Context()
+			timeout := 80 * time.Millisecond
+			if tc.callerDeadline {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
+				defer cancel()
+				timeout = 5 * time.Second
 			}
-			select {
-			case err := <-result:
-				require.ErrorIs(t, err, context.DeadlineExceeded)
-				require.Contains(t, err.Error(), "relay handshake timed out")
-				require.Less(t, time.Since(start), 500*time.Millisecond)
-			case <-time.After(time.Second):
-				t.Fatal("pending handshake did not time out")
+			err := testrelay.Stall(t, "127.0.0.1", nil, func(address string) error {
+				_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
+					ctx, address, "pass", "room", tc.capability, timeout, 5*time.Second)
+				return err
+			})
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			if tc.callerDeadline {
+				require.NotContains(t, err.Error(), "relay handshake timed out")
+			} else {
+				require.ErrorContains(t, err, "relay handshake timed out")
 			}
 		})
 	}
-
-	t.Run("shorter_caller_deadline", func(t *testing.T) {
-		addr, accepted := startStallListener(t)
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
-		result := make(chan error, 1)
-		go func() {
-			_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
-				ctx,
-				addr,
-				"pass",
-				"room",
-				"cap-token",
-				5*time.Second,
-				5*time.Second,
-			)
-			result <- err
-		}()
-		select {
-		case conn := <-accepted:
-			defer conn.Close()
-		case <-time.After(time.Second):
-			t.Fatal("handshake was not started")
-		}
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.NotContains(t, err.Error(), "relay handshake timed out")
-		case <-time.After(time.Second):
-			t.Fatal("shorter caller deadline was not respected")
-		}
-	})
 }

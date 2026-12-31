@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -389,7 +390,7 @@ func receiveStored(c *cli.Context, value string) error {
 			}
 		},
 		Confirm: func(existing []string) error {
-			return confirmStoredReceive(c, output, existing, colorEnabled)
+			return confirmStoredReceive(c, output, existing, colorEnabled, utils.GetInputContext)
 		},
 	}
 	err = client.ReceiveWithOptions(
@@ -406,30 +407,26 @@ func receiveStored(c *cli.Context, value string) error {
 	return err
 }
 
-var storedReceiveInput = utils.GetInputContext
-
-func confirmStoredReceive(c *cli.Context, output string, existing []string, colorEnabled bool) error {
+func confirmStoredReceive(c *cli.Context, output string, existing []string, colorEnabled bool, read func(context.Context, string) (string, error)) error {
 	for _, name := range existing {
 		destination := filepath.Join(output, name)
 		if c.Bool("yes") {
 			return fmt.Errorf("destination already exists (use --overwrite): %s", destination)
 		}
-		choice, inputErr := storedReceiveInput(c.Context, fmt.Sprintf(
+		choice, inputErr := read(c.Context, fmt.Sprintf(
 			"Replace %s? (y/N) ",
 			termui.Filename(destination, colorEnabled),
 		))
-		choice = strings.ToLower(strings.TrimSpace(choice))
-		if inputErr != nil || (choice != "y" && choice != "yes") {
+		if inputErr != nil || !utils.IsAffirmative(choice) {
 			return errors.New("stored transfer refused")
 		}
 	}
 	if !c.Bool("yes") {
-		choice, inputErr := storedReceiveInput(c.Context, "Receive these files? (Y/n) ")
+		choice, inputErr := read(c.Context, "Receive these files? (Y/n) ")
 		if inputErr != nil {
 			return inputErr
 		}
-		normalized := strings.ToLower(strings.TrimSpace(choice))
-		if normalized != "" && normalized != "y" && normalized != "yes" {
+		if strings.TrimSpace(choice) != "" && !utils.IsAffirmative(choice) {
 			return errors.New("stored transfer refused")
 		}
 	}

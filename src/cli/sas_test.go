@@ -7,16 +7,17 @@ import (
 	"testing"
 
 	"github.com/schollz/croc/v11/src/croc"
+	"github.com/schollz/croc/v11/src/utils"
 )
 
 func TestSASRequiresExplicitYes(t *testing.T) {
 	for _, answer := range []string{"y", "Y", "yes", "YES", " yes "} {
-		if !approvesSAS(answer) {
+		if !utils.IsAffirmative(answer) {
 			t.Errorf("refused %q", answer)
 		}
 	}
 	for _, answer := range []string{"", " ", "n", "no", "true", "yes please"} {
-		if approvesSAS(answer) {
+		if utils.IsAffirmative(answer) {
 			t.Errorf("approved %q", answer)
 		}
 	}

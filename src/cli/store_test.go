@@ -242,21 +242,19 @@ func TestStoreCommandUploads(t *testing.T) {
 }
 
 func TestStoredReceiveReplaceAnswers(t *testing.T) {
-	originalInput := storedReceiveInput
-	t.Cleanup(func() { storedReceiveInput = originalInput })
 	c := cli.NewContext(newApp(), flag.NewFlagSet("croc", flag.ContinueOnError), nil)
 	for answer, accepted := range map[string]bool{
-		"y": true, "Y": true, "yes": true, "Yes": true, "YES": true,
+		"y": true, "Y": true, "yes": true, "Yes": true, "YES": true, " yEs ": true,
 		"": false, "n": false, "no": false, "yess": false,
 	} {
 		t.Run(answer, func(t *testing.T) {
-			storedReceiveInput = func(_ context.Context, prompt string) (string, error) {
+			read := func(_ context.Context, prompt string) (string, error) {
 				if strings.HasPrefix(prompt, "Replace ") {
 					return answer, nil
 				}
 				return "", nil
 			}
-			err := confirmStoredReceive(c, t.TempDir(), []string{"notes.txt"}, false)
+			err := confirmStoredReceive(c, t.TempDir(), []string{"notes.txt"}, false, read)
 			if accepted {
 				require.NoError(t, err)
 			} else {
