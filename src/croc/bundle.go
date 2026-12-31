@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -669,51 +668,34 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 	}
 	s.stageRoot, s.stageDir = root, stageDir
 	defer func() { result = errors.Join(result, c.removeBundleStage()) }()
-	staged := make([]string, len(s.request.Indices))
-	for i, index := range s.request.Indices {
-		if err = c.bundleContextErr(); err != nil {
-			return err
-		}
-		info := c.FilesToTransfer[index]
-		stage, name, err := root.CreateTemp(stageDir, "member-", 0o600)
-		if err != nil {
-			return err
-		}
-		staged[i] = name
-		hash := xxhash.New()
-		n, copyErr := io.Copy(io.MultiWriter(stage, hash), &bundleContextReader{c, io.NewSectionReader(spool, s.offsets[i], info.Size)})
-		closeErr := stage.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if n != info.Size || !bytes.Equal(hash.Sum(nil), info.Hash) {
-			return fmt.Errorf("bundle member hash mismatch: %s", info.Name)
-		}
-	}
 	// The owner cannot change accepted names during this commit. Validate their
-	// portable collisions once, then recheck each actual filesystem destination.
+	// portable collisions once; publication checks each filesystem destination.
 	if _, _, err = validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer); err != nil {
 		return err
 	}
-	if err = c.prepareBundleStages(root, staged); err != nil {
+	staged, err := c.stageBundleMembers(root, stageDir, spool)
+	if err != nil {
 		return err
 	}
+	folders := make(map[string]struct{})
 	for i, index := range s.request.Indices {
 		if err = c.bundleContextErr(); err != nil {
 			return err
 		}
 		info := c.FilesToTransfer[index]
 		destination := path.Join(info.FolderRemote, info.Name)
-		if err = root.MkdirAll(path.Dir(destination), 0o777); err != nil {
-			return err
+		folder := path.Dir(destination)
+		if _, created := folders[folder]; !created {
+			if err = root.MkdirAll(folder, 0o777); err != nil {
+				return err
+			}
+			folders[folder] = struct{}{}
 		}
-		if err = recheckBundleDestination(root, info); err != nil {
-			return err
-		}
+		// PublishNew rejects symlinked components and never replaces an entry.
 		if err = root.PublishNew(staged[i], destination); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("bundle destination appeared after preflight: %s: %w", destination, err)
+			}
 			return fmt.Errorf("publish bundle member %q: %w", destination, err)
 		}
 		c.FilesHasFinished[index] = struct{}{}
@@ -726,12 +708,14 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 	return nil
 }
 
-// Sync independent staged files together so a bundle does not wait for a
-// separate disk flush for every member. All workers finish before publication
-// or cleanup, and the bound also limits the number of open file handles.
-func (c *Client) prepareBundleStages(root *receivefs.Root, staged []string) error {
+// Stage, verify and sync independent members together so a bundle does not wait
+// for separate file creation and disk flushes for every member. All workers
+// finish before publication or cleanup, and the bound also limits the number
+// of open file handles.
+func (c *Client) stageBundleMembers(root *receivefs.Root, stageDir string, spool *os.File) ([]string, error) {
 	const workers = 32
-	indices := c.bundleState().request.Indices
+	s := c.bundleState()
+	staged := make([]string, len(s.request.Indices))
 	errorsByMember := make([]error, len(staged))
 	var next atomic.Int64
 	var failed atomic.Bool
@@ -745,7 +729,9 @@ func (c *Client) prepareBundleStages(root *receivefs.Root, staged []string) erro
 				}
 				err := c.bundleContextErr()
 				if err == nil {
-					err = prepareBundleStage(root, staged[i], c.FilesToTransfer[indices[i]])
+					info := c.FilesToTransfer[s.request.Indices[i]]
+					member := &bundleContextReader{c, io.NewSectionReader(spool, s.offsets[i], info.Size)}
+					staged[i], err = stageBundleMember(root, stageDir, member, info)
 				}
 				if err != nil {
 					errorsByMember[i] = err
@@ -758,48 +744,32 @@ func (c *Client) prepareBundleStages(root *receivefs.Root, staged []string) erro
 	group.Wait()
 	for _, err := range errorsByMember {
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return staged, nil
 }
 
-func prepareBundleStage(root *receivefs.Root, name string, info FileInfo) error {
-	var stage *os.File
-	var err error
-	if runtime.GOOS == "windows" {
-		// FlushFileBuffers requires GENERIC_WRITE on the staged handle.
-		stage, err = root.OpenFile(name, os.O_RDWR, 0)
-	} else {
-		stage, err = root.Open(name)
-	}
+func stageBundleMember(root *receivefs.Root, stageDir string, member io.Reader, info FileInfo) (string, error) {
+	stage, name, err := root.CreateTemp(stageDir, "member-", 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
-	chmodErr := stage.Chmod(info.Mode.Perm())
-	syncErr := stage.Sync()
-	closeErr := stage.Close()
-	if err = errors.Join(chmodErr, syncErr, closeErr); err != nil {
-		return err
+	hash := xxhash.New()
+	n, err := io.Copy(io.MultiWriter(stage, hash), member)
+	if err == nil && (n != info.Size || !bytes.Equal(hash.Sum(nil), info.Hash)) {
+		err = fmt.Errorf("bundle member hash mismatch: %s", info.Name)
+	}
+	if err == nil {
+		err = errors.Join(stage.Chmod(info.Mode.Perm()), stage.Sync())
+	}
+	if err = errors.Join(err, stage.Close()); err != nil {
+		return "", err
 	}
 	if !info.ModTime.IsZero() {
-		return root.Chtimes(name, info.ModTime, info.ModTime)
+		err = root.Chtimes(name, info.ModTime, info.ModTime)
 	}
-	return nil
-}
-
-func recheckBundleDestination(root *receivefs.Root, file FileInfo) error {
-	destination := path.Join(file.FolderRemote, file.Name)
-	if err := root.RejectSymlinkPath(destination); err != nil {
-		return err
-	}
-	if _, err := root.Lstat(destination); !os.IsNotExist(err) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("bundle destination appeared after preflight: %s", destination)
-	}
-	return nil
+	return name, err
 }
 
 func (c *Client) newBundleProgress(indices []int, offsets []int64) func(int64, int) {

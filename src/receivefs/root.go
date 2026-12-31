@@ -321,9 +321,7 @@ func (r *Root) CreateTemp(dir, prefix string, perm fs.FileMode) (*os.File, strin
 	if err != nil {
 		return nil, "", err
 	}
-	if err = r.MkdirAll(cleanDir, 0o700); err != nil {
-		return nil, "", err
-	}
+	created := false
 	for range 100 {
 		var random [12]byte
 		if _, err = rand.Read(random[:]); err != nil {
@@ -335,6 +333,14 @@ func (r *Root) CreateTemp(dir, prefix string, perm fs.FileMode) (*os.File, strin
 		}
 		file, openErr := r.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if errors.Is(openErr, fs.ErrExist) {
+			continue
+		}
+		// Most callers reuse one directory, so create it only when missing.
+		if errors.Is(openErr, fs.ErrNotExist) && !created {
+			if err = r.MkdirAll(cleanDir, 0o700); err != nil {
+				return nil, "", err
+			}
+			created = true
 			continue
 		}
 		if openErr != nil {

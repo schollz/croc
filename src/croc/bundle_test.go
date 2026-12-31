@@ -248,6 +248,8 @@ func TestBundleCommitConflictRetainsCompletedPrefix(t *testing.T) {
 	}
 	if err := c.verifyAndCommitBundle(c.bundleState().spool); err == nil {
 		t.Fatal("late destination collision accepted")
+	} else if !strings.Contains(err.Error(), "appeared after preflight") {
+		t.Fatal("unexpected collision error", err)
 	}
 	for i := range 2 {
 		if _, err := os.Stat(c.FilesToTransfer[i].Name); err != nil {
@@ -266,6 +268,96 @@ func TestBundleCommitConflictRetainsCompletedPrefix(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), ".croc-") {
 			t.Fatal("staging leaked")
 		}
+	}
+}
+
+// More members than staging workers, spread over shared and nested folders.
+func manyMemberBundle(t *testing.T) *Client {
+	t.Helper()
+	c := bundleTestClient(t)
+	directory := c.FilesToTransfer[0].FolderSource
+	c.FilesToTransfer, c.sourceSnapshots = nil, nil
+	var indices []int
+	for i := range 100 {
+		name := fmt.Sprintf("member-%03d.bin", i)
+		if err := os.WriteFile(filepath.Join(directory, name), bytes.Repeat([]byte{byte(i)}, 1+i*37), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		modified := time.Unix(1_700_000_000+int64(i), 0)
+		if err := os.Chtimes(filepath.Join(directory, name), modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		stat, err := os.Stat(filepath.Join(directory, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.FilesToTransfer = append(c.FilesToTransfer, FileInfo{Name: name, FolderRemote: []string{".", "one", "one/two"}[i%3], FolderSource: directory, Size: stat.Size(), Mode: stat.Mode(), ModTime: stat.ModTime()})
+		c.sourceSnapshots = append(c.sourceSnapshots, nil)
+		if err = c.prepareFile(i, defaultHashAlgorithm, new(filePreparationScratch)); err != nil {
+			t.Fatal(err)
+		}
+		indices = append(indices, i)
+	}
+	state := c.bundleState()
+	state.request.Indices = indices
+	var err error
+	if state.offsets, state.size, err = bundle.ValidateRequest(state.request, c.bundleMembers(), bundle.NativeLimits()); err != nil {
+		t.Fatal(err)
+	}
+	prepareTestBundle(t, c)
+	t.Chdir(t.TempDir())
+	c.Options.IsSender = false
+	return c
+}
+
+func TestBundleConcurrentStagingPublishesEveryMember(t *testing.T) {
+	c := manyMemberBundle(t)
+	if err := c.verifyAndCommitBundle(c.bundleState().spool); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range c.FilesToTransfer {
+		name := filepath.Join(file.FolderRemote, file.Name)
+		got, err := os.ReadFile(name)
+		want, wantErr := os.ReadFile(sourceFilePath(file))
+		if err != nil || wantErr != nil || !bytes.Equal(got, want) {
+			t.Fatalf("member %s differs: %v, %v", name, err, wantErr)
+		}
+		stat, err := os.Stat(name)
+		if err != nil || !stat.ModTime().Equal(file.ModTime) || stat.Mode().Perm() != file.Mode.Perm() {
+			t.Fatalf("member %s metadata differs: %v, %v", name, stat, err)
+		}
+	}
+	if entries, _ := filepath.Glob(".croc-*"); len(entries) != 0 {
+		t.Fatal("staging leaked", entries)
+	}
+}
+
+func TestBundleConcurrentStagingPublishesNothingAfterMismatch(t *testing.T) {
+	c := manyMemberBundle(t)
+	c.FilesToTransfer[99].Hash = make([]byte, 8)
+	if err := c.verifyAndCommitBundle(c.bundleState().spool); err == nil {
+		t.Fatal("corrupt member accepted")
+	}
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Fatalf("corruption published or leaked staging: %v", entries)
+	}
+}
+
+func TestBundleRefusesSymlinkedDestinations(t *testing.T) {
+	for _, link := range []string{"one", "member-000.bin"} {
+		t.Run(link, func(t *testing.T) {
+			c := manyMemberBundle(t)
+			outside := t.TempDir()
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if err := c.verifyAndCommitBundle(c.bundleState().spool); err == nil {
+				t.Fatal("symlinked destination accepted")
+			}
+			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+				t.Fatalf("published through symlink: %v", entries)
+			}
+		})
 	}
 }
 
