@@ -379,6 +379,15 @@ func receiveStored(c *cli.Context, value string) error {
 	}
 	options := storeclient.ReceiveOptions{
 		Overwrite: c.Bool("overwrite"),
+		Rename:    c.Bool("rename"),
+		Renamed: func(name, saved string) {
+			if !c.Bool("quiet") {
+				fmt.Fprintf(terminalOutput, "\nReceiving '%s' as '%s'\n",
+					termui.Filename(name, colorEnabled),
+					termui.Filename(saved, colorEnabled),
+				)
+			}
+		},
 		Confirm: func(existing []string) error {
 			return confirmStoredReceive(c, output, existing, colorEnabled)
 		},

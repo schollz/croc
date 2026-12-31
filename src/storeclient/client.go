@@ -23,6 +23,7 @@ import (
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/storecrypto"
+	"github.com/schollz/croc/v11/src/utils"
 )
 
 const maxJSONResponse = 1 << 20
@@ -117,6 +118,8 @@ type downloadSession struct {
 	statePath       string
 	state           downloadState
 	replace         map[string]bool
+	options         ReceiveOptions
+	manifest        storecrypto.Manifest
 	refs            []storecrypto.ChunkRef
 	fileCount       int
 	transferred     int64
@@ -850,6 +853,11 @@ func loadDownloadState(root *receivefs.Root, id string, manifest storecrypto.Man
 // ReceiveOptions controls replacement of pending download destinations.
 type ReceiveOptions struct {
 	Overwrite bool
+	// Rename keeps existing files and saves the downloads under numbered
+	// names. It takes precedence over Overwrite, as in live transfers.
+	Rename bool
+	// Renamed, if set, reports a download saved under another name.
+	Renamed func(name, saved string)
 	// Confirm runs before claiming the transfer. Returning nil approves every
 	// listed replacement. With Overwrite set, no individual approvals are needed.
 	Confirm func(existing []string) error
@@ -859,7 +867,7 @@ func (o ReceiveOptions) approveDestinations(root *receivefs.Root, manifest store
 	replace := make(map[string]bool)
 	var existing []string
 	for _, file := range manifest.Files {
-		if state.Renamed[file.Name] {
+		if state.Renamed[file.Name] || o.Rename {
 			continue
 		}
 		if o.Overwrite {
@@ -1011,6 +1019,8 @@ func (c *Client) startDownload(
 		statePath: statePath,
 		state:     state,
 		replace:   replace,
+		options:   options,
+		manifest:  manifest,
 		refs:      storecrypto.ChunkRefs(manifest),
 		fileCount: len(manifest.Files),
 		total:     manifestSize(manifest),
@@ -1032,6 +1042,23 @@ func (c *Client) receiveFile(
 	file storecrypto.ManifestFile,
 	fileIndex int,
 ) error {
+	if session.options.Rename {
+		// An identical file needs no second copy, as in live transfers.
+		identical, err := matchesExisting(ctx, session.root, file)
+		if err != nil {
+			return err
+		}
+		if identical {
+			// Not recorded, so a resumed download checks the file again.
+			session.transferred += file.Size
+			progress(session.callbacks, Progress{
+				FileIndex: fileIndex, FileCount: session.fileCount, FileName: file.Name,
+				FileBytes: file.Size, FileSize: file.Size,
+				TotalBytes: session.transferred, TotalSize: session.total,
+			})
+			return nil
+		}
+	}
 	partPath := path.Join(
 		".",
 		"."+file.Name+".croc-"+session.share.ID+".part",
@@ -1056,9 +1083,15 @@ func (c *Client) receiveFile(
 	if err = handle.Close(); err != nil {
 		return err
 	}
+	destination := file
+	if session.options.Rename {
+		if destination.Name, err = unusedDestination(session.root, session.manifest, file.Name); err != nil {
+			return err
+		}
+	}
 	if err = installVerifiedFile(
 		ctx,
-		file,
+		destination,
 		partPath,
 		session.root,
 		session.replace[file.Name],
@@ -1066,8 +1099,52 @@ func (c *Client) receiveFile(
 	); err != nil {
 		return err
 	}
+	if destination.Name != file.Name && session.options.Renamed != nil {
+		session.options.Renamed(file.Name, destination.Name)
+	}
 	session.state.Renamed[file.Name] = true
 	return writeStateRoot(session.root, session.statePath, session.state)
+}
+
+func matchesExisting(ctx context.Context, root *receivefs.Root, file storecrypto.ManifestFile) (bool, error) {
+	info, err := root.Lstat(file.Name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() != file.Size {
+		return false, err
+	}
+	handle, err := root.Open(file.Name)
+	if err != nil {
+		return false, err
+	}
+	defer handle.Close()
+	hash, err := hashReader(ctx, handle)
+	if err != nil {
+		return false, err
+	}
+	return storecrypto.EncodeBase64URL(hash) == file.SHA256, nil
+}
+
+// unusedDestination returns name, or else its first numbered variant that
+// neither exists nor belongs to another file of the transfer.
+func unusedDestination(root *receivefs.Root, manifest storecrypto.Manifest, name string) (string, error) {
+	reserved := make(map[string]bool, len(manifest.Files))
+	for _, file := range manifest.Files {
+		reserved[receivefs.CollisionKey(file.Name)] = true
+	}
+	candidate := name
+	for n := 1; ; n++ {
+		_, err := root.Lstat(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			if candidate == name || !reserved[receivefs.CollisionKey(candidate)] {
+				return candidate, nil
+			}
+		} else if err != nil {
+			return "", err
+		}
+		candidate = utils.NumberedFilename(name, n)
+	}
 }
 
 func (c *Client) writeFileChunks(
