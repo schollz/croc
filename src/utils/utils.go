@@ -232,22 +232,66 @@ func WithRenameExisting(ctx context.Context) context.Context {
 	return context.WithValue(ctx, renameExistingKey{}, true)
 }
 
-// unusedMemberName numbers name until it is free on disk and in reserved, the
-// collision keys of every path the archive writes, and then reserves it.
-func unusedMemberName(root *receivefs.Root, name string, reserved map[string]bool) (string, error) {
-	for n := 1; ; n++ {
-		candidate := NumberedFilename(name, n)
-		key := receivefs.CollisionKey(candidate)
-		if reserved[key] {
-			continue
-		}
-		if _, err := root.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
-			reserved[key] = true
-			return candidate, nil
-		} else if err != nil {
-			return "", err
-		}
+// publishZipMember commits a staged member without replacing anything, even a
+// file created after extraction began. A taken path gets a numbered name.
+func publishZipMember(root *receivefs.Root, staged string, entry zipReceiveEntry, reserved ReservedNames) error {
+	destination := entry.Path
+	_, err := root.Lstat(destination)
+	taken := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	for {
+		if taken {
+			if destination, err = reserved.Next(root, entry.Path); err != nil {
+				return err
+			}
+		}
+		if entry.Kind == receivefs.KindSymlink {
+			err = root.Symlink(entry.target, destination) // never replaces a file
+		} else {
+			err = publishStagedFile(root, staged, destination)
+		}
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		taken = true
+	}
+	if destination != entry.Path {
+		fmt.Fprintf(os.Stderr, "\nReceiving '%s' as '%s'\n", entry.Path, path.Base(destination))
+	}
+	return nil
+}
+
+// publishStagedFile is PublishNew for a file staged in another folder. Without
+// hard links, PublishNew needs the staged file beside its destination.
+func publishStagedFile(root *receivefs.Root, staged, destination string) error {
+	err := root.PublishNew(staged, destination)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	folder := path.Dir(destination)
+	if supported, probeErr := root.CanPublishNew(folder); supported || probeErr != nil {
+		return errors.Join(err, probeErr)
+	}
+	file, beside, err := root.CreateTemp(folder, ".croc-extract-", 0o600)
+	if err != nil {
+		return err
+	}
+	if err = file.Close(); err == nil {
+		err = root.Rename(staged, beside)
+	}
+	if err != nil {
+		return errors.Join(err, root.Remove(beside))
+	}
+	if err = root.PublishNew(beside, destination); err != nil {
+		// Move it back for another name, or for the staging cleanup.
+		return errors.Join(err, root.Rename(beside, staged))
+	}
+	return nil
 }
 
 type contextReader struct {
@@ -1208,12 +1252,6 @@ func unzipDirectoryFromReaderWithLimit(
 	}
 	ReportSkippedSymlinks(ctx, skippedSymlinks)
 	selected := make([]bool, len(archive.File))
-	destinations := make([]string, len(normalized))
-	reserved := make(map[string]bool, len(normalized))
-	for i, entry := range normalized {
-		destinations[i] = entry.Path
-		reserved[receivefs.CollisionKey(entry.Path)] = true
-	}
 
 	for i, f := range archive.File {
 		if err = ctx.Err(); err != nil {
@@ -1240,12 +1278,7 @@ func unzipDirectoryFromReaderWithLimit(
 			continue
 		}
 
-		if _, statErr := root.Lstat(filePath); statErr == nil && renameExisting {
-			if destinations[i], err = unusedMemberName(root, filePath, reserved); err != nil {
-				return fmt.Errorf("rename zip entry %q: %w", filePath, err)
-			}
-			fmt.Fprintf(os.Stderr, "\nReceiving '%s' as '%s'\n", filePath, path.Base(destinations[i]))
-		} else if statErr == nil {
+		if _, statErr := root.Lstat(filePath); statErr == nil && !renameExisting {
 			var overwrite bool
 			var inputErr error
 			if ask, ok := ctx.Value(overwritePromptKey{}).(func(context.Context, string) (bool, error)); ok {
@@ -1262,7 +1295,7 @@ func unzipDirectoryFromReaderWithLimit(
 				fmt.Fprintf(os.Stderr, "Skipping '%s'\n", filePath)
 				continue
 			}
-		} else if !errors.Is(statErr, os.ErrNotExist) {
+		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("inspect zip destination %q: %w", filePath, statErr)
 		}
 		selected[i] = true
@@ -1324,6 +1357,20 @@ func unzipDirectoryFromReaderWithLimit(
 			}
 		}
 	}
+	reserved := make(ReservedNames)
+	if renameExisting {
+		for i, entry := range normalized {
+			if !selected[i] {
+				continue
+			}
+			reserved.Reserve(entry.Path)
+			// Windows picks a link's type from its target, so an implicit
+			// directory must exist before a link to it is published.
+			if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
+				return fmt.Errorf("commit parent for zip entry %q: %w", entry.Path, err)
+			}
+		}
+	}
 	for i, entry := range normalized {
 		if err = ctx.Err(); err != nil {
 			return err
@@ -1334,7 +1381,13 @@ func unzipDirectoryFromReaderWithLimit(
 		if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
 			return fmt.Errorf("commit parent for zip entry %q: %w", entry.Path, err)
 		}
-		if err = root.Rename(path.Join(staging, entry.Path), destinations[i]); err != nil {
+		staged := path.Join(staging, entry.Path)
+		if renameExisting {
+			err = publishZipMember(root, staged, entry, reserved)
+		} else {
+			err = root.Rename(staged, entry.Path)
+		}
+		if err != nil {
 			return fmt.Errorf("commit zip entry %q: %w", entry.Path, err)
 		}
 	}

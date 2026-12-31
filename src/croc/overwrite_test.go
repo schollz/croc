@@ -1,6 +1,7 @@
 package croc
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -429,6 +431,106 @@ func TestRenameKeepsExistingArchiveMembers(t *testing.T) {
 	}
 }
 
+// lateWriter runs write once, from the first Err call after a member is staged.
+type lateWriter struct {
+	context.Context
+	staged string
+	write  func()
+	done   bool
+}
+
+func (w *lateWriter) Err() error {
+	if matches, _ := filepath.Glob(filepath.Join(".croc-extract-*", w.staged)); len(matches) > 0 && !w.done {
+		w.done = true
+		w.write()
+	}
+	return w.Context.Err()
+}
+
+func TestRenameKeepsFileCreatedDuringExtraction(t *testing.T) {
+	for _, tc := range []struct {
+		name, late, saved string
+		existing, symlink bool
+	}{
+		{name: "numbered name", late: "a (1).txt", saved: "a (2).txt", existing: true},
+		{name: "original name", late: "a.txt", saved: "a (1).txt"},
+		{name: "symlink numbered name", late: "a (1).txt", saved: "a (2).txt", existing: true, symlink: true},
+		{name: "symlink original name", late: "a.txt", saved: "a (1).txt", symlink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			want := map[string]string{tc.late: "late", tc.saved: "incoming"}
+			if tc.symlink {
+				if err := os.Symlink("target", "probe"); err != nil {
+					t.Skipf("symlinks are unavailable: %v", err)
+				}
+				if err := os.Remove("probe"); err != nil {
+					t.Fatal(err)
+				}
+				writeTestSymlinkZip(t, "input.zip", "a.txt", "target")
+				if err := os.WriteFile("target", []byte("incoming"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTestZip(t, "input.zip", map[string]string{"a.txt": "incoming"})
+			}
+			if tc.existing {
+				want["a.txt"] = "existing"
+				if err := os.WriteFile("a.txt", []byte("existing"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client := overwriteTestClient(t, FileInfo{Name: "input.zip", FolderRemote: ".", TempFile: true}, Options{
+				HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true,
+			})
+			ctx := &lateWriter{Context: t.Context(), staged: "a.txt", write: func() {
+				if err := os.WriteFile(tc.late, []byte("late"), 0o644); err != nil {
+					t.Error(err)
+				}
+			}}
+			client.stop = &stop{ctx: ctx}
+			if err := client.extractReceivedArchives(); err != nil {
+				t.Fatal(err)
+			}
+			if !ctx.done {
+				t.Fatal("the late file was never written")
+			}
+			for name, content := range want {
+				if got, err := os.ReadFile(name); err != nil || string(got) != content {
+					t.Errorf("%s = %q, %v, want %q", name, got, err, content)
+				}
+			}
+			if tc.symlink {
+				if target, err := os.Readlink(tc.saved); err != nil || target != "target" {
+					t.Errorf("%s links to %q, %v, want target", tc.saved, target, err)
+				}
+			}
+			if leftover, _ := filepath.Glob(".croc-extract-*"); len(leftover) != 0 {
+				t.Errorf("staging was not removed: %v", leftover)
+			}
+		})
+	}
+}
+
+func TestRenameSkipsImplicitArchiveDirectories(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "input.zip", map[string]string{"a.txt": "incoming", "a (1).txt/b": "nested"})
+	if err := os.WriteFile("a.txt", []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := overwriteTestClient(t, FileInfo{Name: "input.zip", FolderRemote: ".", TempFile: true}, Options{
+		HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true,
+	})
+	if err := client.extractReceivedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"a.txt": "existing", "a (2).txt": "incoming", "a (1).txt/b": "nested"} {
+		if got, err := os.ReadFile(name); err != nil || string(got) != content {
+			t.Errorf("%s = %q, %v, want %q", name, got, err, content)
+		}
+	}
+}
+
 // declineOnce answers no to the first overwrite prompt and reports any later
 // prompt, accepting it the way a user changing their mind would.
 func declineOnce(t *testing.T) {
@@ -694,5 +796,27 @@ func TestDeclinedFileIsNotPromptedAgain(t *testing.T) {
 	}
 	if client.FilesToTransferCurrentNum != 1 {
 		t.Fatalf("receiving file %d, want the file after the declined one", client.FilesToTransferCurrentNum)
+	}
+}
+
+func writeTestSymlinkZip(t *testing.T, name, link, target string) {
+	t.Helper()
+	file, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	writer := zip.NewWriter(file)
+	header := &zip.FileHeader{Name: link, Method: zip.Store}
+	header.SetMode(os.ModeSymlink | 0o777)
+	entry, err := writer.CreateHeader(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(entry, target); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
