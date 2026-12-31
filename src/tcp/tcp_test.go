@@ -1052,3 +1052,92 @@ func TestDualStackRelayBridgesIPv4AndIPv6(t *testing.T) {
 	}
 	assert.Equal(t, want, got)
 }
+
+func TestConnectToTCPServerWithCapabilityHandshakeTimeout(t *testing.T) {
+	startStallListener := func(t *testing.T) (string, <-chan net.Conn) {
+		t.Helper()
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { listener.Close() })
+		accepted := make(chan net.Conn, 1)
+		go func() {
+			conn, acceptErr := listener.Accept()
+			if acceptErr == nil {
+				accepted <- conn
+			}
+		}()
+		return listener.Addr().String(), accepted
+	}
+
+	for _, tc := range []struct {
+		name       string
+		capability string
+	}{
+		{name: "legacy", capability: ""},
+		{name: "fast_admission", capability: "cap-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr, accepted := startStallListener(t)
+			start := time.Now()
+			result := make(chan error, 1)
+			go func() {
+				_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
+					t.Context(),
+					addr,
+					"pass",
+					"room",
+					tc.capability,
+					80*time.Millisecond,
+					5*time.Second,
+				)
+				result <- err
+			}()
+			select {
+			case conn := <-accepted:
+				defer conn.Close()
+			case <-time.After(time.Second):
+				t.Fatal("handshake was not started")
+			}
+			select {
+			case err := <-result:
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Contains(t, err.Error(), "relay handshake timed out")
+				require.Less(t, time.Since(start), 500*time.Millisecond)
+			case <-time.After(time.Second):
+				t.Fatal("pending handshake did not time out")
+			}
+		})
+	}
+
+	t.Run("shorter_caller_deadline", func(t *testing.T) {
+		addr, accepted := startStallListener(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, _, _, _, err := ConnectToTCPServerWithCapabilityHandshakeTimeout(
+				ctx,
+				addr,
+				"pass",
+				"room",
+				"cap-token",
+				5*time.Second,
+				5*time.Second,
+			)
+			result <- err
+		}()
+		select {
+		case conn := <-accepted:
+			defer conn.Close()
+		case <-time.After(time.Second):
+			t.Fatal("handshake was not started")
+		}
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotContains(t, err.Error(), "relay handshake timed out")
+		case <-time.After(time.Second):
+			t.Fatal("shorter caller deadline was not respected")
+		}
+	})
+}

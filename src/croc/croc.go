@@ -1801,10 +1801,17 @@ func (c *Client) reconnectRelayAttempt(handshake func(*comm.Comm) error) error {
 	}
 	var reconnectErrors []string
 	for _, address := range candidates {
-		attemptCtx, cancelAttempt := context.WithTimeout(c.stop.ctx, relayControlHandshakeTimeout)
-		conn, banner, ipaddr, capability, err := tcp.ConnectToTCPServerControlContext(attemptCtx, address, c.Options.RelayPassword, room)
-		cancelAttempt()
+		conn, err := comm.NewConnectionContext(c.stop.ctx, address)
 		if err != nil {
+			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
+			if c.stop.ctx.Err() != nil {
+				return c.stop.ctx.Err()
+			}
+			continue
+		}
+		banner, ipaddr, capability, err := handshakeRelayControlContext(c.stop.ctx, conn, c.Options.RelayPassword, room)
+		if err != nil {
+			conn.Close()
 			reconnectErrors = append(reconnectErrors, fmt.Sprintf("%s: %v", address, err))
 			if c.stop.ctx.Err() != nil {
 				return c.stop.ctx.Err()
@@ -2916,15 +2923,14 @@ func (c *Client) openRelayDataChannels(attempt *transferAttemptState, indices []
 			defer wg.Done()
 			server := net.JoinHostPort(relayHost, c.Options.RelayPorts[j])
 			log.Debugf("connecting to %s", server)
-			dataCtx, cancelData := context.WithTimeout(c.stop.ctx, relayControlHandshakeTimeout)
-			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityContext(
-				dataCtx,
+			dataConn, _, _, fast, connErr := tcp.ConnectToTCPServerWithCapabilityHandshakeTimeout(
+				c.stop.ctx,
 				server,
 				c.Options.RelayPassword,
 				fmt.Sprintf("%s-%d", c.Options.RoomName, j),
 				relayCapability,
+				relayControlHandshakeTimeout,
 			)
-			cancelData()
 			if connErr != nil {
 				errc <- connErr
 				return

@@ -333,6 +333,7 @@ func TestReconnectRelayAttemptTimesOutPendingHandshake(t *testing.T) {
 	select {
 	case err := <-result:
 		require.Error(t, err)
+		require.Contains(t, err.Error(), "relay control handshake timed out")
 		require.Contains(t, err.Error(), context.DeadlineExceeded.Error())
 	case <-time.After(time.Second):
 		t.Fatal("pending reconnect relay handshake did not time out")
@@ -384,6 +385,7 @@ func TestOpenRelayDataChannelsTimesOutPendingHandshake(t *testing.T) {
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, ErrRelayConnection)
+		require.Contains(t, err.Error(), "relay handshake timed out")
 		require.Contains(t, err.Error(), context.DeadlineExceeded.Error())
 	case <-time.After(time.Second):
 		t.Fatal("pending data channel handshake did not time out")
