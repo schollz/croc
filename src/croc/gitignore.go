@@ -118,7 +118,7 @@ func matchPOSIXClass(class string, b byte) (matched, valid bool) {
 	case "punct":
 		return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~'), true
 	case "space":
-		return b == ' ' || b == '\t' || b == '\n' || b == '\r', true
+		return b == ' ' || b == '\t' || b == '\n' || b == '\v' || b == '\f' || b == '\r', true
 	case "upper":
 		return b >= 'A' && b <= 'Z', true
 	case "xdigit":

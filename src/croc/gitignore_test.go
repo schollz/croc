@@ -611,3 +611,14 @@ func TestGetFilesInfoSkipsExcludedGitIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchPOSIXSpaceClass(t *testing.T) {
+	for _, b := range []byte{' ', '\t', '\n', '\v', '\f', '\r'} {
+		matched, valid := matchPOSIXClass("space", b)
+		assert.True(t, valid, "expected space class to be valid")
+		assert.True(t, matched, "expected 0x%02x to match [:space:]", b)
+	}
+	matched, valid := matchPOSIXClass("space", 'a')
+	assert.True(t, valid)
+	assert.False(t, matched)
+}
