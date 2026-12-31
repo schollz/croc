@@ -1896,6 +1896,64 @@ func TestReceiveCancellationClosesPendingRelayConnection(t *testing.T) {
 	}
 }
 
+func TestReceiveDirectIPAcceptsSingleLabelHostname(t *testing.T) {
+	listener, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan struct{})
+	closed := make(chan struct{})
+	go func() {
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		close(accepted)
+		_, _ = io.Copy(io.Discard, connection)
+		_ = connection.Close()
+		close(closed)
+	}()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, err := NewCtx(ctx, Options{
+		SharedSecret:  "direct-host-receive",
+		IP:            net.JoinHostPort("localhost", port),
+		RelayPassword: "pass",
+		DisableLocal:  true,
+		Curve:         "p256",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- client.Receive() }()
+	select {
+	case <-accepted:
+	case err = <-result:
+		t.Fatalf("receiver failed before connecting to localhost:%s: %v", port, err)
+	case <-time.After(time.Second):
+		t.Fatalf("receiver did not connect to localhost:%s", port)
+	}
+	cancel()
+	select {
+	case err = <-result:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("receiver did not stop after cancellation")
+	}
+	select {
+	case <-closed:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("receiver cancellation did not close the relay connection")
+	}
+}
+
 // TestGetFilesInfoGitIgnoreDirectoryPatterns covers the usual .gitignore
 // forms: directory patterns with a trailing slash ("node_modules/"), patterns
 // anchored to the .gitignore ("/dist") and patterns with a slash in the middle
