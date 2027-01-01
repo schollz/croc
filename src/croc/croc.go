@@ -2449,7 +2449,9 @@ func (c *Client) extractReceivedArchives() error {
 		ctx = c.stop.ctx
 	}
 	ctx = c.symlinkWarningContext(ctx)
-	if c.Options.Overwrite {
+	if c.Options.Rename {
+		ctx = utils.WithRenameExisting(ctx)
+	} else if c.Options.Overwrite {
 		ctx = utils.WithOverwritePrompt(ctx, func(context.Context, string) (bool, error) { return true, nil })
 	} else if c.Options.Prompt != nil {
 		ctx = utils.WithOverwritePrompt(ctx, func(ctx context.Context, name string) (bool, error) {
@@ -3413,6 +3415,11 @@ func (c *Client) createEmptyFileAndFinish(fileInfo FileInfo, i int) (err error) 
 	}
 	if err != nil {
 		return err
+	}
+	if emptyFile != nil && !fileInfo.ModTime.IsZero() {
+		if err := root.Chtimes(pathToFile, fileInfo.ModTime, fileInfo.ModTime); err != nil {
+			log.Warnf("chtimes: %v", err)
+		}
 	}
 	// setup the progressbar
 	description := fmt.Sprintf("%-*s", c.longestFilename, c.FilesToTransfer[i].Name)

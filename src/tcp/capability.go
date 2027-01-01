@@ -145,7 +145,7 @@ func (s *RelayCapabilitySet) verifyAndUse(source, room, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for used, expiry := range s.used {
-		if expiry.Before(now) {
+		if expiry.Unix() < now.Unix() {
 			delete(s.used, used)
 		}
 	}
