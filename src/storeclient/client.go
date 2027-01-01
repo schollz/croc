@@ -600,7 +600,7 @@ func (c *Client) uploadFile(
 	defer handle.Close()
 	workerCount := min(storedTransferWorkers, file.manifest.ChunkCount)
 	if workerCount == 0 {
-		return sent, nil
+		return sent, file.validateUnchanged(handle)
 	}
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -673,7 +673,23 @@ func (c *Client) uploadFile(
 		})
 	}
 	wg.Wait()
+	if firstErr == nil {
+		firstErr = file.validateUnchanged(handle)
+	}
 	return sent, firstErr
+}
+
+// validateUnchanged rejects a source modified since it was listed. The uploaded
+// contents may no longer match the hash that recipients verify.
+func (f uploadFile) validateUnchanged(handle *os.File) error {
+	current, err := handle.Stat()
+	if err != nil {
+		return err
+	}
+	if current.Size() != f.info.Size() || !current.ModTime().Equal(f.info.ModTime()) {
+		return fmt.Errorf("source changed while uploading: %s", f.path)
+	}
+	return nil
 }
 
 func (c *Client) completeUpload(
