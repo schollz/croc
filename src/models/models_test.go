@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -211,5 +213,107 @@ func TestResolveRelayAddress(t *testing.T) {
 	_, err := ResolveRelayAddress(ctx, "relay.invalid:9009")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled DNS lookup returned %v", err)
+	}
+}
+
+func TestConfigureInternalDNS(t *testing.T) {
+	tests := []struct {
+		name           string
+		initialSaved   bool
+		args           []string
+		wantInternal   bool
+		wantSavedAfter bool
+	}{
+		{
+			name:           "remember without internal-dns does not enable or save it",
+			args:           []string{"--remember", "--yes", "send", "file.txt"},
+			wantInternal:   false,
+			wantSavedAfter: false,
+		},
+		{
+			name:           "remember without internal-dns clears previously saved marker",
+			initialSaved:   true,
+			args:           []string{"--remember", "send", "file.txt"},
+			wantInternal:   false,
+			wantSavedAfter: false,
+		},
+		{
+			name:           "internal-dns before remember saves marker",
+			args:           []string{"--internal-dns", "--remember", "send", "file.txt"},
+			wantInternal:   true,
+			wantSavedAfter: true,
+		},
+		{
+			name:           "remember before internal-dns saves marker",
+			args:           []string{"--remember", "--internal-dns", "send", "file.txt"},
+			wantInternal:   true,
+			wantSavedAfter: true,
+		},
+		{
+			name:           "explicit internal-dns=false overrides saved marker without deleting it",
+			initialSaved:   true,
+			args:           []string{"--internal-dns=false", "send", "file.txt"},
+			wantInternal:   false,
+			wantSavedAfter: true,
+		},
+		{
+			name:           "single-dash and explicit boolean values work",
+			args:           []string{"-internal-dns=true", "-remember=true", "send", "file.txt"},
+			wantInternal:   true,
+			wantSavedAfter: true,
+		},
+		{
+			name:           "flags after double-dash are ignored",
+			args:           []string{"send", "--", "--remember", "--internal-dns"},
+			wantInternal:   false,
+			wantSavedAfter: false,
+		},
+		{
+			name:           "help with remember does not modify saved marker",
+			initialSaved:   true,
+			args:           []string{"--remember", "--help"},
+			wantInternal:   true,
+			wantSavedAfter: true,
+		},
+		{
+			name:           "help with remember and internal-dns does not create marker",
+			args:           []string{"--remember", "--internal-dns", "--help"},
+			wantInternal:   true,
+			wantSavedAfter: false,
+		},
+		{
+			name:           "no flags preserves saved marker",
+			initialSaved:   true,
+			args:           []string{"send", "file.txt"},
+			wantInternal:   true,
+			wantSavedAfter: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := INTERNAL_DNS
+			t.Cleanup(func() { INTERNAL_DNS = old })
+
+			configDir := t.TempDir()
+			t.Setenv("CROC_CONFIG_DIR", configDir)
+			marker := filepath.Join(configDir, "internal-dns")
+			if tt.initialSaved {
+				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			configureInternalDNS(tt.args)
+
+			if INTERNAL_DNS != tt.wantInternal {
+				t.Errorf("INTERNAL_DNS = %v, want %v", INTERNAL_DNS, tt.wantInternal)
+			}
+			_, err := os.Stat(marker)
+			saved := err == nil
+			if saved != tt.wantSavedAfter {
+				t.Errorf("saved internal-dns marker exists = %v, want %v", saved, tt.wantSavedAfter)
+			}
+		})
 	}
 }
