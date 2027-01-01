@@ -140,6 +140,45 @@ func TestRelayCapabilityExpiryAndMixedPortRegistration(t *testing.T) {
 	}
 }
 
+func TestRelayCapabilityReplayDuringExpirySecond(t *testing.T) {
+	set := readyCapabilitySet(t, 2)
+	now := time.Unix(1_900_000_000, 500_000_000)
+	set.now = func() time.Time { return now }
+
+	token, err := set.issue("192.0.2.1", "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := set.verifyAndUse("192.0.2.1", "room-0", token); err != nil {
+		t.Fatal(err)
+	}
+
+	// Token expiry is checked at whole-second granularity (payload.Expires < now.Unix()),
+	// so the token stays valid through the end of its expiry second.
+	now = time.Unix(1_900_000_000, 500_000_000).Add(fastAdmissionTTL)
+	if err := set.verifyAndUse("192.0.2.1", "room-0", token); err == nil {
+		t.Fatal("capability replay was accepted during the expiry second")
+	}
+
+	now = time.Unix(now.Unix()+1, 0)
+	if err := set.verifyAndUse("192.0.2.1", "room-1", token); err == nil {
+		t.Fatal("expired capability was accepted")
+	}
+	fresh, err := set.issue("192.0.2.1", "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := set.verifyAndUse("192.0.2.1", "fresh-0", fresh); err != nil {
+		t.Fatal(err)
+	}
+	set.mu.Lock()
+	usedCount := len(set.used)
+	set.mu.Unlock()
+	if usedCount != 1 {
+		t.Fatalf("used replay entries = %d, want 1", usedCount)
+	}
+}
+
 func freeTCPPort(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
