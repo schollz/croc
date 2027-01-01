@@ -291,6 +291,100 @@ func TestReceiveTextArtifactDoesNotPromptOrRename(t *testing.T) {
 	}
 }
 
+func TestUnrequestedArchiveIsNotExtracted(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "keep.zip", map[string]string{"mine.txt": "mine"})
+	originalInput := receiveOverwriteInput
+	receiveOverwriteInput = func(context.Context, string) (string, error) {
+		t.Error("unexpected overwrite prompt")
+		return "n", nil
+	}
+	t.Cleanup(func() { receiveOverwriteInput = originalInput })
+
+	client := overwriteTestClient(t, FileInfo{Name: "new.bin", FolderRemote: ".", Size: 1, Mode: 0o644}, Options{
+		HashAlgorithm: defaultHashAlgorithm,
+		NoPrompt:      true,
+	})
+	client.FilesToTransfer = append(client.FilesToTransfer, FileInfo{Name: "keep.zip", FolderRemote: ".", Size: 99999, TempFile: true})
+	client.TotalNumberOfContents = len(client.FilesToTransfer)
+	if err := client.updateIfRecipientHasFileInfo(); err != nil {
+		t.Fatal(err)
+	}
+	if !client.lifecycleSnapshot().RecipientRequested || client.FilesToTransferCurrentNum != 0 {
+		t.Fatal("expected the receiver to be waiting for the first file")
+	}
+
+	// Extraction must protect unvisited entries even if the transfer reports success.
+	client.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
+	checkArchivePreserved(t, client)
+}
+
+func checkArchivePreserved(t *testing.T, client *Client) {
+	t.Helper()
+	if err := client.extractReceivedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("keep.zip"); err != nil {
+		t.Errorf("archive was removed: %v", err)
+	}
+	if _, err := os.Stat("mine.txt"); !os.IsNotExist(err) {
+		t.Errorf("archive was extracted: %v", err)
+	}
+}
+
+func TestArchiveRequiresCompletedWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		written, finished bool
+	}{
+		{name: "unchanged local file", finished: true},
+		{name: "unfinished download", written: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			writeTestZip(t, "keep.zip", map[string]string{"mine.txt": "mine"})
+			client := overwriteTestClient(t, FileInfo{Name: "keep.zip", FolderRemote: ".", TempFile: true, written: tc.written}, Options{})
+			if tc.finished {
+				client.FilesHasFinished[0] = struct{}{}
+			}
+			checkArchivePreserved(t, client)
+		})
+	}
+}
+
+func TestReceivedArchiveExtractsAfterReconnect(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeTestZip(t, "source.zip", map[string]string{"mine.txt": "mine"})
+	client := renameTestClient(t, defaultHashAlgorithm)
+	hash, err := client.hashReceiveFile(t.Context(), "source.zip", defaultHashAlgorithm, receiveFileHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("source.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := FileInfo{Name: "received.zip", FolderRemote: ".", Size: int64(len(data)), Hash: hash, Mode: 0o644, TempFile: true}
+	offerAgain(t, client, 0, offered)
+	if _, err := client.CurrentFile.WriteAt(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	// The connection drops before the receiver verifies the completed download.
+	offerAgain(t, client, 1, offered)
+	if !client.lifecycleSnapshot().Successful {
+		t.Fatal("matching archive did not finish after reconnect")
+	}
+	if err := client.extractReceivedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile("mine.txt"); err != nil || string(contents) != "mine" {
+		t.Fatalf("extracted contents = %q, %v", contents, err)
+	}
+	if _, err := os.Stat("received.zip"); !os.IsNotExist(err) {
+		t.Fatalf("received archive was not removed: %v", err)
+	}
+}
+
 func TestDeclinedArchiveIsNotExtracted(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeTestZip(t, "keep.zip", map[string]string{"mine.txt": "mine"})
@@ -308,15 +402,10 @@ func TestDeclinedArchiveIsNotExtracted(t *testing.T) {
 	if !client.lifecycleSnapshot().Successful {
 		t.Fatal("transfer with only a declined file did not finish")
 	}
-	if err := client.extractReceivedArchives(); err != nil {
-		t.Fatal(err)
+	if _, finished := client.FilesHasFinished[0]; finished {
+		t.Fatal("declined archive was recorded as finished")
 	}
-	if _, err := os.Stat("keep.zip"); err != nil {
-		t.Fatalf("declined archive was removed: %v", err)
-	}
-	if _, err := os.Stat("mine.txt"); !os.IsNotExist(err) {
-		t.Fatalf("declined archive was extracted: %v", err)
-	}
+	checkArchivePreserved(t, client)
 }
 
 func TestOverwriteReplacesArchiveMembersWithoutPrompt(t *testing.T) {
@@ -337,6 +426,7 @@ func TestOverwriteReplacesArchiveMembersWithoutPrompt(t *testing.T) {
 			return false, nil
 		},
 	})
+	markTestFileReceived(client)
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
 	}
@@ -366,6 +456,7 @@ func TestOverwriteRefusesSymlinkAtArchiveMember(t *testing.T) {
 		NoPrompt:      true,
 		Overwrite:     true,
 	})
+	markTestFileReceived(client)
 	err := client.extractReceivedArchives()
 	if err == nil || !strings.Contains(err.Error(), "symlink destination path component") {
 		t.Errorf("extraction error = %v, want the symlink refusal", err)
@@ -414,6 +505,7 @@ func TestRenameKeepsExistingArchiveMembers(t *testing.T) {
 			return false, nil
 		},
 	})
+	markTestFileReceived(client)
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +581,7 @@ func TestRenameKeepsFileCreatedDuringExtraction(t *testing.T) {
 				}
 			}}
 			client.stop = &stop{ctx: ctx}
+			markTestFileReceived(client)
 			if err := client.extractReceivedArchives(); err != nil {
 				t.Fatal(err)
 			}
@@ -522,6 +615,7 @@ func TestRenameSkipsImplicitArchiveDirectories(t *testing.T) {
 		// Rename takes precedence when both options are set.
 		HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Overwrite: true,
 	})
+	markTestFileReceived(client)
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
 	}
@@ -567,15 +661,7 @@ func TestDeclinedArchiveSurvivesReconnect(t *testing.T) {
 	if _, err := client.processSenderInfo(SenderInfo{FilesToTransfer: []FileInfo{offered}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.extractReceivedArchives(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat("keep.zip"); err != nil {
-		t.Fatalf("declined archive was removed after reconnect: %v", err)
-	}
-	if _, err := os.Stat("mine.txt"); !os.IsNotExist(err) {
-		t.Fatalf("declined archive was extracted after reconnect: %v", err)
-	}
+	checkArchivePreserved(t, client)
 }
 
 func renameTestClient(t *testing.T, algorithm string) *Client {

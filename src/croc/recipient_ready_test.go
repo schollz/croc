@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/receivefs"
 )
 
 func recipientReadyTestClient(t *testing.T, files int) *Client {
@@ -100,5 +101,50 @@ func TestRecipientReadyAcceptsEveryValidFileIndex(t *testing.T) {
 		if c.FilesToTransferCurrentNum != index || !c.lifecycleSnapshot().RecipientRequested {
 			t.Fatalf("valid index %d did not update transfer state", index)
 		}
+	}
+}
+
+func TestFinishedRequiresCompleteReceiveManifest(t *testing.T) {
+	resolved := []FileInfo{
+		{Name: "finished"},
+		{Name: "declined", declined: true},
+		{Name: "skipped", skipReason: receivefs.ErrAbsoluteSymlinkTarget},
+	}
+	pending := append(resolved, FileInfo{Name: "pending", Size: 1, written: true})
+	for _, tc := range []struct {
+		name           string
+		files          []FileInfo
+		beforeMetadata bool
+		sender         bool
+		wantSuccess    bool
+	}{
+		{name: "before metadata", beforeMetadata: true},
+		{name: "pending file", files: pending},
+		{name: "finished declined and skipped", files: resolved, wantSuccess: true},
+		{name: "empty manifest", wantSuccess: true},
+		{name: "sender", files: pending, sender: true, wantSuccess: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := overwriteTestClient(t, FileInfo{}, Options{IsSender: tc.sender})
+			client.FilesToTransfer = tc.files
+			if len(tc.files) > 0 {
+				client.FilesHasFinished[0] = struct{}{}
+			}
+			if tc.beforeMetadata {
+				client.resetLifecycle()
+			}
+			client.Key = bytes.Repeat([]byte{0x42}, 32)
+			payload, err := message.Encode(client.Key, message.Message{Type: message.TypeFinished})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := client.processMessage(payload, new(transferAttemptState))
+			if success := client.lifecycleSnapshot().Successful; success != tc.wantSuccess || (err == nil) != tc.wantSuccess {
+				t.Fatalf("finished: successful=%v, err=%v, want success=%v", success, err, tc.wantSuccess)
+			}
+			if tc.wantSuccess && !done {
+				t.Fatal("accepted finish did not end the transfer")
+			}
+		})
 	}
 }

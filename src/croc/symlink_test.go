@@ -246,6 +246,7 @@ func TestMarkedArchiveSymlinkCreationFailureRetainsArchive(t *testing.T) {
 	writeTestSymlinkZip(t, "links.zip", "link", strings.Repeat("a", 10000))
 	client := &Client{FilesToTransfer: []FileInfo{{Name: "links.zip", FolderRemote: ".", TempFile: true}}}
 	defer client.closeReceiveFilesystem()
+	markTestFileReceived(client)
 	err := client.extractReceivedArchives()
 	if err == nil || !strings.Contains(err.Error(), `zip entry "link"`) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("unhelpful failure: %v", err)
