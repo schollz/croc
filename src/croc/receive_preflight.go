@@ -14,13 +14,19 @@ import (
 
 type receiveDecision struct{ requested, fresh, pending bool }
 
+func (c *Client) receiveFileResolved(index int) bool {
+	_, finished := c.FilesHasFinished[index]
+	file := &c.FilesToTransfer[index]
+	return finished || file.declined || file.skipReason != nil
+}
+
 // Only user consent is cached. Disk contents are checked again after reception,
 // so verification never depends on invalidating a planning cache.
 func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
-	file := c.FilesToTransfer[index]
-	if _, done := c.FilesHasFinished[index]; done || file.declined || file.skipReason != nil {
+	if c.receiveFileResolved(index) {
 		return receiveDecision{}, nil
 	}
+	file := c.FilesToTransfer[index]
 	if c.progressiveHashActive() && !file.Prepared {
 		return receiveDecision{pending: true}, nil
 	}

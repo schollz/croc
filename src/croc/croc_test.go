@@ -574,6 +574,12 @@ func TestReceiveSymlinkTargetParentComponents(t *testing.T) {
 	}
 }
 
+// These extraction tests create the file directly instead of running a transfer.
+func markTestFileReceived(client *Client) {
+	client.FilesToTransfer[0].written = true
+	client.FilesHasFinished = map[int]struct{}{0: {}}
+}
+
 func TestMarkedArchiveRequiresCompleteValidationBeforeExtraction(t *testing.T) {
 	receiveDirectory := t.TempDir()
 	t.Chdir(receiveDirectory)
@@ -592,6 +598,7 @@ func TestMarkedArchiveRequiresCompleteValidationBeforeExtraction(t *testing.T) {
 	}
 	defer client.closeReceiveFilesystem()
 
+	markTestFileReceived(client)
 	err = client.extractReceivedArchives()
 	if !errors.Is(err, receivefs.ErrUnsafePath) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("extraction error = %v", err)
@@ -623,6 +630,7 @@ func TestMarkedArchiveCancellationRetainsArchive(t *testing.T) {
 	}
 	defer client.closeReceiveFilesystem()
 
+	markTestFileReceived(client)
 	err := client.extractReceivedArchives()
 	assert.ErrorIs(t, err, context.Canceled)
 	if _, statErr := os.Stat(archivePath); statErr != nil {
@@ -648,6 +656,7 @@ func TestMarkedArchiveRejectsSensitivePathBeforeExtraction(t *testing.T) {
 	}}}
 	defer client.closeReceiveFilesystem()
 
+	markTestFileReceived(client)
 	err := client.extractReceivedArchives()
 	if !errors.Is(err, receivefs.ErrSensitivePath) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("extraction error = %v", err)
@@ -670,6 +679,7 @@ func TestMarkedValidatedArchiveExtractsThenCleansUp(t *testing.T) {
 	}}}
 	defer client.closeReceiveFilesystem()
 
+	markTestFileReceived(client)
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
 	}
@@ -692,6 +702,7 @@ func TestUnmarkedArchiveRemainsAnOrdinaryFile(t *testing.T) {
 	}}}
 	defer client.closeReceiveFilesystem()
 
+	markTestFileReceived(client)
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
 	}

@@ -2460,8 +2460,13 @@ func (c *Client) extractReceivedArchives() error {
 	if err != nil {
 		return err
 	}
-	for _, file := range c.FilesToTransfer {
-		if !file.TempFile || file.declined {
+	for i, file := range c.FilesToTransfer {
+		// An unchanged local archive can be finished without a write, and
+		// a partial download can be written without being finished.
+		if !file.TempFile || !file.written || file.declined || file.skipReason != nil {
+			continue
+		}
+		if _, finished := c.FilesHasFinished[i]; !finished {
 			continue
 		}
 		_, archivePath, pathErr := normalizeReceiveFilePath(file.FolderRemote, file.Name)
@@ -3061,6 +3066,16 @@ func (c *Client) processMessage(payload []byte, attempt *transferAttemptState) (
 	case message.TypeBundleRequest, message.TypeBundleOffer, message.TypeBundleReady, message.TypeBundleDone, message.TypeBundleClosed:
 		err = bundleVisibleError(c.processBundleMessage(m, attempt))
 	case message.TypeFinished:
+		if !c.Options.IsSender {
+			if !c.lifecycleSnapshot().FileInfoTransferred {
+				return true, errors.New("transfer finished before file metadata was received")
+			}
+			for i := range c.FilesToTransfer {
+				if !c.receiveFileResolved(i) {
+					return true, fmt.Errorf("transfer finished with file %d still pending", i)
+				}
+			}
+		}
 		err = message.Send(c.connection(0), c.Key, message.Message{
 			Type: message.TypeFinished,
 		})
@@ -3299,7 +3314,6 @@ func (c *Client) recipientInitializeFile() (err error) {
 
 func (c *Client) recipientGetFileReady(finished bool) (err error) {
 	if finished {
-		// TODO: do the last finishing stuff
 		log.Debug("finished")
 		err = message.Send(c.connection(0), c.Key, message.Message{
 			Type: message.TypeFinished,
@@ -3309,7 +3323,6 @@ func (c *Client) recipientGetFileReady(finished bool) (err error) {
 		}
 		c.updateLifecycle(func(state *transferLifecycle) { state.Successful = true })
 		c.tailcat.terminal.Store(true)
-		c.FilesHasFinished[c.FilesToTransferCurrentNum] = struct{}{}
 		return
 	}
 
