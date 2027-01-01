@@ -51,7 +51,7 @@ func (c *Client) finishReceiveFile(file *os.File) error {
 		}
 		dest.printed = true
 	}
-	return c.closeReceiveFile(index, c.receiveWrites)
+	return c.closeReceiveFile(index, c.receiveWrites, false)
 }
 
 // Run after the receive workers have stopped and all file handles are closed.

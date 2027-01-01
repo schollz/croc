@@ -182,7 +182,7 @@ func (c *Client) finishTransferAttempt(attempt *transferAttemptState) error {
 	c.fread = nil
 	attempt.dataWorkers.Wait()
 	if unfinished != nil {
-		if err := c.closeReceiveFile(c.FilesToTransferCurrentNum, unfinished); err != nil {
+		if err := c.closeReceiveFile(c.FilesToTransferCurrentNum, unfinished, true); err != nil {
 			log.Tracef("closing current receive file: %v", err)
 		}
 	}

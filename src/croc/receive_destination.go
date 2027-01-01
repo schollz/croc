@@ -2,6 +2,7 @@ package croc
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -45,7 +46,14 @@ func (f *FileInfo) renameDestination(name string) {
 type receiveDestination struct {
 	name               string
 	written, completed bool
-	replaceable        os.FileInfo
+	replaceable        *receiveFileVersion
+}
+
+// A user's approval is associated with the metadata they saw. A written file
+// additionally carries the block contents that croc expects to find on disk.
+type receiveFileVersion struct {
+	info     os.FileInfo
+	contents *receiveContents
 }
 
 // Apply the sender's permissions only to new files. An approved overwrite
@@ -85,12 +93,18 @@ func (c *Client) detachReceiveFile() *receiveWrites {
 
 // closeReceiveFile closes a file that nothing writes to anymore and remembers
 // it as croc's own, unless it was changed or its name belongs to another file.
-func (c *Client) closeReceiveFile(index int, writes *receiveWrites) error {
+func (c *Client) closeReceiveFile(index int, writes *receiveWrites, interrupted bool) error {
 	file := &c.FilesToTransfer[index]
 	file.replaceable = nil
-	left, err := writes.close()
+	left, contents, err := writes.close(c.clientContext(), interrupted && c.Options.Stdout)
 	if err != nil {
 		return err
+	}
+	if left == nil {
+		if errors.Is(writes.writeErr, errReceiveDestinationChanged) {
+			delete(c.stdoutStages, path.Join(file.FolderRemote, file.Name))
+		}
+		return nil
 	}
 	root, err := c.receiveFilesystem()
 	if err != nil {
@@ -98,16 +112,40 @@ func (c *Client) closeReceiveFile(index int, writes *receiveWrites) error {
 	}
 	current, err := root.Lstat(path.Join(file.FolderRemote, file.Name))
 	if err == nil && os.SameFile(left, current) && current.Size() == file.Size {
-		file.replaceable = current
+		file.replaceable = &receiveFileVersion{info: current, contents: contents}
 	}
 	return nil
 }
 
 // mayReplace reports whether the destination is still the file that croc or
 // the user left to be replaced, and not one that was put there or edited since.
-func (f FileInfo) mayReplace(root *receivefs.Root) bool {
-	current, err := root.Lstat(path.Join(f.FolderRemote, f.Name))
-	return err == nil && os.SameFile(f.replaceable, current) && sameVersion(f.replaceable, current)
+func (f FileInfo) mayReplace(ctx context.Context, root *receivefs.Root) bool {
+	version := f.replaceable
+	if version == nil {
+		return false
+	}
+	name := path.Join(f.FolderRemote, f.Name)
+	current, err := root.Lstat(name)
+	if err != nil || !os.SameFile(version.info, current) || !sameVersion(version.info, current) {
+		return false
+	}
+	if version.contents == nil {
+		return true
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(current, opened) || !sameVersion(current, opened) {
+		return false
+	}
+	if matches, err := version.contents.matches(ctx, file, current.Size()); err != nil || !matches {
+		return false
+	}
+	current, err = root.Lstat(name)
+	return err == nil && os.SameFile(opened, current) && sameVersion(opened, current)
 }
 
 func (c *Client) retainReceiveDestinations() {

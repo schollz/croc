@@ -856,6 +856,9 @@ func TestOverwriteApprovalSurvivesReconnect(t *testing.T) {
 		if !client.lifecycleSnapshot().RecipientRequested || client.FilesToTransfer[0].declined {
 			t.Fatalf("attempt %d: approved file was not requested", attempt)
 		}
+		if attempt == 2 {
+			writeReceiveChunk(t, client, 0)
+		}
 	}
 	if *asked != 1 {
 		t.Fatalf("asked %d times, want once", *asked)
@@ -976,20 +979,10 @@ func TestReconnectPreservesImmediateResize(t *testing.T) {
 	}
 }
 
-// writeAndSettle writes a chunk as a receive worker does and waits until croc
-// has seen the metadata that it left.
-func writeAndSettle(t *testing.T, client *Client, position int64) {
+func writeReceiveChunk(t *testing.T, client *Client, position int64) {
 	t.Helper()
-	writes := client.receiveWrites
-	if _, err := writes.WriteAt([]byte("from the sender"), position); err != nil {
+	if _, err := client.receiveWrites.WriteAt([]byte("from the sender"), position); err != nil {
 		t.Fatal(err)
-	}
-	if !waitForReconnectCondition(5*time.Second, func() bool {
-		writes.mu.Lock()
-		defer writes.mu.Unlock()
-		return writes.settled != nil
-	}) {
-		t.Fatal("writes did not settle")
 	}
 }
 
@@ -1016,16 +1009,18 @@ func TestReconnectPreservesImmediateEdit(t *testing.T) {
 			client.Options.Rename = tc.rename
 			asked := answerOverwrite(t, "n")
 			offerAgain(t, client, 0, file)
-			writeAndSettle(t, client, 0)
+			writeReceiveChunk(t, client, 0)
 			if err := os.WriteFile(file.Name, []byte(strings.Repeat("e", tc.size)), 0o644); err != nil {
 				t.Fatal(err)
-			}
-			if tc.recovered {
-				writeAndSettle(t, client, 2048)
 			}
 			want, err := os.ReadFile(file.Name)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.recovered {
+				if n, err := client.receiveWrites.WriteAt([]byte("from the sender"), 2048); n != 0 || err == nil {
+					t.Fatalf("write after the edit wrote %d bytes, err %v", n, err)
+				}
 			}
 			offerAgain(t, client, 1, file)
 			got, err := os.ReadFile(file.Name)
@@ -1043,9 +1038,142 @@ func TestReconnectPreservesImmediateEdit(t *testing.T) {
 	}
 }
 
+func TestReconnectPreservesEditWithUnchangedTimestamp(t *testing.T) {
+	const chunkSize = 32768
+	for _, test := range []struct {
+		name                    string
+		recover, rename, stdout bool
+	}{
+		{name: "disconnect"},
+		{name: "next chunk", recover: true},
+		{name: "next chunk with --rename", recover: true, rename: true},
+		{name: "disconnect with --stdout", stdout: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			file := FileInfo{Name: "data", FolderRemote: ".", Size: 2 * chunkSize, Mode: 0o644}
+			client := renameTestClient(t, defaultHashAlgorithm)
+			client.Options.Rename = test.rename
+			client.Options.Stdout = test.stdout
+			asked := answerOverwrite(t, "n")
+			offerAgain(t, client, 0, file)
+			if _, err := client.receiveWrites.WriteAt([]byte("from the sender"), 0); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			editor, err := os.OpenFile(file.Name, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, writeErr := editor.WriteAt([]byte("the user's edit"), chunkSize)
+			if err := errors.Join(writeErr, editor.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(file.Name, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			edited, err := os.Stat(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(info, edited) || !sameVersion(info, edited) {
+				t.Fatal("the in-place edit changed the file identity, size, or modification time")
+			}
+			want, err := os.ReadFile(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var chunkErr, laterErr error
+			if test.recover {
+				_, chunkErr = client.receiveWrites.WriteAt(make([]byte, chunkSize), chunkSize)
+				_, laterErr = client.receiveWrites.WriteAt([]byte("another chunk"), 0)
+			}
+			if test.stdout {
+				disconnect(t, client)
+				if err := client.cleanupStdoutFiles(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				offerAgain(t, client, 1, file)
+			}
+			got, err := os.ReadFile(file.Name)
+			if err != nil || string(got) != string(want) {
+				t.Fatalf("the edit was lost: %d bytes, err %v, chunk errors %v and %v", len(got), err, chunkErr, laterErr)
+			}
+			if test.recover && (chunkErr == nil || laterErr == nil) {
+				t.Fatalf("writes after the edit returned %v and %v", chunkErr, laterErr)
+			}
+			if test.stdout {
+				return
+			}
+			wantName, wantAsked := file.Name, 1
+			if test.rename {
+				wantName, wantAsked = "data (1)", 0
+			}
+			if got := client.FilesToTransfer[0].Name; got != wantName || *asked != wantAsked {
+				t.Fatalf("receiving %q, asked %d times, want %q and %d", got, *asked, wantName, wantAsked)
+			}
+		})
+	}
+}
+
+func TestReconnectStopsWritingAfterEditOutsideNextChunk(t *testing.T) {
+	file := FileInfo{Name: "data", FolderRemote: ".", Size: 2 * receiveBlockSize, Mode: 0o644}
+	for _, test := range []struct {
+		name   string
+		offset int64
+	}{
+		{name: "first chunk edited", offset: 0},
+		{name: "data appended", offset: file.Size},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			client := renameTestClient(t, defaultHashAlgorithm)
+			client.Options.Rename = false
+			asked := answerOverwrite(t, "n")
+			offerAgain(t, client, 0, file)
+			writeReceiveChunk(t, client, 0)
+			info, err := os.Stat(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			editor, err := os.OpenFile(file.Name, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, writeErr := editor.WriteAt([]byte("the user's edit"), test.offset)
+			if err := errors.Join(writeErr, editor.Close()); err != nil {
+				t.Fatal(err)
+			}
+			changed := info.ModTime().Add(time.Hour)
+			if err := os.Chtimes(file.Name, changed, changed); err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(file.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chunk := []byte(strings.Repeat("s", receiveBlockSize))
+			if n, err := client.receiveWrites.WriteAt(chunk, receiveBlockSize); n != 0 || !errors.Is(err, errReceiveDestinationChanged) {
+				t.Errorf("the next chunk wrote %d bytes, err %v", n, err)
+			}
+			offerAgain(t, client, 1, file)
+			if got, err := os.ReadFile(file.Name); err != nil || string(got) != string(want) {
+				t.Fatalf("the file changed after the edit: %d bytes, err %v", len(got), err)
+			}
+			if *asked != 1 || !client.FilesToTransfer[0].declined {
+				t.Fatalf("asked %d times, declined %v", *asked, client.FilesToTransfer[0].declined)
+			}
+		})
+	}
+}
+
 func TestReconnectResumesUntouchedFileWithoutAsking(t *testing.T) {
 	t.Chdir(t.TempDir())
-	file := FileInfo{Name: "data", FolderRemote: ".", Size: 4096, Mode: 0o644}
+	file := FileInfo{Name: "data", FolderRemote: ".", Size: 2*receiveBlockSize + 16, Mode: 0o644}
 	client := renameTestClient(t, defaultHashAlgorithm)
 	client.Options.Rename = false
 	asked := answerOverwrite(t, "")
@@ -1055,13 +1183,11 @@ func TestReconnectResumesUntouchedFileWithoutAsking(t *testing.T) {
 			t.Fatalf("attempt %d: partial file was not resumed, asked %d times", attempt, *asked)
 		}
 		switch attempt {
-		case 0: // the connection hangs before it drops
-			writeAndSettle(t, client, 0)
-		case 1: // hangs, recovers and drops at once
-			writeAndSettle(t, client, 1024)
-			if _, err := client.receiveWrites.WriteAt([]byte("last chunk"), 2048); err != nil {
-				t.Fatal(err)
-			}
+		case 0: // receive the partial final block first
+			writeReceiveChunk(t, client, 2*receiveBlockSize)
+		case 1: // write across a block boundary, then towards the start
+			writeReceiveChunk(t, client, receiveBlockSize-4)
+			writeReceiveChunk(t, client, 0)
 		} // and drops without any data
 	}
 }

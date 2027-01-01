@@ -79,6 +79,8 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		matches = targetErr == nil && target == cleanTarget
 	}
 	if matches {
+		c.FilesToTransfer[index].replaceable = nil
+		delete(c.receiveDestinations, file.receiveIdentity())
 		if c.FilesHasFinished == nil {
 			c.FilesHasFinished = make(map[int]struct{})
 		}
@@ -95,7 +97,11 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 	}
 	textArtifact := c.Options.SendingText && strings.HasPrefix(path.Base(file.Name), "croc-stdin-")
 	// Look again: hashing can take minutes, and the user may replace the file.
-	foreign := exists && !textArtifact && !file.mayReplace(root)
+	foreign := exists && !textArtifact && !file.mayReplace(c.clientContext(), root)
+	if foreign || !exists {
+		c.FilesToTransfer[index].replaceable = nil
+		delete(c.receiveDestinations, file.receiveIdentity())
+	}
 	if foreign && c.Options.Rename {
 		name, err := c.unusedReceiveName(root, index)
 		if err != nil {
@@ -115,7 +121,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			c.FilesToTransfer[index].declined = true
 			return receiveDecision{}, nil
 		}
-		c.FilesToTransfer[index].replaceable = stat
+		c.FilesToTransfer[index].replaceable = &receiveFileVersion{info: stat}
 	}
 	return receiveDecision{requested: true, fresh: !exists}, nil
 }
