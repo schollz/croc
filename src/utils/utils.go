@@ -224,6 +224,19 @@ func WithOverwritePrompt(ctx context.Context, ask func(ctx context.Context, name
 	return context.WithValue(ctx, overwritePromptKey{}, ask)
 }
 
+func approveZipDestination(ctx context.Context, root *receivefs.Root, name string) (bool, error) {
+	if _, err := root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
+		return false, fmt.Errorf("inspect zip destination %q: %w", name, err)
+	}
+	if ask, ok := ctx.Value(overwritePromptKey{}).(func(context.Context, string) (bool, error)); ok {
+		return ask(ctx, name)
+	}
+	choice, err := GetInputContext(ctx, fmt.Sprintf("\nOverwrite '%s'? (y/N) ", name))
+	return IsAffirmative(choice), err
+}
+
 type renameExistingKey struct{}
 
 // WithRenameExisting makes an extraction under the returned context call keep
@@ -1231,16 +1244,11 @@ func unzipDirectoryFromReaderWithLimit(
 		if entry.skipReason != nil {
 			continue
 		}
-		dir := path.Dir(entry.Path)
-		if entry.Kind == receivefs.KindDirectory {
-			dir = entry.Path
-		}
-		if err = root.MkdirAll(path.Join(staging, dir), 0o700); err != nil {
+		if err = root.MkdirAll(path.Join(staging, entry.directory()), 0o700); err != nil {
 			return fmt.Errorf("create staging directory for zip entry %q: %w", entry.Path, err)
 		}
 	}
 
-	modTimes := make(map[string]time.Time)
 	remainingExtractedBytes := maxExtractedBytes
 	skippedSymlinks := 0
 	for _, entry := range normalized {
@@ -1264,46 +1272,24 @@ func unzipDirectoryFromReaderWithLimit(
 		fmt.Fprintf(os.Stderr, "\r\033[2K")
 		fmt.Fprintf(os.Stderr, "\rUnzipping file %s", filePath)
 
-		// Store modification time for this entry (BOTH files and directories)
-		modifiedTime := f.Modified
-		if modifiedTime.IsZero() {
-			modifiedTime = f.FileHeader.Modified
-		}
-		if !modifiedTime.IsZero() {
-			modTimes[filePath] = modifiedTime
-		}
-
 		if normalized[i].Kind == receivefs.KindDirectory {
 			selected[i] = true
 			continue
 		}
 
-		if _, statErr := root.Lstat(filePath); statErr == nil && !renameExisting {
-			var overwrite bool
-			var inputErr error
-			if ask, ok := ctx.Value(overwritePromptKey{}).(func(context.Context, string) (bool, error)); ok {
-				overwrite, inputErr = ask(ctx, filePath)
-			} else {
-				var choice string
-				choice, inputErr = GetInputContext(ctx, fmt.Sprintf("\nOverwrite '%s'? (y/N) ", filePath))
-				overwrite = IsAffirmative(choice)
+		if !renameExisting {
+			approved, err := approveZipDestination(ctx, root, filePath)
+			if err != nil {
+				return err
 			}
-			if inputErr != nil {
-				return inputErr
-			}
-			if !overwrite {
+			if !approved {
 				fmt.Fprintf(os.Stderr, "Skipping '%s'\n", filePath)
 				continue
 			}
-		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return fmt.Errorf("inspect zip destination %q: %w", filePath, statErr)
 		}
 		selected[i] = true
 
 		stagedPath := path.Join(staging, filePath)
-		if err = root.MkdirAll(path.Dir(stagedPath), 0o700); err != nil {
-			return fmt.Errorf("create staging directory for zip entry %q: %w", f.Name, err)
-		}
 		if normalized[i].Kind == receivefs.KindSymlink {
 			if err = root.Symlink(normalized[i].target, stagedPath); err != nil {
 				return fmt.Errorf("create symlink for zip entry %q: %w", f.Name, err)
@@ -1339,36 +1325,32 @@ func unzipDirectoryFromReaderWithLimit(
 		if destinationCloseErr != nil {
 			return fmt.Errorf("failed to close extracted file for zip entry %q: %w", f.Name, destinationCloseErr)
 		}
-		if modTime, ok := modTimes[filePath]; ok {
+		if modTime := f.Modified; !modTime.IsZero() {
 			if err = root.Chtimes(stagedPath, modTime, modTime); err != nil {
 				return fmt.Errorf("set staged modification time for zip entry %q: %w", f.Name, err)
 			}
 		}
 	}
 
-	// Commit directories before files, always through the opened root.
+	// Create implicit parents too, before publishing any links. Windows
+	// determines a link's type from its target at creation time.
+	var reserved ReservedNames
+	if renameExisting {
+		reserved = make(ReservedNames, len(normalized))
+	}
 	for i, entry := range normalized {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if selected[i] && entry.Kind == receivefs.KindDirectory {
-			if err = root.MkdirAll(entry.Path, 0o755); err != nil {
-				return fmt.Errorf("commit zip directory %q: %w", entry.Path, err)
-			}
+		if !selected[i] {
+			continue
 		}
-	}
-	reserved := make(ReservedNames)
-	if renameExisting {
-		for i, entry := range normalized {
-			if !selected[i] {
-				continue
-			}
+		if renameExisting {
 			reserved.Reserve(entry.Path)
-			// Windows picks a link's type from its target, so an implicit
-			// directory must exist before a link to it is published.
-			if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
-				return fmt.Errorf("commit parent for zip entry %q: %w", entry.Path, err)
-			}
+		}
+		dir := entry.directory()
+		if err = root.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("commit zip directory %q: %w", dir, err)
 		}
 	}
 	for i, entry := range normalized {
@@ -1377,9 +1359,6 @@ func unzipDirectoryFromReaderWithLimit(
 		}
 		if !selected[i] || entry.Kind == receivefs.KindDirectory {
 			continue
-		}
-		if err = root.MkdirAll(path.Dir(entry.Path), 0o755); err != nil {
-			return fmt.Errorf("commit parent for zip entry %q: %w", entry.Path, err)
 		}
 		staged := path.Join(staging, entry.Path)
 		if renameExisting {
@@ -1398,7 +1377,7 @@ func unzipDirectoryFromReaderWithLimit(
 		if !selected[i] || entry.Kind != receivefs.KindDirectory {
 			continue
 		}
-		if modTime, ok := modTimes[entry.Path]; ok {
+		if modTime := archive.File[i].Modified; !modTime.IsZero() {
 			if err = root.Chtimes(entry.Path, modTime, modTime); err != nil {
 				return fmt.Errorf("set modification time for zip directory %q: %w", entry.Path, err)
 			}

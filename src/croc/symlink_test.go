@@ -1,7 +1,6 @@
 package croc
 
 import (
-	"archive/zip"
 	"context"
 	"errors"
 	"io"
@@ -242,31 +241,12 @@ func TestSymlinkBundleRetainsRegularFileIndexes(t *testing.T) {
 
 func TestMarkedArchiveSymlinkCreationFailureRetainsArchive(t *testing.T) {
 	t.Chdir(t.TempDir())
-	archive, err := os.Create("links.zip")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer := zip.NewWriter(archive)
-	header := &zip.FileHeader{Name: "link", Method: zip.Store}
-	header.SetMode(os.ModeSymlink | 0o777)
-	dst, err := writer.CreateHeader(header)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Keep the UTF-16 byte length below uint16 overflow while exceeding
 	// Windows' 16 KiB reparse buffer and Unix symlink target limits.
-	if _, err = io.WriteString(dst, strings.Repeat("a", 10000)); err != nil {
-		t.Fatal(err)
-	}
-	if err = writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err = archive.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestSymlinkZip(t, "links.zip", "link", strings.Repeat("a", 10000))
 	client := &Client{FilesToTransfer: []FileInfo{{Name: "links.zip", FolderRemote: ".", TempFile: true}}}
 	defer client.closeReceiveFilesystem()
-	err = client.extractReceivedArchives()
+	err := client.extractReceivedArchives()
 	if err == nil || !strings.Contains(err.Error(), `zip entry "link"`) || !strings.Contains(err.Error(), "archive retained") {
 		t.Fatalf("unhelpful failure: %v", err)
 	}

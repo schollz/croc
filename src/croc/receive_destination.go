@@ -39,6 +39,17 @@ func (f *FileInfo) renameDestination(name string) {
 	f.Name = name
 }
 
+// Restoring the sender's timestamp is best effort. Chtimes follows symlinks,
+// so never apply a link's timestamp to its target.
+func (f FileInfo) restoreModTime(root *receivefs.Root, name string) {
+	if f.Symlink != "" || f.ModTime.IsZero() {
+		return
+	}
+	if err := root.Chtimes(name, f.ModTime, f.ModTime); err != nil {
+		log.Warnf("chtimes: %v", err)
+	}
+}
+
 // Planning a rename doesn't mean we opened the file. Likewise an unchanged
 // local file can be complete without ever having been written by this client.
 type receiveDestination struct {

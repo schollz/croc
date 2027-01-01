@@ -141,7 +141,7 @@ func TestRelayCapabilityExpiryAndMixedPortRegistration(t *testing.T) {
 }
 
 func TestRelayCapabilityReplayDuringExpirySecond(t *testing.T) {
-	set := readyCapabilitySet(t, 2)
+	set := readyCapabilitySet(t, 3)
 	now := time.Unix(1_900_000_000, 500_000_000)
 	set.now = func() time.Time { return now }
 
@@ -153,15 +153,16 @@ func TestRelayCapabilityReplayDuringExpirySecond(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Token expiry is checked at whole-second granularity (payload.Expires < now.Unix()),
-	// so the token stays valid through the end of its expiry second.
-	now = time.Unix(1_900_000_000, 500_000_000).Add(fastAdmissionTTL)
+	now = now.Add(fastAdmissionTTL)
+	if err := set.verifyAndUse("192.0.2.1", "room-1", token); err != nil {
+		t.Fatalf("unused suffix rejected during the expiry second: %v", err)
+	}
 	if err := set.verifyAndUse("192.0.2.1", "room-0", token); err == nil {
 		t.Fatal("capability replay was accepted during the expiry second")
 	}
 
 	now = time.Unix(now.Unix()+1, 0)
-	if err := set.verifyAndUse("192.0.2.1", "room-1", token); err == nil {
+	if err := set.verifyAndUse("192.0.2.1", "room-2", token); err == nil {
 		t.Fatal("expired capability was accepted")
 	}
 	fresh, err := set.issue("192.0.2.1", "fresh")

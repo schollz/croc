@@ -1845,6 +1845,33 @@ func TestZipDirectoryHonoursIgnoredPaths(t *testing.T) {
 	}
 }
 
+func TestUnzipDirectoryRenamePreservesModTimes(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "test.zip")
+	incoming := time.Date(2023, 2, 1, 10, 30, 0, 0, time.UTC)
+	if err := createTestZipWithModTime(archive, incoming); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(dir, "test", "subdir")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(folder, "file2.txt")
+	if err := os.WriteFile(original, []byte("local"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	local := incoming.Add(-time.Hour)
+	if err := os.Chtimes(original, local, local); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnzipDirectoryContext(WithRenameExisting(t.Context()), dir, archive); err != nil {
+		t.Fatal(err)
+	}
+	verifyFileModTime(t, original, local)
+	verifyFileModTime(t, filepath.Join(folder, "file2 (1).txt"), incoming)
+	verifyFileModTime(t, folder, incoming)
+}
+
 func TestUnzipDirectoryOverwritePromptReplacesStdin(t *testing.T) {
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "test.zip")
