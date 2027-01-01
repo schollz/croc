@@ -47,7 +47,7 @@ type RelayCapabilitySet struct {
 	required   int32
 	registered atomic.Int32
 	mu         sync.Mutex
-	used       map[string]time.Time
+	used       map[string]int64 // inclusive expiry in Unix seconds, like fastAdmissionPayload.Expires
 	now        func() time.Time
 }
 
@@ -70,7 +70,7 @@ func NewRelayCapabilitySet(maxStreams int) (*RelayCapabilitySet, error) {
 		instance:   base64.RawURLEncoding.EncodeToString(instanceBytes),
 		maxStreams: maxStreams,
 		required:   int32(maxStreams + 1),
-		used:       make(map[string]time.Time),
+		used:       make(map[string]int64),
 		now:        time.Now,
 	}, nil
 }
@@ -129,10 +129,6 @@ func (s *RelayCapabilitySet) verifyAndUse(source, room, token string) error {
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return errors.New("invalid relay capability")
 	}
-	now := s.now()
-	if payload.Instance != s.instance || payload.Source != source || payload.Expires < now.Unix() || payload.Max <= 0 || payload.Max > s.maxStreams {
-		return errors.New("expired or mismatched relay capability")
-	}
 	prefix := payload.Parent + "-"
 	if !strings.HasPrefix(room, prefix) {
 		return errors.New("relay capability room mismatch")
@@ -144,15 +140,21 @@ func (s *RelayCapabilitySet) verifyAndUse(source, room, token string) error {
 	useKey := payload.Nonce + ":" + strconv.Itoa(suffix)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Check expiry under the same lock as pruning. Another admission may
+	// have pruned this token while we were waiting for the lock.
+	now := s.now().Unix()
+	if payload.Instance != s.instance || payload.Source != source || payload.Expires < now || payload.Max <= 0 || payload.Max > s.maxStreams {
+		return errors.New("expired or mismatched relay capability")
+	}
 	for used, expiry := range s.used {
-		if expiry.Unix() < now.Unix() {
+		if expiry < now {
 			delete(s.used, used)
 		}
 	}
 	if _, replayed := s.used[useKey]; replayed {
 		return errors.New("relay capability was replayed")
 	}
-	s.used[useKey] = time.Unix(payload.Expires, 0)
+	s.used[useKey] = payload.Expires
 	return nil
 }
 

@@ -20,6 +20,14 @@ type zipReceiveEntry struct {
 	skipReason  error
 }
 
+// directory is the directory this entry needs in both staging and the destination.
+func (entry zipReceiveEntry) directory() string {
+	if entry.Kind == receivefs.KindDirectory {
+		return entry.Path
+	}
+	return path.Dir(entry.Path)
+}
+
 func planZipSymlinks(ctx context.Context, files []*zip.File, entries []receivefs.Entry, limit int64) ([]zipReceiveEntry, error) {
 	plan := make([]zipReceiveEntry, len(entries))
 	for i, entry := range entries {

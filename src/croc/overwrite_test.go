@@ -519,7 +519,8 @@ func TestRenameSkipsImplicitArchiveDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := overwriteTestClient(t, FileInfo{Name: "input.zip", FolderRemote: ".", TempFile: true}, Options{
-		HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true,
+		// Rename takes precedence when both options are set.
+		HashAlgorithm: defaultHashAlgorithm, NoPrompt: true, Rename: true, Overwrite: true,
 	})
 	if err := client.extractReceivedArchives(); err != nil {
 		t.Fatal(err)
@@ -805,7 +806,11 @@ func writeTestSymlinkZip(t *testing.T, name, link, target string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	writer := zip.NewWriter(file)
 	header := &zip.FileHeader{Name: link, Method: zip.Store}
 	header.SetMode(os.ModeSymlink | 0o777)

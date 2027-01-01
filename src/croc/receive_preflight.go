@@ -7,7 +7,6 @@ import (
 	"path"
 	"strings"
 
-	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/termui"
 	"github.com/schollz/croc/v11/src/utils"
@@ -85,11 +84,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		if !file.completedBefore && !file.written {
 			c.numberOfUnchangedFiles++
 		}
-		if !file.ModTime.IsZero() && file.Symlink == "" {
-			if err := root.Chtimes(destination, file.ModTime, file.ModTime); err != nil {
-				log.Warnf("chtimes: %v", err)
-			}
-		}
+		file.restoreModTime(root, destination)
 		return receiveDecision{}, nil
 	}
 	textArtifact := c.Options.SendingText && strings.HasPrefix(path.Base(file.Name), "croc-stdin-")
