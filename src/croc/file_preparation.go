@@ -8,6 +8,7 @@ import (
 
 	log "github.com/schollz/croc/v11/src/logger"
 	"github.com/schollz/croc/v11/src/message"
+	"github.com/schollz/croc/v11/src/utils"
 )
 
 type filePrepared struct {
@@ -33,13 +34,8 @@ func sourceFilePath(fileInfo FileInfo) string {
 }
 
 func sourceInfoMatches(expected FileInfo, before, after os.FileInfo) bool {
-	if before == nil || after == nil {
-		return false
-	}
-	return expected.Size == before.Size() && expected.ModTime.Equal(before.ModTime()) &&
-		expected.Mode == before.Mode() && before.Size() == after.Size() &&
-		before.ModTime().Equal(after.ModTime()) && before.Mode() == after.Mode() &&
-		os.SameFile(before, after)
+	return utils.SameFileInfo(before, after) && expected.Size == before.Size() &&
+		expected.ModTime.Equal(before.ModTime()) && expected.Mode == before.Mode()
 }
 
 func (c *Client) prepareFile(index int, algorithm string, scratch *filePreparationScratch) error {

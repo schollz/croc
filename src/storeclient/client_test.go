@@ -196,6 +196,44 @@ func TestUploadRejectsSourceChangedAfterHashing(t *testing.T) {
 	}
 }
 
+func TestStoredUploadRejectsReplacedSource(t *testing.T) {
+	client, origin := testStack(t)
+	for _, test := range []struct {
+		name, before, after, status string
+	}{
+		{"replaced after hashing", "original", "modified", "Reserving"},
+		{"replaced before hashing", "original", "modified", "Hashing"},
+		{"empty file replaced", "", "", "Reserving"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "data.txt")
+			require.NoError(t, os.WriteFile(source, []byte(test.before), 0600))
+			before, err := os.Stat(source)
+			require.NoError(t, err)
+
+			replaced, chunkSent := false, false
+			result, err := client.Upload(t.Context(), origin, []string{source}, Callbacks{
+				Status: func(status string) {
+					if !replaced && strings.HasPrefix(status, test.status) {
+						replaced = true
+						require.NoError(t, os.WriteFile(source+".new", []byte(test.after), 0600))
+						require.NoError(t, os.Chtimes(source+".new", before.ModTime(), before.ModTime()))
+						require.NoError(t, os.Rename(source+".new", source))
+					}
+				},
+				Progress: func(Progress) { chunkSent = true },
+			})
+			require.True(t, replaced)
+			require.ErrorContains(t, err, "source changed")
+			require.False(t, chunkSent)
+			_, _, err = client.Inspect(t.Context(), result.Share)
+			var httpErr *HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusGone, httpErr.StatusCode)
+		})
+	}
+}
+
 func TestStoredReceivePreservesDestinationCreatedAfterApproval(t *testing.T) {
 	client, origin := testStack(t)
 	ctx := t.Context()
