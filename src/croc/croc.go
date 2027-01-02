@@ -209,7 +209,6 @@ type SimpleMessage struct {
 
 // Client holds the state of the croc transfer
 type Client struct {
-	receiveChoices                  map[int]bool
 	reservedNames                   utils.ReservedNames
 	warnedSymlinks                  map[symlinkIdentity]struct{}
 	warningOutput                   io.Writer
@@ -245,6 +244,7 @@ type Client struct {
 	CurrentFileChunkRanges []int64
 	CurrentFileChunkCount  int
 	CurrentFileIsClosed    bool
+	receiveWrites          *receiveWrites
 	lastRequest            *fileRequest
 	LastFolder             string
 
@@ -371,6 +371,10 @@ type FileInfo struct {
 	// declined is set on the receiver when the user refuses to overwrite
 	// or resume the file, so nothing was written for it.
 	declined bool
+	// replaceable is the local file that the receiver may write to without
+	// asking: the file croc wrote, as croc left it, or the existing file
+	// that the user agreed to replace.
+	replaceable *receiveFileVersion
 	// skipReason is receiver-local; manifest indexes remain unchanged.
 	skipReason error
 
@@ -845,7 +849,6 @@ func (c *Client) resetForReconnectAttempt(attempt int) error {
 	c.peerImplicitTailcatReady = false
 	c.resetExactHashes()
 	c.bundles = bundleClientState{}
-	c.receiveChoices = nil
 	c.clearIncomingFileManifest()
 	c.tailcat.peerCapable = false
 	c.tailcat.peerRequired = false
@@ -3299,16 +3302,28 @@ func (c *Client) recipientInitializeFile() (err error) {
 	if err != nil {
 		return err
 	}
-	c.CurrentFileChunkRanges = []int64{}
+	var prior *receiveContents
+	if approved := offered.replaceable; approved != nil {
+		if !os.SameFile(approved.info, stat) || !sameVersion(approved.info, stat) {
+			return fmt.Errorf("receive destination %q changed before opening it for transfer", pathToFile)
+		}
+		prior = approved.contents
+	}
 	if stat.Size() != offered.Size {
 		if err := c.CurrentFile.Truncate(offered.Size); err != nil {
 			return fmt.Errorf("could not truncate %s: %w", pathToFile, err)
 		}
-	} else if !c.retryingFile() && !c.Options.Stdout {
-		// Resume only once. A failed verification needs a full copy, as
-		// does --stdout, which prints before the next verification.
-		c.CurrentFileChunkRanges = utils.MissingChunksFile(c.CurrentFile, offered.Size, models.TCP_BUFFER_SIZE/2)
 	}
+	// Resume only once. A failed verification needs a full copy, as
+	// does --stdout, which prints before the next verification.
+	scanMissing := stat.Size() == offered.Size && !c.retryingFile() && !c.Options.Stdout
+	c.receiveWrites, c.CurrentFileChunkRanges, err = trackReceiveWrites(c.CurrentFile, stat.Size(), offered.Size, scanMissing, prior)
+	if err != nil {
+		return err
+	}
+	// The open file now owns its block snapshot until it closes.
+	c.FilesToTransfer[c.FilesToTransferCurrentNum].replaceable = nil
+	delete(c.receiveDestinations, offered.receiveIdentity())
 	return c.recordReceiveWrite(c.FilesToTransferCurrentNum, pathToFile, c.CurrentFile)
 }
 
@@ -3750,12 +3765,12 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 			}
 			return
 		}
-		receiveFile := c.CurrentFile
+		receiveFile, writes := c.CurrentFile, c.receiveWrites
 		c.receiveMutex.Unlock()
 
-		// os.File supports concurrent WriteAt calls. Keep disk I/O outside the
-		// state lock so all relay connections can write in parallel.
-		_, err = receiveFile.WriteAt(data[8:], positionInt64)
+		// Keep disk I/O outside the client state lock. The file writer serializes
+		// the checks and writes from all relay connections.
+		_, err = writes.WriteAt(data[8:], positionInt64)
 		if err != nil {
 			attempt.report(err)
 			return

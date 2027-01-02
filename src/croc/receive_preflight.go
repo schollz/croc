@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path"
@@ -83,6 +84,8 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		matches = targetErr == nil && target == cleanTarget
 	}
 	if matches {
+		c.FilesToTransfer[index].replaceable = nil
+		delete(c.receiveDestinations, file.receiveIdentity())
 		if c.FilesHasFinished == nil {
 			c.FilesHasFinished = make(map[int]struct{})
 		}
@@ -94,7 +97,13 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		return receiveDecision{}, nil
 	}
 	textArtifact := c.Options.SendingText && strings.HasPrefix(path.Base(file.Name), "croc-stdin-")
-	if exists && !textArtifact && c.Options.Rename && !file.written {
+	// Look again: hashing can take minutes, and the user may replace the file.
+	foreign := exists && !textArtifact && !file.mayReplace(c.clientContext(), root)
+	if foreign || !exists {
+		c.FilesToTransfer[index].replaceable = nil
+		delete(c.receiveDestinations, file.receiveIdentity())
+	}
+	if foreign && c.Options.Rename {
 		name, err := c.unusedReceiveName(root, index)
 		if err != nil {
 			return receiveDecision{}, err
@@ -104,7 +113,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 		c.FilesToTransfer[index].renameDestination(name)
 		return receiveDecision{requested: true, fresh: true}, nil
 	}
-	if exists && !textArtifact && !c.Options.Overwrite && !c.Options.Rename && !c.receiveChoices[index] {
+	if foreign && !c.Options.Overwrite {
 		accepted, err := c.askReceiveOverwrite(c.clientContext(), root, file, file.Size > 0 && file.Symlink == "" && stat.Mode().IsRegular())
 		if err != nil {
 			return receiveDecision{}, err
@@ -113,10 +122,7 @@ func (c *Client) preflightReceiveFile(index int) (receiveDecision, error) {
 			c.FilesToTransfer[index].declined = true
 			return receiveDecision{}, nil
 		}
-		if c.receiveChoices == nil {
-			c.receiveChoices = make(map[int]bool)
-		}
-		c.receiveChoices[index] = true
+		c.FilesToTransfer[index].replaceable = &receiveFileVersion{info: stat}
 	}
 	return receiveDecision{requested: true, fresh: !exists}, nil
 }
@@ -132,7 +138,7 @@ func (c *Client) unusedReceiveName(root *receivefs.Root, index int) (string, err
 			c.reservedNames.Reserve(folder.FolderRemote)
 		}
 	}
-	name, err := c.reservedNames.Next(root, path.Join(file.FolderRemote, file.Name))
+	name, err := c.reservedNames.Next(root, path.Join(file.FolderRemote, cmp.Or(file.offeredName, file.Name)))
 	if err != nil {
 		return "", err
 	}

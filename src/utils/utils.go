@@ -598,10 +598,20 @@ func MissingChunks(fname string, fsize int64, chunkSize int) (chunkRanges []int6
 // MissingChunksFile is MissingChunks for a file the caller already opened. It
 // reads from offset 0 without moving f's offset and leaves f open.
 func MissingChunksFile(f *os.File, fsize int64, chunkSize int) (chunkRanges []int64) {
+	chunkRanges, _ = InspectMissingChunksFile(f, fsize, chunkSize, nil)
+	return chunkRanges
+}
+
+// InspectMissingChunksFile also reports each block to inspect, when provided.
+// The block's buffer is reused after inspect returns.
+func InspectMissingChunksFile(f *os.File, fsize int64, chunkSize int, inspect func(offset int64, block []byte) error) (chunkRanges []int64, err error) {
 	fname := f.Name()
 	fstat, err := f.Stat()
-	if err != nil || fstat.Size() != fsize {
-		return
+	if err != nil {
+		return nil, err
+	}
+	if fstat.Size() != fsize {
+		return nil, fmt.Errorf("%s changed size while checking missing chunks", fname)
 	}
 	r := io.NewSectionReader(f, 0, fsize)
 
@@ -629,10 +639,15 @@ func MissingChunksFile(f *os.File, fsize int64, chunkSize int) (chunkRanges []in
 	for currentLocation < fsize {
 		bytesread, readErr := io.ReadFull(r, buffer)
 		if readErr != nil && readErr != io.ErrUnexpectedEOF && readErr != io.EOF {
-			return nil
+			return nil, readErr
 		}
 		if bytesread == 0 {
 			break
+		}
+		if inspect != nil {
+			if err := inspect(currentLocation, buffer[:bytesread]); err != nil {
+				return nil, err
+			}
 		}
 		if allZero(buffer[:bytesread]) {
 			if runCount == 0 {
@@ -650,11 +665,14 @@ func MissingChunksFile(f *os.File, fsize int64, chunkSize int) (chunkRanges []in
 			break
 		}
 	}
+	if inspect != nil && currentLocation != fsize {
+		return nil, io.ErrUnexpectedEOF
+	}
 	flushRun()
 	if showProgress && bar != nil {
 		bar.Finish()
 	}
-	return
+	return chunkRanges, nil
 }
 
 func allZero(data []byte) bool {
