@@ -97,6 +97,13 @@ func Exists(name string) bool {
 	return true
 }
 
+// SameFileInfo reports whether both snapshots describe the same, unmodified file.
+func SameFileInfo(before, after os.FileInfo) bool {
+	return before != nil && after != nil && before.Size() == after.Size() &&
+		before.ModTime().Equal(after.ModTime()) && before.Mode() == after.Mode() &&
+		os.SameFile(before, after)
+}
+
 // NumberedFilename inserts a copy number before the last extension. Leading
 // dots belong to the basename, so ".env" stays hidden as ".env (1)".
 func NumberedFilename(name string, n int) string {

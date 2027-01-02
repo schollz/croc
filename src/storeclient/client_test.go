@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,8 @@ func BenchmarkStoredChunkUploadConcurrency(b *testing.B) {
 	require.NoError(b, err)
 	require.NoError(b, handle.Truncate(chunks*storecrypto.ChunkSize))
 	require.NoError(b, handle.Close())
+	info, err := os.Lstat(path)
+	require.NoError(b, err)
 	key, err := storecrypto.GenerateKey()
 	require.NoError(b, err)
 	refs := make([]storecrypto.ChunkRef, chunks)
@@ -44,7 +47,7 @@ func BenchmarkStoredChunkUploadConcurrency(b *testing.B) {
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 	})}}
 	result := UploadResult{Share: storecrypto.Share{Origin: "https://store.test", ID: "benchmark", MasterKey: key}}
-	file := uploadFile{path: path, manifest: storecrypto.ManifestFile{Name: "upload.bin", Size: chunks * storecrypto.ChunkSize, ChunkCount: chunks}}
+	file := uploadFile{path: path, info: info, manifest: storecrypto.ManifestFile{Name: "upload.bin", Size: chunks * storecrypto.ChunkSize, ChunkCount: chunks}}
 
 	b.Run("sequential", func(b *testing.B) {
 		for iteration := 0; iteration < b.N; iteration++ {
@@ -159,6 +162,76 @@ func TestUploadReplacesUnicodeSpacesInNames(t *testing.T) {
 	require.NoError(t, os.WriteFile(plain, []byte("y"), 0o600))
 	_, err = client.Upload(context.Background(), origin, []string{input, plain}, Callbacks{})
 	assert.ErrorContains(t, err, "duplicate stored-transfer filename")
+}
+
+func TestUploadRejectsSourceChangedAfterHashing(t *testing.T) {
+	client, origin := testStack(t)
+	for _, test := range []struct {
+		name, before, after, status string
+	}{
+		{"rewritten after hashing", "original", "modified", "Reserving"},
+		{"grown before hashing", "original", "original and more", "Hashing"},
+		{"empty file grown before hashing", "", "no longer empty", "Hashing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "data.txt")
+			require.NoError(t, os.WriteFile(source, []byte(test.before), 0600))
+			earlier := time.Now().Add(-time.Hour)
+			require.NoError(t, os.Chtimes(source, earlier, earlier))
+
+			changed := false
+			result, err := client.Upload(t.Context(), origin, []string{source}, Callbacks{Status: func(status string) {
+				if !changed && strings.HasPrefix(status, test.status) {
+					changed = true
+					require.NoError(t, os.WriteFile(source, []byte(test.after), 0600))
+				}
+			}})
+			require.True(t, changed)
+			require.ErrorContains(t, err, "source changed")
+			_, _, err = client.Inspect(t.Context(), result.Share)
+			var httpErr *HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusGone, httpErr.StatusCode)
+		})
+	}
+}
+
+func TestStoredUploadRejectsReplacedSource(t *testing.T) {
+	client, origin := testStack(t)
+	for _, test := range []struct {
+		name, before, after, status string
+	}{
+		{"replaced after hashing", "original", "modified", "Reserving"},
+		{"replaced before hashing", "original", "modified", "Hashing"},
+		{"empty file replaced", "", "", "Reserving"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "data.txt")
+			require.NoError(t, os.WriteFile(source, []byte(test.before), 0600))
+			before, err := os.Stat(source)
+			require.NoError(t, err)
+
+			replaced, chunkSent := false, false
+			result, err := client.Upload(t.Context(), origin, []string{source}, Callbacks{
+				Status: func(status string) {
+					if !replaced && strings.HasPrefix(status, test.status) {
+						replaced = true
+						require.NoError(t, os.WriteFile(source+".new", []byte(test.after), 0600))
+						require.NoError(t, os.Chtimes(source+".new", before.ModTime(), before.ModTime()))
+						require.NoError(t, os.Rename(source+".new", source))
+					}
+				},
+				Progress: func(Progress) { chunkSent = true },
+			})
+			require.True(t, replaced)
+			require.ErrorContains(t, err, "source changed")
+			require.False(t, chunkSent)
+			_, _, err = client.Inspect(t.Context(), result.Share)
+			var httpErr *HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusGone, httpErr.StatusCode)
+		})
+	}
 }
 
 func TestStoredReceivePreservesDestinationCreatedAfterApproval(t *testing.T) {

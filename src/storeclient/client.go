@@ -375,6 +375,9 @@ func prepareUpload(
 				filePath,
 			)
 		}
+		// Windows looks up a file's identity on first comparison. Load it now,
+		// before the path can be replaced.
+		os.SameFile(info, info)
 		name := receivefs.PlainSpaces(filepath.Base(filePath))
 		if _, exists := names[name]; exists {
 			return preparedUpload{}, fmt.Errorf(
@@ -598,6 +601,9 @@ func (c *Client) uploadFile(
 		return sent, err
 	}
 	defer handle.Close()
+	if err = file.validateUnchanged(handle); err != nil {
+		return sent, err
+	}
 	workerCount := min(storedTransferWorkers, file.manifest.ChunkCount)
 	if workerCount == 0 {
 		return sent, nil
@@ -673,7 +679,23 @@ func (c *Client) uploadFile(
 		})
 	}
 	wg.Wait()
+	if firstErr == nil {
+		firstErr = file.validateUnchanged(handle)
+	}
 	return sent, firstErr
+}
+
+// validateUnchanged rejects a source modified or replaced since it was listed.
+// The uploaded contents may no longer match the hash that recipients verify.
+func (f uploadFile) validateUnchanged(handle *os.File) error {
+	current, err := handle.Stat()
+	if err != nil {
+		return err
+	}
+	if !utils.SameFileInfo(f.info, current) {
+		return fmt.Errorf("source changed while uploading: %s", f.path)
+	}
+	return nil
 }
 
 func (c *Client) completeUpload(
