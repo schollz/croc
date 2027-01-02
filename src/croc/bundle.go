@@ -694,7 +694,7 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 		}
 	}
 	// The owner cannot change accepted names during this commit. Validate their
-	// portable collisions once, then recheck each actual filesystem destination.
+	// portable collisions once; publication checks each filesystem destination.
 	if _, _, err = validateReceiveMetadata(c.FilesToTransfer, c.EmptyFoldersToTransfer); err != nil {
 		return err
 	}
@@ -704,19 +704,25 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 	publisher := root.NewPublisher()
 	// Runs before the deferred stage removal, which needs its directory closed.
 	defer func() { result = errors.Join(result, publisher.Close()) }()
+	folders := make(map[string]struct{})
 	for i, index := range s.request.Indices {
 		if err = c.bundleContextErr(); err != nil {
 			return err
 		}
 		info := c.FilesToTransfer[index]
 		destination := path.Join(info.FolderRemote, info.Name)
-		if err = root.MkdirAll(path.Dir(destination), 0o777); err != nil {
-			return err
+		folder := path.Dir(destination)
+		if _, created := folders[folder]; !created {
+			if err = root.MkdirAll(folder, 0o777); err != nil {
+				return err
+			}
+			folders[folder] = struct{}{}
 		}
-		if err = recheckBundleDestination(root, info); err != nil {
-			return err
-		}
+		// Publishing rejects symlinked components and never replaces an entry.
 		if err = publisher.Publish(staged[i], destination); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("bundle destination appeared after preflight: %s: %w", destination, err)
+			}
 			return fmt.Errorf("publish bundle member %q: %w", destination, err)
 		}
 		c.FilesHasFinished[index] = struct{}{}
@@ -787,20 +793,6 @@ func prepareBundleStage(root *receivefs.Root, name string, info FileInfo) error 
 	}
 	if !info.ModTime.IsZero() {
 		return root.Chtimes(name, info.ModTime, info.ModTime)
-	}
-	return nil
-}
-
-func recheckBundleDestination(root *receivefs.Root, file FileInfo) error {
-	destination := path.Join(file.FolderRemote, file.Name)
-	if err := root.RejectSymlinkPath(destination); err != nil {
-		return err
-	}
-	if _, err := root.Lstat(destination); !os.IsNotExist(err) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("bundle destination appeared after preflight: %s", destination)
 	}
 	return nil
 }

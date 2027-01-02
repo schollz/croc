@@ -118,6 +118,30 @@ func TestBundleSourceChangeAborts(t *testing.T) {
 	}
 }
 
+func TestBundleRefusesSymlinkedDestinations(t *testing.T) {
+	for _, link := range []string{"folder", "a.bin"} {
+		t.Run(link, func(t *testing.T) {
+			c := bundleTestClient(t)
+			prepareTestBundle(t, c)
+			t.Chdir(t.TempDir())
+			c.Options.IsSender = false
+			if link == "folder" {
+				c.FilesToTransfer[0].FolderRemote = link
+			}
+			outside := t.TempDir()
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if err := c.verifyAndCommitBundle(c.bundleState().spool); err == nil {
+				t.Fatal("symlinked destination accepted")
+			}
+			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+				t.Fatalf("published through symlink: %v", entries)
+			}
+		})
+	}
+}
+
 func TestBundleVerifyBeforePublicationAndCleanup(t *testing.T) {
 	for _, corruption := range []string{"payload", "member", "none"} {
 		t.Run(corruption, func(t *testing.T) {
@@ -248,6 +272,8 @@ func TestBundleCommitConflictRetainsCompletedPrefix(t *testing.T) {
 	}
 	if err := c.verifyAndCommitBundle(c.bundleState().spool); err == nil {
 		t.Fatal("late destination collision accepted")
+	} else if !strings.Contains(err.Error(), "appeared after preflight") {
+		t.Fatal("unexpected collision error", err)
 	}
 	for i := range 2 {
 		if _, err := os.Stat(c.FilesToTransfer[i].Name); err != nil {
