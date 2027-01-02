@@ -5,13 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path"
-	"strconv"
-	"strings"
 	"time"
 
 	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/utils"
 )
 
 // TCP_BUFFER_SIZE is the maximum packet size
@@ -49,96 +45,9 @@ var publicDNS = []string{
 	"[2620:119:53::53]",      // Cisco OpenDNS
 }
 
-func getConfigFile(requireValidPath bool) (fname string, err error) {
-	configFile, err := utils.GetConfigDir(requireValidPath)
-	if err != nil {
-		return
-	}
-	fname = path.Join(configFile, "internal-dns")
-	return
-}
-
 func init() {
 	log.SetLevel("info")
 	log.SetOutput(os.Stderr)
-	var args []string
-	if len(os.Args) > 1 {
-		args = os.Args[1:]
-	}
-	configureInternalDNS(args)
-	log.Trace("Using internal DNS: ", INTERNAL_DNS)
-}
-
-func parseBoolFlag(arg, name string) (value, ok bool) {
-	trimmed, hasPrefix := strings.CutPrefix(arg, "--")
-	if !hasPrefix {
-		trimmed, hasPrefix = strings.CutPrefix(arg, "-")
-		if !hasPrefix {
-			return false, false
-		}
-	}
-	if trimmed == name {
-		return true, true
-	}
-	raw, hasEq := strings.CutPrefix(trimmed, name+"=")
-	if !hasEq {
-		return false, false
-	}
-	parsed, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, false
-	}
-	return parsed, true
-}
-
-func isHelpOrVersionFlag(arg string) bool {
-	switch arg {
-	case "-h", "-help", "--help", "-v", "-version", "--version":
-		return true
-	default:
-		return false
-	}
-}
-
-func configureInternalDNS(args []string) {
-	var internalDNS, internalDNSSet, doRemember, helpOrVersion bool
-	for _, arg := range args {
-		if arg == "--" {
-			break
-		}
-		if isHelpOrVersionFlag(arg) {
-			helpOrVersion = true
-			continue
-		}
-		if v, ok := parseBoolFlag(arg, "internal-dns"); ok {
-			internalDNS = v
-			internalDNSSet = true
-			continue
-		}
-		if v, ok := parseBoolFlag(arg, "remember"); ok {
-			doRemember = v
-		}
-	}
-	if doRemember && !helpOrVersion {
-		if internalDNS {
-			if fname, err := getConfigFile(true); err == nil {
-				_ = os.WriteFile(fname, nil, 0o600)
-			}
-		} else if fname, err := getConfigFile(false); err == nil {
-			_ = os.Remove(fname)
-		}
-		INTERNAL_DNS = internalDNS
-		return
-	}
-	if internalDNSSet {
-		INTERNAL_DNS = internalDNS
-		return
-	}
-	if fname, err := getConfigFile(false); err == nil {
-		INTERNAL_DNS = utils.Exists(fname)
-		return
-	}
-	INTERNAL_DNS = false
 }
 
 // ResolveRelayAddress applies the optional built-in DNS resolver to a direct

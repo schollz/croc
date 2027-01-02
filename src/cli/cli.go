@@ -51,6 +51,7 @@ func RunContext(ctx context.Context) (err error) {
 
 	app := newApp()
 	app.OnParsed = func(c *cli.Context) {
+		applyInternalDNS(c)
 		output, colorEnabled := termui.Output(os.Stderr)
 		showStartupMessage(c, output, colorEnabled, comm.LookupTXTWithProxy)
 	}
@@ -252,6 +253,7 @@ func newApp() *cli.App {
 	app.EnableBashCompletion = true
 	app.HideHelp = false
 	app.HideVersion = false
+	app.OnParsed = applyInternalDNS
 	app.Action = func(c *cli.Context) error {
 		if c.Args().First() == "serve" {
 			return errors.New("the web server has moved to the standalone croc-web binary")
@@ -409,6 +411,51 @@ func getReceiveConfigFile(requireValidPath bool) (string, error) {
 		return "", err
 	}
 	return path.Join(configFile, "receive.json"), nil
+}
+
+func getInternalDNSConfigFile(requireValidPath bool) (string, error) {
+	configDir, err := utils.GetConfigDir(requireValidPath)
+	if err != nil || configDir == "" {
+		return "", err
+	}
+	return filepath.Join(configDir, "internal-dns"), nil
+}
+
+func resolveInternalDNS(c *cli.Context) bool {
+	if c.IsSet("internal-dns") || c.Bool("remember") {
+		return c.Bool("internal-dns")
+	}
+	configFile, err := getInternalDNSConfigFile(false)
+	if err != nil || configFile == "" {
+		return false
+	}
+	return utils.Exists(configFile)
+}
+
+func applyInternalDNS(c *cli.Context) {
+	models.INTERNAL_DNS = resolveInternalDNS(c)
+	log.Trace("Using internal DNS: ", models.INTERNAL_DNS)
+}
+
+func saveInternalDNSConfigFile(configFile string, enabled bool) error {
+	if configFile == "" {
+		return nil
+	}
+	if enabled {
+		return writePrivateConfigFile(configFile, nil)
+	}
+	if err := os.Remove(configFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func saveInternalDNSConfig(enabled bool) error {
+	configFile, err := getInternalDNSConfigFile(enabled)
+	if err != nil {
+		return err
+	}
+	return saveInternalDNSConfigFile(configFile, enabled)
 }
 
 func determinePass(c *cli.Context) (pass string) {
@@ -1123,6 +1170,9 @@ func saveConfig(c *cli.Context, crocOptions croc.Options) {
 			return
 		}
 		log.Debugf("wrote %s", configFile)
+		if err = saveInternalDNSConfig(c.Bool("internal-dns")); err != nil {
+			log.Error(err)
+		}
 	}
 }
 
@@ -1232,6 +1282,21 @@ Run croc with no argument and paste the link at the prompt, or use:
 	if err != nil && doRemember {
 		return
 	}
+	var internalDNSFile string
+	if doRemember {
+		if abs, absErr := filepath.Abs(configFile); absErr == nil {
+			configFile = abs
+		}
+		internalDNSFile, err = getInternalDNSConfigFile(c.Bool("internal-dns"))
+		if err != nil {
+			return
+		}
+		if internalDNSFile != "" {
+			if abs, absErr := filepath.Abs(internalDNSFile); absErr == nil {
+				internalDNSFile = abs
+			}
+		}
+	}
 	var rememberedOptions croc.Options
 	if b, errOpen := os.ReadFile(configFile); errOpen == nil && !doRemember {
 		err = json.Unmarshal(b, &rememberedOptions)
@@ -1318,6 +1383,10 @@ Run croc with no argument and paste the link at the prompt, or use:
 			return
 		}
 		log.Debugf("wrote %s", configFile)
+		if err = saveInternalDNSConfigFile(internalDNSFile, c.Bool("internal-dns")); err != nil {
+			log.Error(err)
+			return
+		}
 	}
 
 	err = cr.Receive()
