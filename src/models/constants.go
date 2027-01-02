@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path"
 	"time"
 
 	log "github.com/schollz/croc/v11/src/logger"
-	"github.com/schollz/croc/v11/src/utils"
 )
 
 // TCP_BUFFER_SIZE is the maximum packet size
@@ -47,43 +45,9 @@ var publicDNS = []string{
 	"[2620:119:53::53]",      // Cisco OpenDNS
 }
 
-func getConfigFile(requireValidPath bool) (fname string, err error) {
-	configFile, err := utils.GetConfigDir(requireValidPath)
-	if err != nil {
-		return
-	}
-	fname = path.Join(configFile, "internal-dns")
-	return
-}
-
 func init() {
 	log.SetLevel("info")
 	log.SetOutput(os.Stderr)
-	doRemember := false
-	for _, flag := range os.Args {
-		if flag == "--internal-dns" {
-			INTERNAL_DNS = true
-			break
-		}
-		if flag == "--remember" {
-			doRemember = true
-		}
-	}
-	if doRemember {
-		// save in config file
-		fname, err := getConfigFile(true)
-		if err == nil {
-			f, _ := os.Create(fname)
-			f.Close()
-		}
-	}
-	if !INTERNAL_DNS {
-		fname, err := getConfigFile(false)
-		if err == nil {
-			INTERNAL_DNS = utils.Exists(fname)
-		}
-	}
-	log.Trace("Using internal DNS: ", INTERNAL_DNS)
 }
 
 // ResolveRelayAddress applies the optional built-in DNS resolver to a direct

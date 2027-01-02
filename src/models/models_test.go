@@ -164,17 +164,6 @@ func TestLookupFunction(t *testing.T) {
 	}
 }
 
-func TestGetConfigFile(t *testing.T) {
-	fname, err := getConfigFile(false)
-	if err != nil {
-		t.Skip("Could not get config directory")
-	}
-
-	if !strings.HasSuffix(fname, "internal-dns") {
-		t.Errorf("Expected config file to end with 'internal-dns', got %s", fname)
-	}
-}
-
 func TestDefaultRelaysKeepHostnames(t *testing.T) {
 	for _, address := range []string{DEFAULT_RELAY, DEFAULT_RELAY6} {
 		host, port, err := net.SplitHostPort(address)
