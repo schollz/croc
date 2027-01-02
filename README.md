@@ -206,6 +206,7 @@ go install github.com/schollz/croc/v11@latest
 Community made desktop apps:
 
 - [CrocApp](https://github.com/bakirgdev/CrocApp) — unofficial native SwiftUI app for Mac, iPhone and iPad ([App Store](https://apps.apple.com/app/crocapp/id6805675003)); embeds croc in-process for send/receive, QR codes, the share sheet and relay hosting.
+- [DataBeam](https://github.com/vinay-winai/DataBeam) (**Windows, macOS, Linux, Android**) — Native GUI app combining `croc` and Iroh `sendme` for resumable transfers across network switches and restarts, QR, device pairing, offline LAN, local hotspot and more ([Website](https://wisesloth.pages.dev/DataBeam/)).
 
 ## Usage
 
