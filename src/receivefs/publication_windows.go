@@ -26,7 +26,7 @@ func (r *Root) publishAfterLinkError(staged, destination string, linkErr error) 
 		return err
 	}
 	defer dir.Close()
-	err = renameNoReplace(windows.Handle(dir.Fd()), filepath.Base(staged), filepath.Base(destination))
+	err = renameNoReplace(windows.Handle(dir.Fd()), filepath.Base(staged), windows.Handle(dir.Fd()), filepath.Base(destination))
 	if err != nil {
 		if status, ok := err.(windows.NTStatus); ok {
 			err = status.Errno()
@@ -36,22 +36,31 @@ func (r *Root) publishAfterLinkError(staged, destination string, linkErr error) 
 	return nil
 }
 
-func renameNoReplace(parent windows.Handle, from, to string) error {
+// renameNoReplace moves a regular file between two pinned directories. It fails
+// if the destination name exists or the source is itself a link.
+func renameNoReplace(fromParent windows.Handle, from string, toParent windows.Handle, to string) error {
 	name, err := windows.NewNTUnicodeString(from)
 	if err != nil {
 		return err
 	}
-	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: fromParent, ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	var file windows.Handle
 	var status windows.IO_STATUS_BLOCK
-	err = windows.NtCreateFile(&file, windows.DELETE|windows.SYNCHRONIZE, &attrs, &status, nil, 0,
+	err = windows.NtCreateFile(&file, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, &attrs, &status, nil, 0,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
 		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(file)
+	var stat windows.ByHandleFileInformation
+	if err = windows.GetFileInformationByHandle(file, &stat); err != nil {
+		return err
+	}
+	if stat.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.New("refusing to publish a staged link")
+	}
 
 	// FILE_RENAME_INFORMATION with ReplaceIfExists cleared makes a late
 	// destination a conflict. FileNameLength excludes the UTF-16 terminator.
@@ -68,7 +77,7 @@ func renameNoReplace(parent windows.Handle, from, to string) error {
 	if len(target) > len(info.FileName) {
 		return windows.ERROR_FILENAME_EXCED_RANGE
 	}
-	info.RootDirectory = parent
+	info.RootDirectory = toParent
 	info.FileNameLength = uint32(len(target)-1) * 2
 	copy(info.FileName[:], target)
 	return windows.NtSetInformationFile(file, &status, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), windows.FileRenameInformation)

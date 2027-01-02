@@ -701,6 +701,9 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 	if err = c.prepareBundleStages(root, staged); err != nil {
 		return err
 	}
+	publisher := root.NewPublisher()
+	// Runs before the deferred stage removal, which needs its directory closed.
+	defer func() { result = errors.Join(result, publisher.Close()) }()
 	for i, index := range s.request.Indices {
 		if err = c.bundleContextErr(); err != nil {
 			return err
@@ -713,7 +716,7 @@ func (c *Client) verifyAndCommitBundle(spool *os.File) (result error) {
 		if err = recheckBundleDestination(root, info); err != nil {
 			return err
 		}
-		if err = root.PublishNew(staged[i], destination); err != nil {
+		if err = publisher.Publish(staged[i], destination); err != nil {
 			return fmt.Errorf("publish bundle member %q: %w", destination, err)
 		}
 		c.FilesHasFinished[index] = struct{}{}
